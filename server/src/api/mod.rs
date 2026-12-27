@@ -21,7 +21,7 @@ use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{any, delete, get, post, put};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
@@ -29,6 +29,7 @@ pub use auth::Admin;
 pub use error::{ApiError, Body};
 
 use crate::AppState;
+use crate::gateway;
 
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
@@ -98,7 +99,16 @@ pub fn router(state: AppState) -> Router {
         .nest("/api", api)
         .fallback(assets::serve)
         .layer(middleware::from_fn(security_headers))
+        .merge(gateway())
         .with_state(state)
+}
+
+/// The API that looks like Proxmox, without the headers of the pages.
+fn gateway() -> Router<AppState> {
+    Router::new()
+        .route("/api2", any(gateway::serve))
+        .route("/api2/{*path}", any(gateway::serve))
+        .route("/api2/", any(gateway::serve))
 }
 
 async fn health() -> Json<Value> {

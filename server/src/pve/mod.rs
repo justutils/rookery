@@ -6,7 +6,8 @@ mod fingerprint;
 mod journal;
 mod types;
 
-pub use client::{GuestCommand, NodeCommand, PveClient, is_snapshot_name};
+pub(crate) use client::task_path;
+pub use client::{GuestCommand, NodeCommand, PveClient, Raw, RawError, is_snapshot_name};
 pub use console::{Console, FRAME, NodeSocket, Screen};
 pub use fingerprint::read_fingerprint;
 pub use journal::{LogPage, LogQuery};

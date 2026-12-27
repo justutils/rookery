@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+#[allow(dead_code)]
+pub mod client;
 pub mod fake_console;
 pub mod fake_pve;
 
@@ -44,6 +46,7 @@ pub fn config(data_dir: &Path) -> Config {
             save: Duration::from_millis(200),
             follow: Duration::from_millis(10),
             keep_alive: Duration::from_millis(100),
+            wrong_token: Duration::from_millis(200),
         },
     }
 }

@@ -87,6 +87,48 @@ impl Map {
     }
 }
 
+/// The words that stand before the ID of a guest in the errors of Proxmox. Elsewhere the
+/// same digits are something else: a time, or a part of the name of a disk.
+const BEFORE_IDS: &[&str] = &[
+    "VM ",
+    "CT ",
+    "vm ",
+    "ct ",
+    "VMID ",
+    "vmid ",
+    "guest ",
+    "container ",
+    "/vms/",
+    "/lxc/",
+    "/qemu/",
+    "/qemu-server/",
+];
+
+/// An error of a node about `vmid`, with the name and the ID that the client knows.
+pub fn text_to_api(node: &Node, vmid: Option<u32>, text: &str) -> String {
+    let real = format!("nodes/{}/", node.pve_node);
+    let text = text.replace(&real, &format!("nodes/{}/", node.name_in_api()));
+    let id = vmid.and_then(|vmid| Some((vmid.to_string(), to_api(node.api_prefix, vmid)?)));
+    let Some((vmid, id)) = id else {
+        return text;
+    };
+    let mut result = String::new();
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find(&vmid) {
+        let (before, after) = (&rest[..start], &rest[start + vmid.len()..]);
+        result.push_str(before);
+        let word = result.trim_end_matches(['\'', '"']);
+        let named = BEFORE_IDS.iter().any(|one| word.ends_with(one));
+        if named && !after.starts_with(|c: char| c.is_ascii_digit()) {
+            result.push_str(&id.to_string());
+        } else {
+            result.push_str(&vmid);
+        }
+        rest = after;
+    }
+    result + rest
+}
+
 /// Changes the node and the guest of a task ID:
 /// `UPID:node:pid:start of the process:start:type:id:user:`.
 fn rewrite(upid: &str, name: &str, guest: impl Fn(&str) -> Option<String>) -> Option<String> {

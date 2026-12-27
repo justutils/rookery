@@ -26,6 +26,7 @@ use super::{
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// For answers that make the node read disks, databases or logs.
 const SLOW_TIMEOUT: Duration = Duration::from_secs(30);
+const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
 
 /// Talks to one node. The certificate is checked before the token is sent.
 #[derive(Clone)]
@@ -51,6 +52,30 @@ pub enum GuestCommand {
     /// Turns it off at once.
     Stop,
     Reboot,
+}
+
+/// An answer for a client that knows Proxmox.
+#[derive(Debug)]
+pub struct Raw {
+    pub status: u16,
+    pub reason: String,
+    pub body: Value,
+}
+
+/// There was no answer. `status` is the one that Proxmox uses for that.
+#[derive(Debug)]
+pub struct RawError {
+    pub status: u16,
+    pub message: String,
+}
+
+impl RawError {
+    fn new(status: u16, message: &str) -> RawError {
+        RawError {
+            status,
+            message: message.to_owned(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -439,6 +464,55 @@ impl PveClient {
         &self.fingerprint
     }
 
+    /// Sends a call as it is and returns the answer as it is, errors included.
+    pub async fn raw(
+        &self,
+        method: Method,
+        path: &str,
+        params: &[(String, String)],
+    ) -> Result<Raw, RawError> {
+        let query = method == Method::GET || method == Method::DELETE;
+        let request = self.http.request(method, format!("{}{path}", self.base));
+        let request = request.timeout(SLOW_TIMEOUT);
+        let request = if params.is_empty() {
+            request
+        } else if query {
+            request.query(params)
+        } else {
+            request.form(params)
+        };
+        let request = request.header(AUTHORIZATION, self.authorization.clone());
+        // Proxmox uses the same two numbers for a node of the cluster that does not answer.
+        let failed = |error: reqwest::Error| {
+            let status = if error.is_connect() { 595 } else { 596 };
+            match self.pin.refused() {
+                Some(_) => RawError::new(596, "certificate verify failed"),
+                None if error.is_timeout() => RawError::new(status, "Connection timed out"),
+                None if status == 595 => RawError::new(status, "No route to host"),
+                None => RawError::new(status, "Connection reset by peer"),
+            }
+        };
+        let mut response = request.send().await.map_err(failed)?;
+        let status = response.status();
+        let reason = reason(&response);
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(failed)? {
+            bytes.extend_from_slice(&chunk);
+            if bytes.len() > LARGEST_ANSWER {
+                return Err(RawError::new(597, "the answer is too large"));
+            }
+        }
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        if status.is_success() && !body.is_object() {
+            return Err(RawError::new(597, "Garbled response"));
+        }
+        Ok(Raw {
+            status: status.as_u16(),
+            reason,
+            body,
+        })
+    }
+
     pub(super) fn authorization(&self) -> HeaderValue {
         self.authorization.clone()
     }
@@ -544,7 +618,7 @@ fn check_snapshot_name(name: &str) -> Result<(), PveError> {
 }
 
 /// The ID of a task, safe inside an address.
-fn task_path(upid: &str) -> Result<String, PveError> {
+pub(crate) fn task_path(upid: &str) -> Result<String, PveError> {
     let refused = |c: char| matches!(c, '/' | '\\' | '?' | '#' | '%') || !c.is_ascii_graphic();
     if !upid.starts_with("UPID:") || upid.len() > 300 || upid.contains(refused) {
         return Err(PveError::Invalid("this task ID is not valid".into()));
@@ -560,14 +634,17 @@ fn task_path(upid: &str) -> Result<String, PveError> {
     Ok(path)
 }
 
-/// Proxmox puts the reason in the status line, and details about parameters in the body.
-async fn error_message(response: Response) -> String {
-    let reason = response
-        .extensions()
-        .get::<ReasonPhrase>()
+fn reason(response: &Response) -> String {
+    let reason = response.extensions().get::<ReasonPhrase>();
+    reason
         .map(|reason| String::from_utf8_lossy(reason.as_bytes()).into_owned())
         .or_else(|| response.status().canonical_reason().map(str::to_owned))
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// Proxmox puts the reason in the status line, and details about parameters in the body.
+async fn error_message(response: Response) -> String {
+    let reason = reason(&response);
     let body: Value = match response.bytes().await {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
         Err(_) => Value::Null,
@@ -592,6 +669,7 @@ pub(super) fn http_client(pin: &Arc<Pin>) -> Result<Client, PveError> {
         .no_proxy()
         .redirect(redirect::Policy::none())
         .timeout(TIMEOUT)
+        .connect_timeout(TIMEOUT)
         // Shorter than the time between polls: a node that restarted has forgotten
         // the old connections, and each one would look like a failure.
         .pool_idle_timeout(Duration::from_secs(4))

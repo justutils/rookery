@@ -1,0 +1,255 @@
+//! The calls of Proxmox that Rookery serves. No other call and no other parameter passes.
+
+use axum::http::Method;
+
+use super::Privilege;
+use Privilege::*;
+
+pub struct Call {
+    pub method: Method,
+    /// As the documentation of Proxmox writes it.
+    pub path: &'static str,
+    pub need: Need,
+    pub params: &'static [&'static str],
+    pub(super) work: Work,
+}
+
+/// The privileges of a call. One of them is enough.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// Every token may ask. What it cannot see is left out.
+    Nothing,
+    Everywhere(&'static [Privilege]),
+    Node(&'static [Privilege]),
+    Guest(&'static [Privilege]),
+}
+
+impl Need {
+    pub fn privileges(self) -> &'static [Privilege] {
+        match self {
+            Need::Nothing => &[],
+            Need::Everywhere(all) | Need::Node(all) | Need::Guest(all) => all,
+        }
+    }
+
+    /// Where Proxmox looks for them.
+    pub fn path(self) -> &'static str {
+        match self {
+            Need::Nothing | Need::Everywhere(_) => "/",
+            Need::Node(_) => "/nodes/{node}",
+            Need::Guest(_) => "/vms/{vmid}",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Work {
+    Version,
+    Nodes,
+    Resources,
+    ClusterStatus,
+    Permissions,
+    /// The answer of the node has no name and no ID.
+    Pass,
+    /// The answer has names and IDs in their usual fields.
+    Translate,
+    Guests,
+    Storages,
+    Tasks,
+    Task,
+}
+
+const fn get(path: &'static str, need: Need, params: &'static [&'static str], work: Work) -> Call {
+    Call {
+        method: Method::GET,
+        path,
+        need,
+        params,
+        work,
+    }
+}
+
+const SEE_NODE: Need = Need::Node(&[SysAudit]);
+const SEE_GUEST: Need = Need::Guest(&[VmAudit]);
+
+pub const CALLS: &[Call] = &[
+    get("/version", Need::Nothing, &[], Work::Version),
+    get("/nodes", Need::Nothing, &[], Work::Nodes),
+    get("/access/permissions", Need::Nothing, &[], Work::Permissions),
+    get(
+        "/cluster/resources",
+        Need::Nothing,
+        &["type"],
+        Work::Resources,
+    ),
+    get(
+        "/cluster/status",
+        Need::Everywhere(&[SysAudit]),
+        &[],
+        Work::ClusterStatus,
+    ),
+    get("/nodes/{node}/status", SEE_NODE, &[], Work::Pass),
+    get(
+        "/nodes/{node}/rrddata",
+        SEE_NODE,
+        &["timeframe", "cf"],
+        Work::Pass,
+    ),
+    get(
+        "/nodes/{node}/apt/update",
+        Need::Node(&[SysAudit, SysModify]),
+        &[],
+        Work::Pass,
+    ),
+    get("/nodes/{node}/apt/versions", SEE_NODE, &[], Work::Pass),
+    get(
+        "/nodes/{node}/journal",
+        Need::Node(&[SysSyslog]),
+        &[
+            "endcursor",
+            "identifiers",
+            "kernel",
+            "lastentries",
+            "priority",
+            "service",
+            "since",
+            "startcursor",
+            "structured",
+            "unit",
+            "units",
+            "until",
+        ],
+        Work::Pass,
+    ),
+    get(
+        "/nodes/{node}/storage",
+        Need::Nothing,
+        &["content", "enabled", "format", "storage"],
+        Work::Storages,
+    ),
+    get(
+        "/nodes/{node}/tasks",
+        Need::Nothing,
+        &[
+            "errors",
+            "limit",
+            "since",
+            "source",
+            "start",
+            "statusfilter",
+            "typefilter",
+            "until",
+            "userfilter",
+            "vmid",
+        ],
+        Work::Tasks,
+    ),
+    get(
+        "/nodes/{node}/tasks/{upid}/status",
+        Need::Nothing,
+        &[],
+        Work::Task,
+    ),
+    get(
+        "/nodes/{node}/tasks/{upid}/log",
+        Need::Nothing,
+        &["limit", "start"],
+        Work::Task,
+    ),
+    get("/nodes/{node}/lxc", Need::Nothing, &[], Work::Guests),
+    get("/nodes/{node}/qemu", Need::Nothing, &["full"], Work::Guests),
+    get(
+        "/nodes/{node}/lxc/{vmid}/status/current",
+        SEE_GUEST,
+        &[],
+        Work::Translate,
+    ),
+    get(
+        "/nodes/{node}/qemu/{vmid}/status/current",
+        SEE_GUEST,
+        &[],
+        Work::Translate,
+    ),
+    get(
+        "/nodes/{node}/lxc/{vmid}/config",
+        SEE_GUEST,
+        &["current", "snapshot"],
+        Work::Pass,
+    ),
+    get(
+        "/nodes/{node}/qemu/{vmid}/config",
+        SEE_GUEST,
+        &["current", "snapshot"],
+        Work::Pass,
+    ),
+    get(
+        "/nodes/{node}/lxc/{vmid}/pending",
+        SEE_GUEST,
+        &[],
+        Work::Pass,
+    ),
+    get(
+        "/nodes/{node}/qemu/{vmid}/pending",
+        SEE_GUEST,
+        &[],
+        Work::Pass,
+    ),
+    get(
+        "/nodes/{node}/lxc/{vmid}/snapshot",
+        SEE_GUEST,
+        &[],
+        Work::Pass,
+    ),
+    get(
+        "/nodes/{node}/qemu/{vmid}/snapshot",
+        SEE_GUEST,
+        &[],
+        Work::Pass,
+    ),
+    get(
+        "/nodes/{node}/lxc/{vmid}/feature",
+        SEE_GUEST,
+        &["feature", "snapname"],
+        Work::Translate,
+    ),
+    get(
+        "/nodes/{node}/qemu/{vmid}/feature",
+        SEE_GUEST,
+        &["feature", "snapname"],
+        Work::Translate,
+    ),
+    get(
+        "/nodes/{node}/lxc/{vmid}/interfaces",
+        SEE_GUEST,
+        &[],
+        Work::Pass,
+    ),
+    get(
+        "/nodes/{node}/qemu/{vmid}/agent/network-get-interfaces",
+        Need::Guest(&[VmGuestAgentAudit, VmGuestAgentUnrestricted]),
+        &[],
+        Work::Pass,
+    ),
+];
+
+/// The call for an address, and what stands in its braces.
+pub(super) fn find(
+    method: &Method,
+    parts: &[String],
+) -> Option<(&'static Call, Vec<(&'static str, String)>)> {
+    CALLS.iter().find_map(|call| {
+        let wanted: Vec<_> = call.path[1..].split('/').collect();
+        if call.method != *method || wanted.len() != parts.len() {
+            return None;
+        }
+        let mut found = Vec::new();
+        for (wanted, part) in wanted.iter().zip(parts) {
+            match wanted.strip_prefix('{') {
+                Some(name) => found.push((name.trim_end_matches('}'), part.clone())),
+                None if wanted == part => {}
+                None => return None,
+            }
+        }
+        Some((call, found))
+    })
+}

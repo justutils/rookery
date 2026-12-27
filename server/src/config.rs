@@ -37,6 +37,8 @@ pub struct Timing {
     pub follow: Duration,
     /// How often an open page is checked and kept connected.
     pub keep_alive: Duration,
+    /// How long a wrong API token waits for its answer.
+    pub wrong_token: Duration,
 }
 
 impl Default for Timing {
@@ -49,6 +51,7 @@ impl Default for Timing {
             save: Duration::from_secs(600),
             follow: Duration::from_secs(1),
             keep_alive: Duration::from_secs(20),
+            wrong_token: Duration::from_secs(3),
         }
     }
 }

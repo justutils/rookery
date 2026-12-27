@@ -60,6 +60,22 @@ impl FakePve {
         Self::start_on(0).await
     }
 
+    /// The same node with another name.
+    pub async fn named(name: &str) -> FakePve {
+        let fake = Self::start().await;
+        {
+            let mut shared = fake.shared.lock().unwrap();
+            let answers = std::mem::take(&mut shared.answers);
+            for ((method, path), mut answer) in answers {
+                let text = answer.data.to_string().replace("node-a", name);
+                answer.data = serde_json::from_str(&text).unwrap();
+                let key = (method, path.replace("node-a", name));
+                shared.answers.insert(key, answer);
+            }
+        }
+        fake
+    }
+
     pub async fn start_on(port: u16) -> FakePve {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
         let mut fake = FakePve {
@@ -79,6 +95,11 @@ impl FakePve {
                 "/access/permissions",
                 include_str!("../fixtures/pve/permissions.json"),
             ),
+            (
+                "/cluster/resources",
+                include_str!("../fixtures/pve/cluster-resources.json"),
+            ),
+            ("/nodes", include_str!("../fixtures/pve/nodes.json")),
             (
                 "/nodes/node-a/status",
                 include_str!("../fixtures/pve/node-status.json"),
@@ -329,9 +350,10 @@ async fn answer(State(shared): State<Arc<Mutex<Shared>>>, request: Request) -> R
     if status == 200 {
         return axum::Json(json!({ "data": data })).into_response();
     }
-    // Proxmox puts the reason in the status line, not in the body.
+    // Proxmox puts the reason in the status line, and in the body too.
     let reason = data.as_str().unwrap_or("error").to_owned();
-    let mut response = (status_code, axum::Json(json!({ "data": null }))).into_response();
+    let body = json!({ "data": null, "message": format!("{reason}\n") });
+    let mut response = (status_code, axum::Json(body)).into_response();
     response
         .extensions_mut()
         .insert(ReasonPhrase::try_from(reason).unwrap());

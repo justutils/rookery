@@ -1,0 +1,7 @@
+[
+    { "id": "qemu/101", "type": "qemu", "vmid": 101, "node": "node-a", "name": "guest-101", "status": "running", "template": 0, "uptime": 500, "cpu": 0.1, "maxcpu": 4, "mem": 1000000000, "maxmem": 2147483648, "disk": 0, "maxdisk": 34359738368, "netin": 101, "netout": 102, "diskread": 0, "diskwrite": 0 },
+    { "id": "lxc/102", "type": "lxc", "vmid": 102, "node": "node-a", "name": "guest-102", "status": "running", "template": 0, "uptime": 3600, "cpu": 0.02, "maxcpu": 2, "mem": 200000000, "maxmem": 536870912, "disk": 1000000000, "maxdisk": 8589934592, "netin": 0, "netout": 0, "diskread": 0, "diskwrite": 0, "tags": "tag-1;tag-2" },
+    { "id": "node/node-a", "type": "node", "node": "node-a", "status": "online", "level": "", "uptime": 86400, "cpu": 0.05, "maxcpu": 8, "mem": 8000000000, "maxmem": 16000000000, "disk": 20000000000, "maxdisk": 100000000000, "cgroup-mode": 2 },
+    { "id": "storage/node-a/local", "type": "storage", "storage": "local", "node": "node-a", "status": "available", "plugintype": "dir", "content": "iso,vztmpl", "shared": 0, "disk": 20000000000, "maxdisk": 100000000000 },
+    { "id": "sdn/node-a/localnetwork", "type": "sdn", "sdn": "localnetwork", "node": "node-a", "status": "ok" }
+]
