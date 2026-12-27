@@ -214,6 +214,16 @@ Rules:
 
 Remaining risk: someone who already controls Rookery could read the password while it is typed. A powerful stored token would be exposed all the time.
 
+### Certificate of a private authority
+
+Someone who signs the certificates of internal services needs every guest to trust that authority.
+
+- The user pastes the **public** certificate of an authority they already have in Rookery's settings. Rookery shows its name, expiry and fingerprint. A private key is refused.
+- When creating a container, an option offers to trust it. The Proxmox API cannot write files in a container, so Rookery shows a command to paste into its console.
+- From stage 5 the agent can install it, on new and existing guests, always after a confirmation.
+- The authority that each Proxmox node creates for its own page is not offered: it signs only that node.
+- Rookery does not create authorities in the first version. Whoever stole the private key could imitate any site for every device that trusts it.
+
 ## Logs
 
 - **Tasks:** a list per node and per guest, with the full text and live updates.
@@ -333,10 +343,12 @@ Some guests provide DNS or DHCP to the whole network. Stopping or updating them 
 1. **Base:** login, server management, status, power on and off.
 2. **Dashboard:** grid, widgets, a guest list without actions, logs with levels, last value of stopped nodes, read-only node updates with the icon in the top bar.
 3. **Management:** guest page, quick actions in the widget, alarm choice per guest, links to web pages with their widget, actions, start on a stopped node, full logs, snapshots, console.
-4. **Creation:** disk and network changes, creation and deletion, privileged containers.
+4. **Creation:** disk and network changes, creation and deletion, privileged containers, certificate of a private authority.
 5. **Updates:** installation on nodes, agent for VMs and containers, `apt` and `pihole` sources, DNS and DHCP detection.
 
 Together the five stages are the first version. Each one is usable on its own.
+
+**New design of the interface,** after stage 5 and before the first stable version. The maintainer chooses among drafts first. Known problems of the dashboard: every node is repeated in every widget, nodes that are off take as much room as the others, alarms do not stand out, some lists are cut in the middle of a row. Ideas: one summary widget per node, which switches between a radar of the present values, CPU, RAM, system disk and fullest storage in percent, and their course over time.
 
 **Second version:** moving VMs and containers between nodes without a cluster. Until then, use a manual export and restore.
 
