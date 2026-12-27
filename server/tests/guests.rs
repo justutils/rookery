@@ -94,6 +94,30 @@ async fn node_off_raises_no_guest_alarm() {
 }
 
 #[tokio::test]
+async fn node_that_stops_its_guests_raises_no_alarm() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake).await;
+    wait(&server, id, 102, is("running")).await;
+    choose(&admin, id, 102, "always", json!([])).await;
+    // During a shutdown from outside Rookery, the node answers until its guests are off.
+    let mut stopping = json!([{
+        "upid": "UPID:x", "type": "stopall", "user": "root@pam", "starttime": 1_799_999_990,
+    }]);
+    let tasks = "/nodes/node-a/tasks";
+    fake.respond("GET", tasks, 200, stopping.clone());
+    fake.respond("GET", LXC, 200, container(102, "guest-102", "stopped"));
+    wait(&server, id, 102, is("stopped")).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(guest(&server, id, 102)["state"], "stopped");
+    // It ended, and the node is still there.
+    stopping[0]["endtime"] = json!(1_799_999_999);
+    stopping[0]["status"] = json!("OK");
+    fake.respond("GET", tasks, 200, stopping);
+    wait(&server, id, 102, is("alarm")).await;
+}
+
+#[tokio::test]
 async fn guests_that_start_with_the_node_are_no_alarm() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let admin = server.set_up().await;

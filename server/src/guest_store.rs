@@ -11,8 +11,8 @@ use tokio::sync::{Mutex as AsyncMutex, Semaphore, watch};
 
 use crate::db::Db;
 use crate::guests::{
-    AddressProblem, GuestMode, GuestView, Label, Link, Network, NodeGuests, is_same_guest,
-    networks, next_state,
+    AddressProblem, GuestMode, GuestView, Label, Link, Network, NodeGuests, READINGS_BEFORE_ALARM,
+    is_same_guest, networks, next_state,
 };
 use crate::pve::{GuestConfig, GuestKind, GuestStatus, Interface};
 
@@ -313,12 +313,30 @@ impl Guests {
         found
     }
 
-    /// Takes over a complete list. `configs` has the doubtful guests that could be read.
+    /// Whether this list brings a guest that should be on closer to its alarm.
+    pub(crate) fn near_alarm(&self, node_id: i64, list: &[GuestStatus]) -> bool {
+        let books = lock(&self.books);
+        let Some(book) = books.get(&node_id).filter(|book| book.settled) else {
+            return false;
+        };
+        list.iter().filter(|status| !status.running).any(|status| {
+            let entry = book.entries.get(&status.vmid);
+            entry.is_some_and(|entry| {
+                entry.choices.mode == GuestMode::Always
+                    && !entry.choices.stopped_by_user
+                    && entry.stopped_readings < READINGS_BEFORE_ALARM
+            })
+        })
+    }
+
+    /// Takes over a complete list. The guests that are off count for an alarm only with
+    /// `counts`. `configs` has the doubtful guests that could be read.
     pub(crate) fn set_list(
         &self,
         node_id: i64,
         list: Vec<GuestStatus>,
         configs: &HashMap<u32, GuestConfig>,
+        counts: bool,
         now: i64,
     ) {
         self.change(node_id, |book| {
@@ -351,7 +369,7 @@ impl Guests {
                     entry.last.known_as = status.name.clone();
                     entry.unsaved = true;
                 }
-                entry.update(status, now, book.settled);
+                entry.update(status, now, book.settled && counts);
             }
             book.at = Some(now);
         });

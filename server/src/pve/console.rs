@@ -63,7 +63,7 @@ impl PveClient {
     async fn console(&self, node: &str, guest: GuestId) -> Result<Console, PveError> {
         let screen = match guest.kind {
             GuestKind::Container => Screen::Terminal,
-            GuestKind::Vm => screen_of(&self.guest_config(node, guest).await?),
+            GuestKind::Vm => screen_of(&self.running_config(node, guest).await?),
         };
         let path = super::client::guest_path(node, guest);
         let ticket: Ticket = match screen {

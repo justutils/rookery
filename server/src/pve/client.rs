@@ -270,6 +270,25 @@ impl PveClient {
         Ok(types::into_config(options))
     }
 
+    /// Without the changes that wait for a restart.
+    pub async fn running_config(
+        &self,
+        node: &str,
+        guest: GuestId,
+    ) -> Result<GuestConfig, PveError> {
+        let path = format!("{}/config?current=1", guest_path(node, guest));
+        let options: BTreeMap<String, Value> = self.get(&path).await?;
+        Ok(types::into_config(options))
+    }
+
+    /// Whether the node is turning off all its guests, for example because it shuts down.
+    pub async fn is_stopping_all(&self, node: &str) -> Result<bool, PveError> {
+        let path = format!("/nodes/{node}/tasks?source=active");
+        let entries: Vec<TaskEntry> = self.get(&path).await?;
+        let mut tasks = entries.into_iter().map(Task::from);
+        Ok(tasks.any(|task| task.kind == "stopall" && task.ended.is_none()))
+    }
+
     /// Proxmox refuses it when the configuration no longer has this digest.
     pub async fn save_guest_config(
         &self,
@@ -394,6 +413,10 @@ impl PveClient {
         let upid = task_path(upid)?;
         let path = format!("/nodes/{node}/tasks/{upid}/log?start={start}&limit={limit}");
         let lines: Vec<LineEntry> = self.get_slow(&path).await?;
+        // What Proxmox writes in place of an empty log.
+        if start == 0 && lines.len() == 1 && lines[0].t == "no content" {
+            return Ok(Vec::new());
+        }
         Ok(lines.into_iter().map(|line| line.t).collect())
     }
 

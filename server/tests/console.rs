@@ -128,6 +128,12 @@ async fn serial_vm_opens_a_terminal() {
     let mut socket = open(&server, &admin, id, 101).await;
     assert_eq!(first(&mut socket).await, json!({ "screen": "terminal" }));
     assert_eq!(next(&mut socket).await.into_data(), PROMPT.as_bytes());
+    // Not the display that it will have after a restart.
+    let requests = fake.requests();
+    let mut configs = requests
+        .iter()
+        .filter(|request| request.path.ends_with("/101/config"));
+    assert!(configs.any(|request| request.query == "current=1"));
 }
 
 #[tokio::test]

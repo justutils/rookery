@@ -96,12 +96,19 @@ export function guestActions(row: Row, store: Store, { compact }: { compact: boo
     } else {
       parts.push(button("start", undefined, lacking));
     }
-    if (lacking) parts.push(h("p", { class: "hint" }, t("action.lacks", { names: "VM.PowerMgmt" })));
   }
-  if (isOn(node) && guest.status.running && !lacks(node, "VM.Console")) {
+  const names = lacking ? ["VM.PowerMgmt"] : [];
+  if (isOn(node) && guest.status.running) {
+    const refused = lacks(node, "VM.Console");
+    if (refused) names.push("VM.Console");
     const href = `/console.html?node=${node.node.id}&guest=${guest.status.vmid}`;
-    parts.push(h("a", { class: "page-link", href, target: "_blank", "data-focus": `${id}-console` }, t("console.open")));
+    parts.push(
+      refused
+        ? h("span", { class: "page-link", role: "link", "aria-disabled": "true" }, t("console.open"))
+        : h("a", { class: "page-link", href, target: "_blank", "data-focus": `${id}-console` }, t("console.open")),
+    );
   }
+  if (names.length > 0 && !guest.status.template) parts.push(h("p", { class: "hint" }, t("action.lacks", { names: names.join(", ") })));
   if (job && job.step === "done" && job.outcome !== "ok") parts.push(outcome(job, id, refuse));
   return h("div", { class: "guest-actions" }, ...parts, refusal);
 }

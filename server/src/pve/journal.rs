@@ -10,6 +10,8 @@ use super::{Level, LogEntry, PveError};
 
 const MOST_BYTES: usize = 8 << 20;
 const MOST_ENTRIES: usize = 5000;
+/// With the places in the log at both ends, and one more to know that there was more.
+const MOST_ELEMENTS: usize = MOST_ENTRIES + 3;
 
 /// What to read. Levels and services need a node that has them.
 #[derive(Clone, Debug, Default)]
@@ -84,13 +86,17 @@ async fn collect<B: AsRef<[u8]>>(
 
 fn page(text: &[u8], cut: bool, levels: bool) -> Result<LogPage, PveError> {
     let (mut before, mut entries) = (None, Vec::new());
-    let complete = if levels {
-        let (records, complete) = elements::<JournalRecord>(text)?;
+    let (complete, full);
+    if levels {
+        let records;
+        (records, complete) = elements::<JournalRecord>(text)?;
+        full = records.len() == MOST_ELEMENTS;
         before = records.iter().find_map(JournalRecord::cursor);
         entries.extend(records.into_iter().filter_map(JournalRecord::into_entry));
-        complete
     } else {
-        let (mut lines, complete) = elements::<String>(text)?;
+        let mut lines;
+        (lines, complete) = elements::<String>(text)?;
+        full = lines.len() == MOST_ELEMENTS;
         // The first and the last are places in the log, not messages.
         if complete && lines.len() > 1 {
             lines.pop();
@@ -103,9 +109,8 @@ fn page(text: &[u8], cut: bool, levels: bool) -> Result<LogPage, PveError> {
             message,
             level: None,
         }));
-        complete
-    };
-    if !complete && !cut {
+    }
+    if !complete && !cut && !full {
         return Err(PveError::Invalid("the log ends too early".into()));
     }
     let cut = cut || entries.len() > MOST_ENTRIES;
@@ -119,7 +124,7 @@ fn page(text: &[u8], cut: bool, levels: bool) -> Result<LogPage, PveError> {
     })
 }
 
-/// The elements of `{"data":[...]}`, and whether the end is there. The text can stop anywhere.
+/// The first elements of `{"data":[...]}`, and whether the end is there. The text can stop anywhere.
 fn elements<T: DeserializeOwned>(text: &[u8]) -> Result<(Vec<T>, bool), PveError> {
     let wrong = |text: String| PveError::Invalid(format!("the log cannot be read: {text}"));
     let key = b"\"data\"";
@@ -144,6 +149,9 @@ fn elements<T: DeserializeOwned>(text: &[u8]) -> Result<(Vec<T>, bool), PveError
             _ => return Ok((found, false)),
         }
         rest = &rest[values.byte_offset()..];
+        if found.len() == MOST_ELEMENTS {
+            return Ok((found, false));
+        }
     }
 }
 
@@ -172,6 +180,30 @@ mod tests {
         let page = page(&text, cut, true).unwrap();
         assert_eq!((page.entries.len(), page.cut), (MOST_ENTRIES, true));
         assert_eq!(page.before.as_deref(), Some("s=1"));
+    }
+
+    thread_local!(static PARSED: Cell<usize> = const { Cell::new(0) });
+
+    struct Counted;
+
+    impl<'de> serde::Deserialize<'de> for Counted {
+        fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Counted, D::Error> {
+            PARSED.set(PARSED.get() + 1);
+            serde::de::IgnoredAny::deserialize(from).map(|_| Counted)
+        }
+    }
+
+    #[test]
+    fn many_short_messages_are_not_all_kept() {
+        let text = format!(r#"{{"data":[{}]}}"#, vec!["1"; 200_000].join(","));
+        let (found, _) = elements::<Counted>(text.as_bytes()).unwrap();
+        assert_eq!(found.len(), PARSED.get());
+        assert!(found.len() < MOST_ENTRIES + 10, "{}", found.len());
+        for (count, cut) in [(MOST_ENTRIES, false), (MOST_ENTRIES + 1, true)] {
+            let lines = vec![r#""x""#; count + 2].join(",");
+            let page = page(format!(r#"{{"data":[{lines}]}}"#).as_bytes(), false, false).unwrap();
+            assert_eq!((page.entries.len(), page.cut), (MOST_ENTRIES, cut));
+        }
     }
 
     #[test]

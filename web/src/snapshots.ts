@@ -51,7 +51,7 @@ export function snapshotsSection(store: Store, path: string): Section {
     if (!on) read = "";
 
     const refused = (privilege: string) => !on || busy || lacks(node, privilege);
-    const hint = ["VM.Snapshot", "VM.Snapshot.Rollback"].filter((privilege) => lacks(node, privilege));
+    const hint = ["VM.Snapshot"].filter((privilege) => lacks(node, privilege));
     const known = answer;
     draw(
       h(
@@ -87,7 +87,7 @@ export function snapshotsSection(store: Store, path: string): Section {
               ),
               h(
                 "button",
-                { disabled: refused("VM.Snapshot.Rollback"), "data-focus": `rollback_${snapshot.name}`, onclick: () => rollbackDialog(present!, snapshot, path) },
+                { disabled: refused("VM.Snapshot"), "data-focus": `rollback_${snapshot.name}`, onclick: () => rollbackDialog(present!, snapshot, path) },
                 t("snapshot.rollback"),
               ),
               h(

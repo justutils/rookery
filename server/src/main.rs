@@ -6,7 +6,11 @@ use clap::{Parser, Subcommand};
 use rookery::AppState;
 use rookery::config::Config;
 use tokio::signal::unix::{SignalKind, signal};
-use tracing_subscriber::EnvFilter;
+use tracing::Level;
+use tracing_subscriber::filter::{FilterExt, filter_fn};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::{EnvFilter, Layer};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -31,11 +35,7 @@ enum Command {
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
+    log(std::env::var("RUST_LOG").ok()).init();
     match Cli::parse().command {
         Command::Serve { config } => serve(Config::load(&config)?).await,
         Command::ResetPassword { config } => {
@@ -61,5 +61,32 @@ async fn serve(config: Config) -> Result<()> {
         result = rookery::serve(state, listener) => result,
         _ = terminate.recv() => Ok(()),
         _ = tokio::signal::ctrl_c() => Ok(()),
+    }
+}
+
+/// What `RUST_LOG` asks, apart from the requests of the consoles: they have the token.
+fn log(wanted: Option<String>) -> impl SubscriberInitExt {
+    let wanted = wanted.and_then(|wanted| EnvFilter::try_new(wanted).ok());
+    let wanted = wanted.unwrap_or_else(|| EnvFilter::new("info"));
+    let safe = filter_fn(|event| {
+        let target = event.target();
+        let socket = target.starts_with("tungstenite") || target.starts_with("tokio_tungstenite");
+        !socket || *event.level() <= Level::INFO
+    });
+    let output = tracing_subscriber::fmt::layer().with_filter(wanted.and(safe));
+    tracing_subscriber::registry().with(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn console_requests_are_never_logged() {
+        for wanted in ["trace", "tungstenite=trace", "tungstenite::handshake=trace"] {
+            let _log = log(Some(wanted.to_owned())).set_default();
+            let logged = tracing::enabled!(target: "tungstenite::handshake::client", Level::TRACE);
+            assert!(!logged, "{wanted}");
+        }
     }
 }

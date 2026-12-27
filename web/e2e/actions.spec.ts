@@ -198,7 +198,12 @@ test("an old token disables the buttons and says why", async ({ page }) => {
   await list("running");
   await add(page, 0, "node-a");
   await command('answer 0 //access/permissions {"/":{"Sys.Audit":1,"Sys.PowerMgmt":1,"Sys.Syslog":1,"VM.Audit":1,"Datastore.Audit":1}}');
-  await openGuest(page);
+  await command(`answer 0 /lxc/102/snapshot [{"name":"old","snaptime":1799990000}]`);
+  await page.getByRole("link", { name: /^VMs and containers/ }).first().click();
+  await expect(row(page, "proxy")).toContainText("The token lacks VM.PowerMgmt, VM.Console");
+  await expect(row(page, "proxy").getByText("Console", { exact: true })).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("link", { name: "proxy" }).click();
+  await expect(page.getByRole("button", { name: "Roll back" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Shut down" })).toBeDisabled();
   await expect(page.getByText('--privs "VM.PowerMgmt VM.Console"')).toBeVisible();
 });

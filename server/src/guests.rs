@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::pve::{GuestConfig, GuestKind, GuestStatus, Interface};
 
 /// A guest that restarts is off for a moment, and that is no alarm.
-const READINGS_BEFORE_ALARM: u32 = 3;
+pub(crate) const READINGS_BEFORE_ALARM: u32 = 3;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

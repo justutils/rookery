@@ -31,6 +31,14 @@ fn new_node(fake: &FakePve) {
     fake.respond("GET", JOURNAL, 200, records);
 }
 
+/// The last list that a page asked for. Rookery reads the tasks also for itself.
+fn list_query(fake: &FakePve) -> String {
+    let requests = fake.requests().into_iter().rev();
+    let mut lists = requests.filter(|request| request.path == "/nodes/node-a/tasks");
+    let asked = lists.find(|request| request.query.contains("start="));
+    asked.unwrap().query
+}
+
 fn last_query(fake: &FakePve, path: &str) -> String {
     let requests = fake.requests();
     let last = requests.iter().rfind(|request| request.path == path);
@@ -119,10 +127,7 @@ async fn tasks_of_one_guest() {
     let url = format!("/api/nodes/{id}/task-list?vmid=102&start=50");
     let (status, tasks) = admin.get(&url).await;
     assert_eq!((status, tasks.as_array().unwrap().is_empty()), (200, false));
-    assert_eq!(
-        last_query(&fake, TASKS),
-        "source=all&limit=50&start=50&vmid=102"
-    );
+    assert_eq!(list_query(&fake), "source=all&limit=50&start=50&vmid=102");
 }
 
 #[tokio::test]
@@ -154,6 +159,23 @@ async fn text_of_a_task_can_grow() {
         last_query(&fake, &format!("{path}/log")),
         "start=3&limit=500"
     );
+}
+
+#[tokio::test]
+async fn silent_task_has_no_lines() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = online(&admin, &fake).await;
+    let upid = "UPID:node-a:0000000A:00000001:6B49D200:vzshutdown:102:user@pve:";
+    let path = format!("/nodes/node-a/tasks/{upid}");
+    let running = json!({ "status": "running" });
+    fake.respond("GET", &format!("{path}/status"), 200, running);
+    // Proxmox puts this in place of an empty log. The first real line has the same number.
+    let nothing = json!([{ "n": 1, "t": "no content" }]);
+    fake.respond("GET", &format!("{path}/log"), 200, nothing);
+    let url = format!("/api/nodes/{id}/task-log?upid={upid}&start=0");
+    let expected = json!({ "lines": [], "running": true });
+    assert_eq!(admin.get(&url).await, (200, expected));
 }
 
 #[tokio::test]

@@ -77,7 +77,11 @@ impl Poller {
                 configs.insert(guest.vmid, config);
             }
         }
-        self.guests().set_list(id, list, &configs, self.now());
+        // A node that shuts down still answers while it stops its guests.
+        let stopping = self.guests().near_alarm(id, &list)
+            && client.is_stopping_all(node).await.unwrap_or(false);
+        self.guests()
+            .set_list(id, list, &configs, !stopping, self.now());
         Ok(())
     }
 
