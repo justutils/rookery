@@ -166,7 +166,10 @@ Each row shows the MAC and IP addresses of the guest, one line per network card.
 First version:
 
 - **Power:** start, clean shutdown, forced stop, reboot.
-- **Start on a stopped node:** Rookery powers the node on, waits for its API, then starts the guest. It shows every step. The same 5-minute limit applies. Before starting, it checks that the guest has not already started by itself.
+- **Start on a stopped node:** Rookery powers the node on, waits for its API, then starts the guest. It shows every step. The same 5-minute limit applies. Before starting, it checks that the guest has not already started by itself. A setting, one for all the nodes, says what happens when the node is off:
+  - **Ask,** the default: a confirmation says that the node will be turned on too.
+  - **Automatic:** it goes on without asking.
+  - **Never:** nothing is turned on. The message says that the node cannot be reached and must be turned on first.
 - **Console:** a terminal for containers, a graphical console for VMs. Rookery relays the connection.
 - **Configuration:** name, CPU, RAM, swap, start at boot, notes, tags. Disks: add and grow. Network: bridge, VLAN, container address. If a change applies only after a restart, Rookery says so.
 - **Snapshots:** create, roll back, delete.

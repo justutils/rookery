@@ -69,7 +69,8 @@ Privileges of the fields that this stage changes:
 3. **One job at a time per guest.** A second one is refused with "busy". The exception is a forced stop while a shutdown waits.
 4. **Addresses are read every 5 minutes,** at the start of the guest and when its page opens, at most two guests of a node at once. Each reading starts a process on the node.
 5. **The VNC password reaches the browser.** noVNC needs it to answer the VM. It works once, only for that port. Token and ticket stay on the server.
-6. **The interface stays as it is.** This stage adds pages with the present look. The new design comes after stage 5.
+6. **Starting a guest on a node that is off follows a setting:** ask, automatic or never. It is one for all the nodes, and starts as "ask". The server applies it, not only the page.
+7. **The interface stays as it is.** This stage adds pages with the present look. The new design comes after stage 5.
 
 ## Review Focus
 
@@ -84,14 +85,15 @@ Privileges of the fields that this stage changes:
 ```
 server/src/guests.rs             types, status rules, no network
 server/src/guest_store.rs        what the user decided and the last addresses
+server/src/settings.rs           choices for the whole of Rookery
 server/src/jobs.rs               actions: sending, following, storing
 server/src/links.rs              addresses of web pages, suggestions
 server/src/console.rs            tickets and relay
 server/src/pve/{client,types}.rs new calls
-server/src/api/{guests,jobs,logs,console}.rs
+server/src/api/{guests,jobs,logs,console,settings}.rs
 web/src/guest-state.ts           words and tone of a status, no DOM
 web/src/guest-actions.ts         buttons and confirmations, shared
-web/src/{guests-page,guest-page,logs-page,jobs}.ts
+web/src/{guests-page,guest-page,logs-page,settings-page,jobs}.ts
 web/src/links.ts                 link to address, no DOM
 web/src/widgets/links.ts
 web/console.html, web/src/console/{main,terminal,screen}.ts
@@ -208,7 +210,7 @@ export function describeGuest(guest: GuestView): { label: MessageKey; tone: Tone
 
 ### Task 4: Jobs and power of the guests
 
-**Files:** Create `server/src/jobs.rs`, `server/src/api/jobs.rs`, `server/tests/jobs.rs`. Modify `server/src/{db,lib,poller}.rs`, `server/src/api/{mod,events,guests,power}.rs`, `web/src/{types,store}.ts`.
+**Files:** Create `server/src/{jobs,settings}.rs`, `server/src/api/{jobs,settings}.rs`, `server/tests/jobs.rs`. Modify `server/src/{db,lib,poller}.rs`, `server/src/api/{mod,events,guests,power}.rs`, `web/src/{types,store}.ts`.
 
 **Interfaces, Produces:**
 ```rust
@@ -218,23 +220,27 @@ pub struct Job { pub id: i64, pub node_id: i64, pub vmid: u32, pub guest_name: S
                  pub step: Step, pub upid: Option<String>, pub started: i64, pub ended: Option<i64>,
                  pub outcome: Option<JobOutcome>, pub message: String }
 pub enum JobOutcome { Ok, Warning, Failed, Unknown }
+pub enum NodeOff { Ask, Automatic, Never }                    // default Ask
+pub struct Settings { pub node_off: NodeOff }                 // key "settings" of the settings table, JSON
 impl Jobs {
-    pub async fn power(&self, node_id: i64, vmid: u32, command: GuestCommand) -> anyhow::Result<Job>;
+    pub async fn power(&self, node_id: i64, vmid: u32, command: GuestCommand, turn_on_node: bool) -> anyhow::Result<Job>;
     pub fn snapshot(&self) -> Vec<Job>;                // running, and those ended in the last 24 hours
     pub fn subscribe(&self) -> watch::Receiver<u64>;
     pub async fn resume(&self) -> anyhow::Result<()>;  // at start
 }
 ```
-- `POST /api/nodes/{id}/guests/{vmid}/{start|shutdown|stop|reboot}` answers 202 with the `Job`. `GET /api/jobs/{id}/log` gives the text of its task. Event `jobs`: the whole list.
+- `POST /api/nodes/{id}/guests/{vmid}/{start|shutdown|stop|reboot}` answers 202 with the `Job`. `start` accepts `{turn_on_node}`, false when missing. `GET /api/jobs/{id}/log` gives the text of its task. Event `jobs`: the whole list.
+- `GET` and `PUT /api/settings`. Event `settings`, so an open page never follows an old choice.
 - Table `jobs` with the fields of `Job`. It is written **before** the request, as `Sending`, and again with the `upid`.
 - A task is followed every second for 30 seconds, then every 5. A node that does not answer pauses it. It ends as `Unknown` if the node no longer knows the task.
 - `resume`: `Running` is followed again. `Sending` becomes `Unknown`, because nobody knows if Proxmox got it, and is never sent again. `WaitingForNode` goes on within its limit.
 - After a job ends, the guest list of that node is read at once.
 - `Shutdown` and `Stop` that end well set `stopped_by_user`. A failed one does not.
 - **Start with the node off:** the job powers the node on as in stage 1, waits for it, reads the guest list again, and starts the guest only if it is not already running. After 5 minutes it fails with "The server did not turn on in time". Without a MAC it is refused at once.
-- Errors: `busy`, `already_running`, `not_running`, `guest_not_found`, `no_mac`, or the Proxmox message.
+- **Before turning on the node,** the setting decides. `Ask`: only with `turn_on_node: true`, otherwise 409 `node_off`. `Automatic`: always. `Never`: 409 `node_off` even with `turn_on_node: true`. When it refuses, no wake-up packet is sent.
+- Errors: `node_off`, `busy`, `already_running`, `not_running`, `guest_not_found`, `no_mac`, or the Proxmox message.
 
-- [ ] **Step 1: failing tests:** `action_is_followed_to_the_end`, `failed_task_shows_the_proxmox_message`, `second_action_is_busy`, `forced_stop_overrules_a_shutdown`, `restart_follows_the_same_task`, `restart_never_sends_twice`: the fake node counts one `POST`. `start_wakes_the_node_first`, `guest_that_started_by_itself_is_not_started`, `node_that_stays_off_fails_after_5_minutes`, `rookery_restart_keeps_waiting_for_the_node`, `failed_shutdown_is_not_stopped_by_user`, `forgotten_task_is_unknown`.
+- [ ] **Step 1: failing tests:** `action_is_followed_to_the_end`, `failed_task_shows_the_proxmox_message`, `second_action_is_busy`, `forced_stop_overrules_a_shutdown`, `restart_follows_the_same_task`, `restart_never_sends_twice`: the fake node counts one `POST`. `start_wakes_the_node_first`, `asking_needs_a_yes`, `never_sends_no_wake_up_packet`, `automatic_needs_no_yes`, `guest_that_started_by_itself_is_not_started`, `node_that_stays_off_fails_after_5_minutes`, `rookery_restart_keeps_waiting_for_the_node`, `failed_shutdown_is_not_stopped_by_user`, `forgotten_task_is_unknown`.
 - [ ] **Step 2:** `cargo test --test jobs`. Expected: FAIL.
 - [ ] **Step 3:** implement.
 - [ ] **Step 4:** `cargo test`. Expected: PASS.
@@ -242,7 +248,7 @@ impl Jobs {
 
 ### Task 5: Buttons and guest page
 
-**Files:** Create `web/src/{guest-actions,guest-page,jobs}.ts`, `web/e2e/actions.spec.ts`. Modify `web/src/{guests-page,power-dialog,shell,style.css}`, `web/src/widgets/guests.ts`, `web/src/i18n/{en,it}.ts`, `server/src/api/power.rs`, `server/examples/dev_server.rs`.
+**Files:** Create `web/src/{guest-actions,guest-page,settings-page,jobs}.ts`, `web/e2e/actions.spec.ts`. Modify `web/src/{guests-page,power-dialog,shell,style.css}`, `web/src/widgets/guests.ts`, `web/src/i18n/{en,it}.ts`, `server/src/api/power.rs`, `server/examples/dev_server.rs`.
 
 **Interfaces, Consumes:** Tasks 2 to 4. **Produces:**
 ```ts
@@ -251,12 +257,18 @@ export function guestPage(store: Store, node: number, vmid: number): Page;      
 ```
 - **Quick actions,** in the widget and in the list: "Start" when off, "Shut down" when on. The others are on the page: reboot, forced stop.
 - **Confirmation** for everything except start. With the "DNS" or "DHCP" label: "This guest provides DNS to the network. The network may not work during this operation." The same line when shutting down or rebooting the node that hosts it: `shutdown-preview` gains `labels` for each guest. Forced stop warns about lost data. If Rookery runs on that node, the confirmation of a guest says that it could be Rookery itself.
-- **Node off:** "Start" reads "Turn on node-b and start". The steps are shown as they happen: "Turning on node-b", "Starting", "Running".
+- **Node off,** by the setting:
+  - Ask: "Start" opens a confirmation, "node-b is off. Turn it on and start proxy?".
+  - Automatic: the button reads "Turn on node-b and start" and asks nothing.
+  - Never: the button is disabled, with "node-b cannot be reached. Turn it on first".
+  - Without a MAC address the last form applies, and says that the address is missing.
+- **Settings page,** `#/settings`, from the top bar: the three choices, each with one line that explains it.
+- The steps are shown as they happen: "Turning on node-b", "Starting", "Running".
 - While a job runs, its button is replaced by the step in words. An outcome that is not good stays on the row until it is closed, with the Proxmox message and "Show the full text".
 - **Page:** state, uptime, CPU, RAM, network cards, "Always on" or "On demand" with an explanation, the two labels, actions, latest tasks of that guest. Snapshots, links, configuration and console join in the next tasks.
 - A missing privilege hides no button: it is disabled and the reason is next to it, with the command once per page.
 
-- [ ] **Step 1: failing tests:** e2e: start and stop from the widget. Shutdown needs the confirmation and Escape cancels it. The DNS warning on the guest and on its node. The steps with the node off, then the guest on. A failed start keeps its message after a reload. A guest set to "always on" that stops turns into an alarm, and reads "stopped by you" when Rookery stopped it. An old token disables the button and names `VM.PowerMgmt`. The page of a guest that no longer exists says so. The keyboard focus stays in place when a row changes.
+- [ ] **Step 1: failing tests:** e2e: start and stop from the widget. Shutdown needs the confirmation and Escape cancels it. The DNS warning on the guest and on its node. The three choices with the node off, changed in the settings. The steps, then the guest on. A failed start keeps its message after a reload. A guest set to "always on" that stops turns into an alarm, and reads "stopped by you" when Rookery stopped it. An old token disables the button and names `VM.PowerMgmt`. The page of a guest that no longer exists says so. The keyboard focus stays in place when a row changes.
 - [ ] **Step 2:** `npm run e2e -- --trace off`. Expected: FAIL.
 - [ ] **Step 3:** implement.
 - [ ] **Step 4:** same command. Expected: PASS.
