@@ -13,6 +13,7 @@ use crate::AppState;
 use crate::nodes::{
     Node, SaveError, format_mac, parse_endpoint, parse_fingerprint, parse_mac, parse_token,
 };
+use crate::poller::NodeView;
 use crate::pve::{Endpoint, PveClient, Token, read_fingerprint};
 use crate::state::Mode;
 
@@ -31,8 +32,8 @@ pub async fn probe(_: Admin, Body(body): Body<Probe>) -> Result<Json<Value>, Api
     })))
 }
 
-pub async fn list(_: Admin, State(state): State<AppState>) -> Result<Json<Vec<Node>>, ApiError> {
-    Ok(Json(state.nodes.list().await?))
+pub async fn list(_: Admin, State(state): State<AppState>) -> Json<Vec<NodeView>> {
+    Json(state.poller.snapshot())
 }
 
 #[derive(Deserialize)]
@@ -86,6 +87,7 @@ pub async fn create(
         hosts_panel: input.hosts_panel,
     };
     let node = state.nodes.insert(node, token.secret).await?;
+    state.poller.reload(node.id).await?;
     tracing::info!("server {} added", node.id);
     let saved = Saved {
         node,
@@ -144,6 +146,7 @@ pub async fn update(
         .nodes
         .update(node, new_secret.then_some(token.secret))
         .await?;
+    state.poller.reload(id).await?;
     Ok(Json(Saved {
         node,
         missing_privileges: checked.missing,
@@ -158,6 +161,7 @@ pub async fn remove(
     if !state.nodes.delete(id).await? {
         return Err(anyhow::Error::from(SaveError::NotFound).into());
     }
+    state.poller.remove(id).await;
     tracing::info!("server {id} removed");
     Ok(StatusCode::NO_CONTENT)
 }

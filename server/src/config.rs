@@ -2,6 +2,7 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -14,6 +15,27 @@ pub struct Config {
     /// PEM files of a certificate to use in place of the generated one.
     pub tls_cert: Option<PathBuf>,
     pub tls_key: Option<PathBuf>,
+    // The rest is not in the file: only the tests change it.
+    #[serde(skip)]
+    pub wake_port: u16,
+    #[serde(skip)]
+    pub timing: Timing,
+}
+
+#[derive(Clone, Debug)]
+pub struct Timing {
+    pub poll: Duration,
+    /// How often an open page is checked and kept connected.
+    pub keep_alive: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Timing {
+            poll: Duration::from_secs(10),
+            keep_alive: Duration::from_secs(20),
+        }
+    }
 }
 
 impl Default for Config {
@@ -23,6 +45,8 @@ impl Default for Config {
             data_dir: PathBuf::from("/var/lib/rookery"),
             tls_cert: None,
             tls_key: None,
+            wake_port: 9,
+            timing: Timing::default(),
         }
     }
 }

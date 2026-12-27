@@ -27,6 +27,22 @@ pub enum Transition {
     Rebooting,
 }
 
+impl Transition {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Transition::Starting => "starting",
+            Transition::Stopping => "stopping",
+            Transition::Rebooting => "rebooting",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Transition> {
+        [Self::Starting, Self::Stopping, Self::Rebooting]
+            .into_iter()
+            .find(|transition| transition.as_str() == name)
+    }
+}
+
 /// The node answers, but Rookery cannot use it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "problem", content = "message", rename_all = "snake_case")]

@@ -6,12 +6,21 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
 
 use reqwest::{Method, RequestBuilder, Response};
 use rookery::clock::Clock;
-use rookery::{AppState, config::Config};
+use rookery::{
+    AppState,
+    config::{Config, Timing},
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
+
+thread_local! {
+    /// Each test runs in its own thread, so it can listen on its own port.
+    pub static WAKE_PORT: std::cell::Cell<u16> = const { std::cell::Cell::new(9) };
+}
 
 pub fn config(data_dir: &Path) -> Config {
     Config {
@@ -19,6 +28,11 @@ pub fn config(data_dir: &Path) -> Config {
         data_dir: data_dir.to_owned(),
         tls_cert: None,
         tls_key: None,
+        wake_port: WAKE_PORT.with(|port| port.get()),
+        timing: Timing {
+            poll: Duration::from_millis(20),
+            keep_alive: Duration::from_millis(100),
+        },
     }
 }
 
@@ -122,11 +136,10 @@ impl TestServer {
             .post("/api/setup", json!({ "code": code, "password": PASSWORD }))
             .await;
         assert_eq!(response.status(), 204);
-        self.admin(&response).await
+        self.with_cookie(cookie(&response)).await
     }
 
-    async fn admin(&self, response: &Response) -> Admin<'_> {
-        let cookie = cookie(response);
+    pub async fn with_cookie(&self, cookie: String) -> Admin<'_> {
         let session: Value = self
             .http
             .get(self.url("/api/session"))
@@ -173,6 +186,38 @@ impl Admin<'_> {
     pub async fn get(&self, path: &str) -> (u16, Value) {
         self.send(Method::GET, path, Value::Null).await
     }
+
+    pub async fn node(&self, id: i64) -> Value {
+        let (_, list) = self.get("/api/nodes").await;
+        let mut entries = list.as_array().unwrap().iter();
+        entries
+            .find(|entry| entry["node"]["id"] == id)
+            .unwrap()
+            .clone()
+    }
+
+    pub async fn wait_for(&self, id: i64, wanted: impl Fn(&Value) -> bool) -> Value {
+        let mut last = Value::Null;
+        for _ in 0..500 {
+            last = self.node(id).await;
+            if wanted(&last) {
+                return last;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("still {last}");
+    }
+
+    pub async fn events(&self) -> Events {
+        let request = self.request(Method::GET, "/api/events");
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["content-type"], "text/event-stream");
+        Events {
+            response,
+            text: String::new(),
+        }
+    }
 }
 
 pub fn cookie(response: &Response) -> String {
@@ -199,4 +244,28 @@ pub fn node_input(fake: &fake_pve::FakePve) -> Value {
 /// The configuration of a node in a list.
 pub fn node_of(entry: &Value) -> &Value {
     entry.get("node").unwrap_or(entry)
+}
+
+pub struct Events {
+    response: Response,
+    text: String,
+}
+
+impl Events {
+    /// The data of the next event, or nothing when the server ends the stream.
+    pub async fn next(&mut self) -> Option<Value> {
+        loop {
+            if let Some((event, rest)) = self.text.split_once("\n\n") {
+                let data = event.lines().find_map(|line| line.strip_prefix("data: "));
+                let data = data.map(|data| serde_json::from_str(data).unwrap());
+                self.text = rest.to_owned();
+                if data.is_some() {
+                    return data;
+                }
+            } else {
+                let part = self.response.chunk().await.unwrap()?;
+                self.text.push_str(str::from_utf8(&part).unwrap());
+            }
+        }
+    }
 }

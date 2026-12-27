@@ -1,0 +1,90 @@
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use serde::Serialize;
+
+use super::nodes::find;
+use super::{Admin, ApiError};
+use crate::AppState;
+use crate::nodes::SaveError;
+use crate::poller::{Acting, NodeView};
+use crate::power::{self, PowerError};
+use crate::pve::{Guest, NodeCommand};
+use crate::state::Event;
+
+type Accepted = Result<(StatusCode, Json<NodeView>), ApiError>;
+
+pub async fn start(_: Admin, State(state): State<AppState>, Path(id): Path<i64>) -> Accepted {
+    let acting = act(&state, id).await?;
+    let view = power::start(&state, acting).await?;
+    tracing::info!("server {id}: power-on requested");
+    accepted(view)
+}
+
+pub async fn shutdown(_: Admin, State(state): State<AppState>, Path(id): Path<i64>) -> Accepted {
+    let acting = act(&state, id).await?;
+    let view = power::stop(&state, acting, NodeCommand::Shutdown).await?;
+    tracing::info!("server {id}: shutdown requested");
+    accepted(view)
+}
+
+pub async fn reboot(_: Admin, State(state): State<AppState>, Path(id): Path<i64>) -> Accepted {
+    let acting = act(&state, id).await?;
+    let view = power::stop(&state, acting, NodeCommand::Reboot).await?;
+    tracing::info!("server {id}: reboot requested");
+    accepted(view)
+}
+
+pub async fn dismiss(_: Admin, State(state): State<AppState>, Path(id): Path<i64>) -> Accepted {
+    let mut acting = act(&state, id).await?;
+    acting.apply(Event::Dismissed).await;
+    accepted(acting.node_view())
+}
+
+#[derive(Serialize)]
+pub struct Preview {
+    /// Missing when the token cannot see every guest.
+    running: Option<Vec<Guest>>,
+    hosts_panel: bool,
+}
+
+/// What a shutdown would stop.
+pub async fn preview(
+    _: Admin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Preview>, ApiError> {
+    let node = find(&state, id).await?;
+    let client = state.nodes.client(id).await?;
+    // Proxmox silently leaves out the guests that the token cannot see.
+    let running = if client.permissions().await?.has("/vms", "VM.Audit") {
+        Some(client.running_guests(&node.pve_node).await?)
+    } else {
+        None
+    };
+    Ok(Json(Preview {
+        running,
+        hosts_panel: node.hosts_panel,
+    }))
+}
+
+async fn act(state: &AppState, id: i64) -> Result<Acting, ApiError> {
+    let acting = state.poller.act(id).await;
+    acting.ok_or_else(|| anyhow::Error::from(SaveError::NotFound).into())
+}
+
+fn accepted(view: NodeView) -> Accepted {
+    Ok((StatusCode::ACCEPTED, Json(view)))
+}
+
+impl From<&PowerError> for ApiError {
+    fn from(error: &PowerError) -> ApiError {
+        let (status, code) = match error {
+            PowerError::Busy => (StatusCode::CONFLICT, "busy"),
+            PowerError::AlreadyOn => (StatusCode::CONFLICT, "already_on"),
+            PowerError::NoMac => (StatusCode::UNPROCESSABLE_ENTITY, "no_mac"),
+            PowerError::Network(_) => (StatusCode::BAD_GATEWAY, "wake_failed"),
+        };
+        ApiError::new(status, code, error.to_string())
+    }
+}

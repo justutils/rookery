@@ -23,6 +23,19 @@ impl Version {
 pub struct NodeStatus {
     /// Seconds since the node started.
     pub uptime: u64,
+    #[serde(default)]
+    pveversion: Option<String>,
+}
+
+impl NodeStatus {
+    /// Proxmox writes it as "pve-manager/9.1.2/hash".
+    pub fn version(&self) -> Option<String> {
+        self.pveversion
+            .as_deref()?
+            .split('/')
+            .nth(1)
+            .map(str::to_owned)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

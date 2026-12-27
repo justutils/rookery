@@ -212,6 +212,16 @@ pub async fn find_session(db: &Db, token: &str, now: i64) -> Result<Option<Sessi
     .await
 }
 
+/// Checks a session without renewing it.
+pub async fn is_open(db: &Db, token_hash: Vec<u8>, now: i64) -> Result<bool> {
+    db.call(move |connection| {
+        Ok(connection
+            .prepare("SELECT 1 FROM sessions WHERE token_hash = ?1 AND expires_at > ?2")?
+            .exists(params![token_hash, now])?)
+    })
+    .await
+}
+
 pub async fn close_session(db: &Db, token_hash: Vec<u8>) -> Result<()> {
     db.call(move |connection| {
         connection.execute("DELETE FROM sessions WHERE token_hash = ?1", [token_hash])?;

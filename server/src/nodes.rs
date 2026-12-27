@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::db::Db;
 use crate::pve::{Endpoint, PveClient, Token};
 use crate::secrets::SecretBox;
-use crate::state::Mode;
+use crate::state::{Mode, Saved, Transition};
 
 const DEFAULT_PORT: u16 = 8006;
 
@@ -157,6 +157,46 @@ impl NodeStore {
                     .optional()?;
                 let sealed = sealed.ok_or(SaveError::NotFound)?;
                 Ok(String::from_utf8(secrets.open(&context(id), &sealed)?)?)
+            })
+            .await
+    }
+
+    pub async fn saved_state(&self, id: i64) -> Result<Saved> {
+        self.db
+            .call(move |connection| {
+                let sql = "SELECT stopped_by_user, transition, transition_since, start_failed
+                           FROM nodes WHERE id = ?1";
+                let saved = connection.query_row(sql, [id], |row| {
+                    let transition: Option<String> = row.get(1)?;
+                    let transition = transition.and_then(|name| Transition::from_name(&name));
+                    let since: Option<i64> = row.get(2)?;
+                    Ok(Saved {
+                        stopped_by_user: row.get(0)?,
+                        transition: transition.zip(since),
+                        start_failed: row.get(3)?,
+                    })
+                });
+                Ok(saved.optional()?.unwrap_or_default())
+            })
+            .await
+    }
+
+    pub async fn save_state(&self, id: i64, saved: Saved) -> Result<()> {
+        self.db
+            .call(move |connection| {
+                connection.execute(
+                    "UPDATE nodes SET stopped_by_user = ?1, transition = ?2,
+                                      transition_since = ?3, start_failed = ?4
+                     WHERE id = ?5",
+                    params![
+                        saved.stopped_by_user,
+                        saved.transition.map(|(transition, _)| transition.as_str()),
+                        saved.transition.map(|(_, since)| since),
+                        saved.start_failed,
+                        id,
+                    ],
+                )?;
+                Ok(())
             })
             .await
     }

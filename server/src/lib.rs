@@ -4,6 +4,8 @@ pub mod clock;
 pub mod config;
 pub mod db;
 pub mod nodes;
+pub mod poller;
+pub mod power;
 pub mod pve;
 pub mod secrets;
 pub mod state;
@@ -22,6 +24,7 @@ use crate::clock::{Clock, SystemClock};
 use crate::config::Config;
 use crate::db::Db;
 use crate::nodes::NodeStore;
+use crate::poller::Poller;
 use crate::secrets::SecretBox;
 
 #[derive(Clone)]
@@ -30,6 +33,7 @@ pub struct AppState {
     pub db: Db,
     pub secrets: SecretBox,
     pub nodes: NodeStore,
+    pub poller: Poller,
     pub auth: Arc<Auth>,
     pub clock: Arc<dyn Clock>,
 }
@@ -66,9 +70,12 @@ impl AppState {
         let secrets = SecretBox::load_or_create(&key_path)?;
         let db = Db::open(&db_path)?;
         let auth = Arc::new(Auth::load(&db).await?);
+        let nodes = NodeStore::new(db.clone(), secrets.clone());
+        let poller = Poller::new(nodes.clone(), clock.clone(), config.timing.poll);
         Ok(AppState {
             config: Arc::new(config),
-            nodes: NodeStore::new(db.clone(), secrets.clone()),
+            nodes,
+            poller,
             db,
             secrets,
             auth,
@@ -90,10 +97,21 @@ fn check_owner(db_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Answers HTTPS requests on `listener` until the task is dropped.
+/// Stops the polls when the server ends, whatever the reason.
+struct StopPolls(Poller);
+
+impl Drop for StopPolls {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
+/// Polls the nodes and answers HTTPS requests on `listener` until the task is dropped.
 pub async fn serve(state: AppState, listener: TcpListener) -> Result<()> {
     listener.set_nonblocking(true)?;
     let tls = RustlsConfig::from_config(tls::server_config(&state).await?);
+    let _stop = StopPolls(state.poller.clone());
+    state.poller.start().await?;
     let app = api::router(state).into_make_service_with_connect_info::<SocketAddr>();
     axum_server::from_tcp_rustls(listener, tls)?
         .serve(app)

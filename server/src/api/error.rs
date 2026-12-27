@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use crate::nodes::SaveError;
+use crate::power::PowerError;
 use crate::pve::PveError;
 
 /// Every API error reaches the browser as `{"error": {"code", "message"}}`.
@@ -33,6 +34,9 @@ impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> ApiError {
         if let Some(error) = error.downcast_ref::<PveError>() {
             return error.clone().into();
+        }
+        if let Some(error) = error.downcast_ref::<PowerError>() {
+            return error.into();
         }
         if let Some(error) = error.downcast_ref::<SaveError>() {
             let (status, code) = match error {
