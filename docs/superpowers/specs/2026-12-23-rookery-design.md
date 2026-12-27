@@ -14,7 +14,7 @@ People need one place to see and manage everything, including nodes that are not
 
 1. Manage N Proxmox servers: add, edit and remove them from the console.
 2. A dashboard of widgets. Each widget covers one node or all of them.
-3. Decide per server whether being off is an error.
+3. Decide per server, and per VM or container, whether being off is an error.
 4. Power servers on and off.
 5. Create and manage VMs and containers.
 6. Read logs.
@@ -99,6 +99,15 @@ If an address belongs to a cluster, Rookery refuses it and says why. Only standa
 - While a requested power-on or shutdown is running, the status is "starting" or "stopping".
 - Power-on: if the node does not answer within 5 minutes it is an error, in both modes. The error clears on a retry, with a "dismiss" button, or by itself when the node answers. Shutdown: same limit, with a warning if the node still answers.
 
+### VMs and containers
+
+Each guest has the same choice as a server: "always on" or "on demand". New guests start as "on demand", so nothing raises an alarm until the user asks for it.
+
+- An "always on" guest that is stopped is an error, in red.
+- If its node is off, the guest is grey and raises no alarm of its own. The node already says what happened.
+- A guest stopped from Rookery reads "stopped by you", as servers do.
+- Templates have no choice and never raise alarms.
+
 ### Power on and off
 
 - **Power on:** Rookery sends a Wake-on-LAN packet. The Proxmox API does this only between nodes of the same cluster, so it does not help here. The Rookery container must be on the same local network as the servers. This is the only supported method: no smart plugs or IPMI. Without a MAC address the power-on button is not shown.
@@ -121,6 +130,11 @@ If an address belongs to a cluster, Rookery refuses it and says why. Only standa
 | VMs and containers | List with status and quick actions |
 | Updates | Pending packages and required reboots, per node and per guest |
 | Recent tasks | Latest tasks, with failures highlighted |
+| Logs | Latest journal messages, filtered by level: info, warning, error |
+
+**Updates in the top bar.** An icon with the number of machines that have updates is visible on every page. A click opens the full list. It turns red when security updates are pending. The widget is optional, for those who want the detail per node.
+
+**Log levels.** The journal has eight priorities. "Error" covers 0 to 3, "warning" adds 4, "info" adds 5 and 6. Debug messages are never shown in the widget. Proxmox VE offers this filter from version 9.2.4. On older nodes the widget shows the messages without levels and says so. The widget covers the nodes: guests keep their own logs, which the Proxmox API does not offer.
 
 Charts use the history Proxmox already keeps. Rookery stores no metrics of its own.
 
@@ -179,7 +193,7 @@ Remaining risk: someone who already controls Rookery could read the password whi
 ## Logs
 
 - **Tasks:** a list per node and per guest, with the full text and live updates.
-- **System:** the node's journal, filtered by service and time range.
+- **System:** the node's journal, filtered by level, service and time range. It needs `Sys.Syslog` on the node.
 - Logs inside guests are not covered. Read them from the console.
 - Logs cannot be read while the node is off. Rookery says so.
 
@@ -291,8 +305,8 @@ Some guests provide DNS or DHCP to the whole network. Stopping or updating them 
 ## Stages
 
 1. **Base:** login, server management, status, power on and off.
-2. **Dashboard:** grid, widgets, last value of stopped nodes, read-only node updates.
-3. **Management:** list, actions, start on a stopped node, logs, snapshots, console.
+2. **Dashboard:** grid, widgets, logs with levels, last value of stopped nodes, read-only node updates with the icon in the top bar.
+3. **Management:** list, alarm choice per guest, actions, start on a stopped node, full logs, snapshots, console.
 4. **Creation:** disk and network changes, creation and deletion, privileged containers.
 5. **Updates:** installation on nodes, agent for VMs and containers, `apt` and `pihole` sources, DNS and DHCP detection.
 
