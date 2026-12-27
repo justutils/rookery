@@ -15,7 +15,9 @@ use crate::clock::Clock;
 use crate::db::Db;
 use crate::guests::GuestView;
 use crate::power::{self, PowerError};
-use crate::pve::{GuestCommand, GuestId, GuestKind, Outcome, PveClient, PveError, TaskState};
+use crate::pve::{
+    GuestCommand, GuestId, GuestKind, Outcome, PveClient, PveError, TaskState, is_snapshot_name,
+};
 use crate::settings::NodeOff;
 use crate::state::View;
 
@@ -122,6 +124,8 @@ pub enum JobError {
     NotRunning,
     #[error("The server is not on")]
     NodeOff,
+    #[error("This snapshot name is not valid")]
+    SnapshotName,
     #[error("This action does not exist any more")]
     NotFound,
 }
@@ -358,6 +362,24 @@ impl Jobs {
 /// What a job sends to Proxmox.
 enum Request {
     Power(GuestCommand),
+    CreateSnapshot {
+        name: String,
+        description: String,
+        memory: bool,
+    },
+    RollBack {
+        name: String,
+        start: bool,
+    },
+    DeleteSnapshot {
+        name: String,
+    },
+}
+
+pub enum SnapshotRequest {
+    Create { description: String, memory: bool },
+    RollBack,
+    Delete,
 }
 
 impl Request {
@@ -369,6 +391,17 @@ impl Request {
     ) -> Result<String, PveError> {
         match self {
             Request::Power(command) => client.guest_command(node, guest, *command).await,
+            Request::CreateSnapshot {
+                name,
+                description,
+                memory,
+            } => {
+                client
+                    .create_snapshot(node, guest, name, description, *memory)
+                    .await
+            }
+            Request::RollBack { name, start } => client.roll_back(node, guest, name, *start).await,
+            Request::DeleteSnapshot { name } => client.delete_snapshot(node, guest, name).await,
         }
     }
 }
@@ -404,6 +437,51 @@ pub async fn power(
     let job = jobs.accept(node_id, &guest, command.into(), "", step, may);
     let job = job.await?;
     jobs.spawn(state, job.id, Some(Request::Power(command)));
+    Ok(job)
+}
+
+/// Makes, deletes or goes back to a snapshot.
+pub async fn snapshot(
+    state: &AppState,
+    node_id: i64,
+    vmid: u32,
+    name: String,
+    request: SnapshotRequest,
+) -> Result<Job> {
+    if !is_snapshot_name(&name) {
+        return Err(JobError::SnapshotName.into());
+    }
+    state.guests.get(node_id, vmid)?;
+    if state.poller.online_node(node_id).is_none() {
+        return Err(JobError::NodeOff.into());
+    }
+    let _ = state.poller.read_guests(node_id).await;
+    let guest = state.guests.get(node_id, vmid)?;
+    let detail = name.clone();
+    let (action, request) = match request {
+        SnapshotRequest::Create {
+            description,
+            memory,
+        } => {
+            // Only a running VM has a RAM to keep.
+            let memory = memory && guest.status.kind == GuestKind::Vm && guest.status.running;
+            let request = Request::CreateSnapshot {
+                name,
+                description,
+                memory,
+            };
+            (Action::SnapshotCreate, request)
+        }
+        SnapshotRequest::RollBack => {
+            let start = guest.status.running;
+            (Action::SnapshotRollback, Request::RollBack { name, start })
+        }
+        SnapshotRequest::Delete => (Action::SnapshotDelete, Request::DeleteSnapshot { name }),
+    };
+    let jobs = &state.jobs;
+    let job = jobs.accept(node_id, &guest, action, &detail, Step::Sending, |_| false);
+    let job = job.await?;
+    jobs.spawn(state, job.id, Some(request));
     Ok(job)
 }
 

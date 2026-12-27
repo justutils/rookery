@@ -7,6 +7,7 @@ import { copier, networkList } from "./guests-page.ts";
 import { bytes, duration, language, percent, t } from "./i18n.ts";
 import { privilegeHint } from "./privilege.ts";
 import type { Page } from "./shell.ts";
+import { snapshotsSection } from "./snapshots.ts";
 import type { Store } from "./store.ts";
 import type { GuestView, Label, Mode } from "./types.ts";
 
@@ -54,6 +55,7 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
   };
 
   const drawn = new Map<string, { element: HTMLElement; content: string }>();
+  const snapshots = snapshotsSection(store, path);
   const parts: [string, (row: Row) => HTMLElement | null][] = [
     ["facts", (row) => factsCard(row, store)],
     ["network", (row) => networkCard(row, copy)],
@@ -86,7 +88,9 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
     const focused = document.activeElement?.getAttribute("data-focus");
     const row = { node: view, guest };
     put(head, draw("head", heading(row)));
-    put(sections, parts.flatMap(([name, build]) => draw(name, build(row))));
+    snapshots.show(row);
+    const [facts, ...others] = parts.map(([name, build]) => draw(name, build(row)));
+    put(sections, [...facts!, ...(guest.status.template ? [] : [snapshots.element]), ...others.flat()]);
     if (focused) restoreFocus(focused, element);
   };
   show();

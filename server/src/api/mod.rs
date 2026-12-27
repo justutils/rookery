@@ -10,6 +10,7 @@ mod jobs;
 mod nodes;
 mod power;
 mod reads;
+mod snapshots;
 mod updates;
 
 use axum::extract::{DefaultBodyLimit, Request};
@@ -49,6 +50,18 @@ pub fn router(state: AppState) -> Router {
         .route("/nodes/{id}/guests/{vmid}/shutdown", post(jobs::shutdown))
         .route("/nodes/{id}/guests/{vmid}/stop", post(jobs::stop))
         .route("/nodes/{id}/guests/{vmid}/reboot", post(jobs::reboot))
+        .route(
+            "/nodes/{id}/guests/{vmid}/snapshots",
+            get(snapshots::list).post(snapshots::create),
+        )
+        .route(
+            "/nodes/{id}/guests/{vmid}/snapshots/{name}",
+            delete(snapshots::delete),
+        )
+        .route(
+            "/nodes/{id}/guests/{vmid}/snapshots/{name}/rollback",
+            post(snapshots::roll_back),
+        )
         .route("/jobs/{id}", delete(jobs::dismiss))
         .route("/jobs/{id}/log", get(jobs::log))
         .route("/settings", get(jobs::settings).put(jobs::save_settings))

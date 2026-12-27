@@ -236,3 +236,58 @@ test("the guest page fits a phone", async ({ page }) => {
     await page.screenshot({ path: `${process.env.SHOTS}/dash.png`, fullPage: true });
   }
 });
+
+test("snapshots are made, used and deleted", async ({ page }) => {
+  await setUp(page);
+  const LIST = "/lxc/102/snapshot";
+  const kept = { name: "before-update", description: "<b>good</b>", snaptime: 1799990000 };
+  await list("running");
+  await command(`answer 0 ${LIST} []`);
+  await command(`accept 0 ${LIST} ${UPID}`);
+  await command(`accept 0 ${LIST}/before-update/rollback ${UPID}`);
+  await command(`accept_delete 0 ${LIST}/before-update ${UPID}`);
+  await task({ status: "running" });
+  await add(page, 0, "node-a");
+  await openGuest(page);
+  const card = page.getByRole("region", { name: "Snapshots" });
+  const dialog = page.getByRole("dialog");
+  await expect(card).toContainText("There are no snapshots");
+  await card.getByRole("button", { name: "New snapshot" }).click();
+  await expect(dialog.getByLabel("Name")).toHaveValue(/^before-\d{8}-\d{4}$/);
+  await expect(dialog.getByLabel("Keep the RAM")).toHaveCount(0);
+  await dialog.getByLabel("Name").fill("1");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog).toContainText("must start with a letter");
+  await dialog.getByLabel("Name").fill("before-update");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByText("Creating snapshot before-update")).toBeVisible();
+  await expect(card.getByRole("button", { name: "New snapshot" })).toBeDisabled();
+  await command(`answer 0 ${LIST} ${JSON.stringify([kept])}`);
+  await task({ status: "stopped", exitstatus: "OK" });
+  // The text is a text.
+  await expect(card).toContainText("<b>good</b>");
+  await card.getByRole("button", { name: "Roll back" }).click();
+  await expect(dialog).toContainText("Everything written after that is lost");
+  await expect(dialog).toContainText("It is stopped at once");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/snapshots.png` });
+  await task({ status: "running" });
+  await dialog.getByRole("button", { name: "Roll back" }).click();
+  await expect(page.getByText("Going back to before-update")).toBeVisible();
+  await task({ status: "stopped", exitstatus: "OK" });
+  await card.getByRole("button", { name: "Delete" }).click();
+  await command(`answer 0 ${LIST} []`);
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect(card).toContainText("There are no snapshots");
+});
+
+test("a storage without snapshots says so", async ({ page }) => {
+  await setUp(page);
+  await list("running");
+  await command('answer 0 /lxc/102/feature {"hasFeature":0}');
+  await command("answer 0 /lxc/102/snapshot []");
+  await add(page, 0, "node-a");
+  await openGuest(page);
+  const card = page.getByRole("region", { name: "Snapshots" });
+  await expect(card).toContainText("does not support snapshots");
+  await expect(card.getByRole("button", { name: "New snapshot" })).toHaveCount(0);
+});

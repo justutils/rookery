@@ -118,6 +118,15 @@ export interface Job {
   message: string;
 }
 
+export interface Snapshot {
+  name: string;
+  description: string;
+  time: number | null;
+  parent: string | null;
+  /** It also holds the RAM of a running VM. */
+  memory: boolean;
+}
+
 export interface Settings {
   /** What to do when a guest is started and its server is off. */
   node_off: "ask" | "automatic" | "never";

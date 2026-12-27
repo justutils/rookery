@@ -15,7 +15,7 @@ use crate::settings::Settings;
 const LINES: u32 = 2000;
 
 type Guest = Path<(i64, u32)>;
-type Accepted = Result<(StatusCode, Json<Job>), ApiError>;
+pub(super) type Accepted = Result<(StatusCode, Json<Job>), ApiError>;
 
 #[derive(Deserialize)]
 pub struct Start {
@@ -106,6 +106,7 @@ impl From<&JobError> for ApiError {
             JobError::AlreadyRunning => (StatusCode::CONFLICT, "already_running"),
             JobError::NotRunning => (StatusCode::CONFLICT, "not_running"),
             JobError::NodeOff => (StatusCode::CONFLICT, "node_off"),
+            JobError::SnapshotName => (StatusCode::UNPROCESSABLE_ENTITY, "snapshot_name"),
             JobError::NotFound => (StatusCode::NOT_FOUND, "job_not_found"),
         };
         ApiError::new(status, code, error.to_string())

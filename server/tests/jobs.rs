@@ -507,3 +507,88 @@ async fn old_jobs_go_away() {
     assert_eq!(admin.send(Method::DELETE, &path, Value::Null).await.0, 204);
     assert!(server.state.jobs.snapshot().is_empty());
 }
+
+fn snapshots(fake: &FakePve) {
+    let path = format!("{LXC}/102/snapshot");
+    fake.respond("POST", &path, 200, json!(UPID));
+    fake.respond("DELETE", &format!("{path}/before"), 200, json!(UPID));
+    fake.respond("POST", &format!("{path}/before/rollback"), 200, json!(UPID));
+}
+
+#[tokio::test]
+async fn snapshots_are_listed_made_and_deleted() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    guest(&fake, "stopped");
+    snapshots(&fake);
+    task(&fake, ended("OK"));
+    let id = add(&server, &admin, &fake, None).await;
+    let url = format!("/api/nodes/{id}/guests/102/snapshots");
+    let (status, body) = admin.get(&url).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["supported"], true);
+    assert_eq!(body["snapshots"][0]["name"], "snapshot-2");
+    assert_eq!(body["snapshots"][1]["name"], "snapshot-1");
+    let new = json!({ "name": "before", "description": "a <b>", "memory": false });
+    let (status, made) = admin.send(Method::POST, &url, new).await;
+    assert_eq!(
+        (status, &made["action"], &made["detail"]),
+        (202, &json!("snapshot_create"), &json!("before"))
+    );
+    wait(&server, made["id"].as_i64().unwrap(), step("done")).await;
+    let (status, gone) = admin
+        .send(Method::DELETE, &format!("{url}/before"), Value::Null)
+        .await;
+    assert_eq!((status, &gone["action"]), (202, &json!("snapshot_delete")));
+    wait(&server, gone["id"].as_i64().unwrap(), step("done")).await;
+    let feature = json!({ "hasFeature": 0 });
+    fake.respond("GET", &format!("{LXC}/102/feature"), 200, feature);
+    assert_eq!(admin.get(&url).await.1["supported"], false);
+}
+
+#[tokio::test]
+async fn rollback_restarts_what_was_running() {
+    for (state, start) in [("running", "start=1"), ("stopped", "start=0")] {
+        let (server, fake) = (TestServer::start().await, FakePve::start().await);
+        let admin = server.set_up().await;
+        guest(&fake, state);
+        snapshots(&fake);
+        task(&fake, ended("OK"));
+        let id = add(&server, &admin, &fake, None).await;
+        let url = format!("/api/nodes/{id}/guests/102/snapshots/before/rollback");
+        let (status, made) = admin.send(Method::POST, &url, json!({})).await;
+        assert_eq!(status, 202, "{made}");
+        let made = wait(&server, made["id"].as_i64().unwrap(), step("done")).await;
+        assert_eq!(made["outcome"], "ok");
+        let requests = fake.requests();
+        let sent = requests.iter().find(|one| one.method == "POST").unwrap();
+        assert_eq!(sent.body, start);
+    }
+}
+
+#[tokio::test]
+async fn bad_snapshot_name_is_refused() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    guest(&fake, "stopped");
+    let id = add(&server, &admin, &fake, None).await;
+    let url = format!("/api/nodes/{id}/guests/102/snapshots");
+    for name in ["", "a", "1st", "current", "a b", "a/b", &"a".repeat(41)] {
+        let new = json!({ "name": name, "description": "", "memory": false });
+        let (status, body) = admin.send(Method::POST, &url, new).await;
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (422, &json!("snapshot_name")),
+            "{name}"
+        );
+    }
+    let (status, _) = admin
+        .send(
+            Method::POST,
+            &format!("{url}/a%2F..%2Fb/rollback"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, 422);
+    assert!(server.state.jobs.snapshot().is_empty());
+}

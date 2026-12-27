@@ -332,3 +332,11 @@ fieldset > .hint { margin: 0.25rem 0 0; }
 .check .hint { display: block; }
 .log-text { max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 699px) { .bar .updates { margin-left: auto; } }
+
+.items { list-style: none; margin: 0; padding: 0; }
+.items > li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 1rem; padding: 0.55rem 0; border-top: 1px solid var(--line); }
+.items > li > :first-child { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+.items p { margin: 0; }
+.items button { min-height: 2.1rem; padding: 0.1rem 0.75rem; font-size: 0.875rem; }
+.section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
+.section-head h2 { margin: 0; }
