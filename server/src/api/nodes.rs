@@ -148,6 +148,7 @@ pub async fn update(
         .update(node, new_secret.then_some(token.secret))
         .await?;
     state.poller.reload(id).await?;
+    state.cache.forget(id);
     Ok(Json(Saved {
         node,
         missing_privileges: checked.missing,
@@ -163,6 +164,7 @@ pub async fn remove(
         return Err(anyhow::Error::from(SaveError::NotFound).into());
     }
     state.poller.remove(id).await;
+    state.cache.forget(id);
     tracing::info!("server {id} removed");
     Ok(StatusCode::NO_CONTENT)
 }

@@ -6,6 +6,7 @@ mod error;
 mod events;
 mod nodes;
 mod power;
+mod reads;
 
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
@@ -31,6 +32,9 @@ pub fn router(state: AppState) -> Router {
         .route("/nodes", get(nodes::list).post(nodes::create))
         .route("/nodes/probe", post(nodes::probe))
         .route("/nodes/{id}", put(nodes::update).delete(nodes::remove))
+        .route("/nodes/{id}/history", get(reads::history))
+        .route("/nodes/{id}/tasks", get(reads::tasks))
+        .route("/nodes/{id}/log", get(reads::log))
         .route("/nodes/{id}/start", post(power::start))
         .route("/nodes/{id}/shutdown", post(power::shutdown))
         .route("/nodes/{id}/shutdown-preview", get(power::preview))

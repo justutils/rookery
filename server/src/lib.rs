@@ -1,5 +1,6 @@
 pub mod api;
 pub mod auth;
+pub mod cache;
 pub mod clock;
 pub mod config;
 pub mod db;
@@ -21,6 +22,7 @@ use anyhow::{Context, Result, bail};
 use axum_server::tls_rustls::RustlsConfig;
 
 use crate::auth::Auth;
+use crate::cache::Cache;
 use crate::clock::{Clock, SystemClock};
 use crate::config::Config;
 use crate::db::Db;
@@ -37,6 +39,7 @@ pub struct AppState {
     pub poller: Poller,
     pub auth: Arc<Auth>,
     pub clock: Arc<dyn Clock>,
+    pub cache: Cache,
 }
 
 impl AppState {
@@ -81,6 +84,7 @@ impl AppState {
             secrets,
             auth,
             clock,
+            cache: Cache::default(),
         })
     }
 }
