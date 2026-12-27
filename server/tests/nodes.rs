@@ -105,10 +105,10 @@ async fn root_token_is_refused() {
 }
 
 #[tokio::test]
-async fn missing_power_privilege_is_listed() {
+async fn new_privileges_are_listed() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let admin = server.set_up().await;
-    let permissions = json!({ "/": { "Sys.Audit": 1, "VM.Audit": 1 } });
+    let permissions = json!({ "/": { "Sys.Audit": 1, "Sys.PowerMgmt": 1, "VM.Audit": 1 } });
     fake.respond("GET", "/access/permissions", 200, permissions);
     let (status, body) = admin
         .send(Method::POST, "/api/nodes", node_input(&fake))
@@ -116,7 +116,10 @@ async fn missing_power_privilege_is_listed() {
     assert_eq!(status, 201);
     assert_eq!(
         body["missing_privileges"],
-        json!([{ "path": "/nodes/node-a", "privilege": "Sys.PowerMgmt" }])
+        json!([
+            { "path": "/nodes/node-a", "privilege": "Sys.Syslog" },
+            { "path": "/storage", "privilege": "Datastore.Audit" },
+        ])
     );
 }
 

@@ -18,7 +18,7 @@ getrandom = "0.4"
 hex = "0.4"
 hyper = "1"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
-reqwest = { version = "0.13", default-features = false, features = ["form", "json", "rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["form", "gzip", "json", "rustls"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 rust-embed = "8"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
@@ -32,6 +32,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
+flate2 = "1"
 reqwest = { version = "0.13", default-features = false, features = ["http2"] }
 tempfile = "3"
 

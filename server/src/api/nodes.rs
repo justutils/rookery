@@ -14,10 +14,10 @@ use crate::nodes::{
     Node, SaveError, format_mac, parse_endpoint, parse_fingerprint, parse_mac, parse_token,
 };
 use crate::poller::NodeView;
-use crate::pve::{Endpoint, PveClient, Token, read_fingerprint};
+use crate::pve::{Endpoint, Missing, PveClient, Token, missing_privileges, read_fingerprint};
 use crate::state::Mode;
 
-const OLDEST_VERSION: (u32, u32) = (9, 1);
+const OLDEST_VERSION: &[u32] = &[9, 1];
 
 #[derive(Deserialize)]
 pub struct Probe {
@@ -55,12 +55,6 @@ pub struct NodeInput {
 pub struct Saved {
     node: Node,
     missing_privileges: Vec<Missing>,
-}
-
-#[derive(Serialize)]
-pub struct Missing {
-    path: String,
-    privilege: &'static str,
 }
 
 pub async fn create(
@@ -239,12 +233,12 @@ struct Checked {
 async fn check(endpoint: &Endpoint, fingerprint: &str, token: &Token) -> Result<Checked, ApiError> {
     let client = PveClient::new(endpoint.clone(), fingerprint, token.clone())?;
     let version = client.version().await?;
-    if !version.is_at_least(OLDEST_VERSION.0, OLDEST_VERSION.1) {
+    if !version.is_at_least(OLDEST_VERSION) {
         return Err(refused(
             "unsupported_version",
             format!(
                 "The node has Proxmox VE {}. Rookery needs {}.{} or newer",
-                version.version, OLDEST_VERSION.0, OLDEST_VERSION.1
+                version.version, OLDEST_VERSION[0], OLDEST_VERSION[1]
             ),
         ));
     }
@@ -265,14 +259,7 @@ async fn check(endpoint: &Endpoint, fingerprint: &str, token: &Token) -> Result<
         ));
     }
     let pve_node = client.node_name().await?;
-    let missing = [
-        (format!("/nodes/{pve_node}"), "Sys.PowerMgmt"),
-        ("/vms".to_owned(), "VM.Audit"),
-    ]
-    .into_iter()
-    .filter(|(path, privilege)| !permissions.has(path, privilege))
-    .map(|(path, privilege)| Missing { path, privilege })
-    .collect();
+    let missing = missing_privileges(&permissions, &pve_node);
     Ok(Checked { pve_node, missing })
 }
 

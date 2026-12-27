@@ -6,7 +6,37 @@ mod types;
 
 pub use client::{NodeCommand, PveClient};
 pub use fingerprint::read_fingerprint;
-pub use types::{Guest, GuestKind, NodeStatus, Permissions, Version};
+pub use types::{
+    Guest, GuestKind, GuestStatus, Level, LogEntry, NodeStatus, Outcome, Package, Permissions,
+    Range, Sample, Storage, Task, Version,
+};
+
+/// The first version whose journal has levels.
+pub const LOG_LEVELS: &[u32] = &[9, 2, 4];
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Missing {
+    pub path: String,
+    pub privilege: &'static str,
+}
+
+/// What the token lacks. Rookery works without these, with less to show.
+pub fn missing_privileges(permissions: &Permissions, pve_node: &str) -> Vec<Missing> {
+    let node = format!("/nodes/{pve_node}");
+    [
+        (node.as_str(), "Sys.PowerMgmt"),
+        (node.as_str(), "Sys.Syslog"),
+        ("/vms", "VM.Audit"),
+        ("/storage", "Datastore.Audit"),
+    ]
+    .into_iter()
+    .filter(|(path, privilege)| !permissions.has(path, privilege))
+    .map(|(path, privilege)| Missing {
+        path: path.to_owned(),
+        privilege,
+    })
+    .collect()
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Endpoint {

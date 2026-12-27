@@ -1,6 +1,7 @@
 //! A small server that answers like the API of a Proxmox VE node.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,6 +13,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum_server::Handle;
 use axum_server::tls_rustls::RustlsConfig;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use hyper::ext::ReasonPhrase;
 use rookery::pve::{Endpoint, Token};
 use serde_json::{Value, json};
@@ -23,6 +26,7 @@ pub const SECRET: &str = "11111111-2222-3333-4444-555555555555";
 pub struct Recorded {
     pub method: String,
     pub path: String,
+    pub query: String,
     pub authorization: String,
     pub body: String,
 }
@@ -82,6 +86,30 @@ impl FakePve {
             (
                 "/nodes/node-a/lxc",
                 include_str!("../fixtures/pve/lxc.json"),
+            ),
+            (
+                "/nodes/node-a/storage",
+                include_str!("../fixtures/pve/storage.json"),
+            ),
+            (
+                "/nodes/node-a/rrddata",
+                include_str!("../fixtures/pve/rrddata-hour.json"),
+            ),
+            (
+                "/nodes/node-a/tasks",
+                include_str!("../fixtures/pve/tasks.json"),
+            ),
+            (
+                "/nodes/node-a/journal",
+                include_str!("../fixtures/pve/journal.json"),
+            ),
+            (
+                "/nodes/node-a/apt/update",
+                include_str!("../fixtures/pve/apt-update.json"),
+            ),
+            (
+                "/nodes/node-a/apt/versions",
+                include_str!("../fixtures/pve/apt-versions.json"),
             ),
         ] {
             fake.respond("GET", path, 200, serde_json::from_str(text).unwrap());
@@ -204,6 +232,7 @@ async fn answer(State(shared): State<Arc<Mutex<Shared>>>, request: Request) -> R
         shared.requests.push(Recorded {
             method: method.clone(),
             path: path.to_owned(),
+            query: parts.uri.query().unwrap_or_default().to_owned(),
             authorization: parts
                 .headers
                 .get("authorization")
@@ -221,6 +250,16 @@ async fn answer(State(shared): State<Arc<Mutex<Shared>>>, request: Request) -> R
     };
     tokio::time::sleep(delay).await;
     let status_code = StatusCode::from_u16(status).unwrap();
+    if status == 200 && path.ends_with("/journal") {
+        // Proxmox compresses this one whatever the client accepts.
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+        write!(gzip, "{}", json!({ "data": data })).unwrap();
+        let headers = [
+            ("content-encoding", "gzip"),
+            ("content-type", "application/json"),
+        ];
+        return (headers, gzip.finish().unwrap()).into_response();
+    }
     if status == 200 {
         return axum::Json(json!({ "data": data })).into_response();
     }

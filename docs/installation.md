@@ -37,7 +37,7 @@ Open `https://CONTAINER-ADDRESS:8443`. The browser warns about the certificate, 
 Run these commands on every node, as root:
 
 ```sh
-pveum role add Rookery --privs "Sys.Audit Sys.PowerMgmt VM.Audit"
+pveum role add Rookery --privs "Sys.Audit Sys.PowerMgmt Sys.Syslog VM.Audit Datastore.Audit"
 pveum user add rookery@pve
 pveum acl modify / --users rookery@pve --roles Rookery
 pveum user token add rookery@pve panel --privsep 1
@@ -48,9 +48,17 @@ The fourth command shows the token's secret. Proxmox does not show it again.
 
 | Privilege | Used for |
 | --- | --- |
-| `Sys.Audit` | Reading the node's status |
+| `Sys.Audit` | Reading the node's status, history, tasks and pending updates |
 | `Sys.PowerMgmt` | Shutting down and rebooting |
-| `VM.Audit` | Listing the VMs and containers that a shutdown stops |
+| `Sys.Syslog` | Reading the node's log |
+| `VM.Audit` | Listing the VMs and containers |
+| `Datastore.Audit` | Reading the used space of each storage |
+
+If you created the role with an older version of Rookery, add the new privileges to it:
+
+```sh
+pveum role modify Rookery --append 1 --privs "Sys.Syslog Datastore.Audit"
+```
 
 Rookery refuses tokens of `root@pam`.
 

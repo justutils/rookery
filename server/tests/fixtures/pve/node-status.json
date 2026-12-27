@@ -11,5 +11,17 @@
         "total": 8000000000,
         "used": 2100000000,
         "free": 5900000000
+    },
+    "cpuinfo": {
+        "cores": 4,
+        "cpus": 4,
+        "sockets": 1,
+        "model": "redacted"
+    },
+    "rootfs": {
+        "total": 100000000000,
+        "used": 20000000000,
+        "free": 80000000000,
+        "avail": 75000000000
     }
 }

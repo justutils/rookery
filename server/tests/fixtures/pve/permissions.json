@@ -1,17 +1,30 @@
 {
     "/": {
+        "Datastore.Audit": 1,
         "Sys.Audit": 1,
         "Sys.PowerMgmt": 1,
+        "Sys.Syslog": 1,
         "VM.Audit": 1
     },
     "/nodes": {
+        "Datastore.Audit": 1,
         "Sys.Audit": 1,
         "Sys.PowerMgmt": 1,
+        "Sys.Syslog": 1,
+        "VM.Audit": 1
+    },
+    "/storage": {
+        "Datastore.Audit": 1,
+        "Sys.Audit": 1,
+        "Sys.PowerMgmt": 1,
+        "Sys.Syslog": 1,
         "VM.Audit": 1
     },
     "/vms": {
+        "Datastore.Audit": 1,
         "Sys.Audit": 1,
         "Sys.PowerMgmt": 1,
+        "Sys.Syslog": 1,
         "VM.Audit": 1
     }
 }

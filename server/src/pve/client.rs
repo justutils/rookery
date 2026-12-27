@@ -10,10 +10,17 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::fingerprint::Pin;
-use super::types::{ClusterEntry, GuestEntry};
-use super::{Endpoint, Guest, GuestKind, NodeStatus, Permissions, PveError, Token, Version};
+use super::types::{
+    self, ClusterEntry, GuestEntry, JournalRecord, StorageEntry, TaskEntry, VersionEntry,
+};
+use super::{
+    Endpoint, Guest, GuestKind, GuestStatus, Level, LogEntry, NodeStatus, Package, Permissions,
+    PveError, Range, Sample, Storage, Task, Token, Version,
+};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// For answers that make the node read disks, databases or logs.
+const SLOW_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Talks to one node. The certificate is checked before the token is sent.
 #[derive(Clone)]
@@ -82,20 +89,104 @@ impl PveClient {
 
     /// The running VMs and containers, sorted by ID.
     pub async fn running_guests(&self, node: &str) -> Result<Vec<Guest>, PveError> {
+        let guests = self.guests(node).await?.into_iter();
+        let running = guests.filter(|guest| guest.running);
+        Ok(running
+            .map(|guest| Guest {
+                vmid: guest.vmid,
+                name: guest.name,
+                kind: guest.kind,
+            })
+            .collect())
+    }
+
+    /// The VMs and containers without the templates, sorted by ID.
+    pub async fn guests(&self, node: &str) -> Result<Vec<GuestStatus>, PveError> {
         let mut guests = Vec::new();
         for (path, kind) in [("qemu", GuestKind::Vm), ("lxc", GuestKind::Container)] {
-            let entries: Vec<GuestEntry> = self.get(&format!("/nodes/{node}/{path}")).await?;
-            let running = entries
-                .into_iter()
-                .filter(|entry| entry.status == "running" && !entry.template);
-            guests.extend(running.map(|entry| Guest {
-                vmid: entry.vmid,
-                name: entry.name.unwrap_or_default(),
-                kind,
-            }));
+            let entries: Vec<GuestEntry> = self.get_slow(&format!("/nodes/{node}/{path}")).await?;
+            let entries = entries.into_iter().filter(|entry| !entry.template);
+            guests.extend(entries.map(|entry| entry.into_status(kind)));
         }
         guests.sort_by_key(|guest| guest.vmid);
         Ok(guests)
+    }
+
+    /// Only the storages that can be used now.
+    pub async fn storages(&self, node: &str) -> Result<Vec<Storage>, PveError> {
+        let path = format!("/nodes/{node}/storage?enabled=1");
+        let entries: Vec<StorageEntry> = self.get_slow(&path).await?;
+        let mut storages: Vec<_> = entries
+            .into_iter()
+            .filter(|entry| entry.active)
+            .map(|entry| entry.storage)
+            .collect();
+        storages.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(storages)
+    }
+
+    pub async fn history(&self, node: &str, range: Range) -> Result<Vec<Sample>, PveError> {
+        let range = range.as_str();
+        self.get_slow(&format!(
+            "/nodes/{node}/rrddata?timeframe={range}&cf=AVERAGE"
+        ))
+        .await
+    }
+
+    /// Running and finished tasks.
+    pub async fn tasks(&self, node: &str, limit: u32) -> Result<Vec<Task>, PveError> {
+        let path = format!("/nodes/{node}/tasks?source=all&limit={limit}");
+        let entries: Vec<TaskEntry> = self.get(&path).await?;
+        Ok(entries.into_iter().map(Task::from).collect())
+    }
+
+    /// When the node last downloaded the lists of packages, if it remembers it.
+    pub async fn last_update_check(&self, node: &str) -> Result<Option<i64>, PveError> {
+        let path = format!("/nodes/{node}/tasks?typefilter=aptupdate&statusfilter=ok&limit=1");
+        let entries: Vec<TaskEntry> = self.get(&path).await?;
+        Ok(entries.first().and_then(|entry| entry.endtime))
+    }
+
+    /// The latest messages. Nodes older than 9.2.4 need `level` to be `None`.
+    pub async fn journal(
+        &self,
+        node: &str,
+        level: Option<Level>,
+        limit: u32,
+    ) -> Result<Vec<LogEntry>, PveError> {
+        let path = format!("/nodes/{node}/journal?lastentries={limit}");
+        if let Some(level) = level {
+            let path = format!("{path}&structured=1&priority={}", level.priority());
+            let records: Vec<JournalRecord> = self.get_slow(&path).await?;
+            return Ok(records
+                .into_iter()
+                .filter_map(JournalRecord::into_entry)
+                .collect());
+        }
+        let lines: Vec<String> = self.get_slow(&path).await?;
+        // The first and the last are positions in the journal, not messages.
+        let messages = lines.len().saturating_sub(2);
+        let lines = lines.into_iter().skip(1).take(messages);
+        Ok(lines
+            .map(|message| LogEntry {
+                time: None,
+                source: String::new(),
+                message,
+                level: None,
+            })
+            .collect())
+    }
+
+    /// From the list that the node downloaded by itself.
+    pub async fn pending_updates(&self, node: &str) -> Result<Vec<Package>, PveError> {
+        self.get_slow(&format!("/nodes/{node}/apt/update")).await
+    }
+
+    /// The kernel that a reboot would start, if it is newer than the running one.
+    pub async fn waiting_kernel(&self, node: &str) -> Result<Option<String>, PveError> {
+        let path = format!("/nodes/{node}/apt/versions");
+        let packages: Vec<VersionEntry> = self.get_slow(&path).await?;
+        Ok(types::waiting_kernel(&packages))
     }
 
     pub async fn node_command(&self, node: &str, command: NodeCommand) -> Result<(), PveError> {
@@ -110,9 +201,20 @@ impl PveClient {
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, PveError> {
-        let response = self
-            .send(self.http.get(format!("{}{path}", self.base)))
-            .await?;
+        self.get_within(path, TIMEOUT).await
+    }
+
+    async fn get_slow<T: DeserializeOwned>(&self, path: &str) -> Result<T, PveError> {
+        self.get_within(path, SLOW_TIMEOUT).await
+    }
+
+    async fn get_within<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        limit: Duration,
+    ) -> Result<T, PveError> {
+        let request = self.http.get(format!("{}{path}", self.base));
+        let response = self.send(request.timeout(limit)).await?;
         let text = response
             .bytes()
             .await
