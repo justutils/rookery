@@ -78,3 +78,22 @@ export const card = (page: Page, name: string) => page.getByRole("article", { na
 /** Pixels that make the page scroll sideways. */
 export const overflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+export const widget = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+
+/** Saves a layout without the mouse. */
+export async function layout(page: Page, widgets: object[]): Promise<void> {
+  const status = await page.evaluate(async (widgets) => {
+    const { csrf } = await (await fetch("/api/session")).json();
+    const { revision } = await (await fetch("/api/dashboard")).json();
+    const base = { title: "", node: null, total: false, range: "hour", level: "warning", x: 0, w: 12, h: 4 };
+    const all = widgets.map((widget, i) => ({ ...base, id: `w${i}`, y: i * 4, ...widget }));
+    const response = await fetch("/api/dashboard", {
+      method: "PUT",
+      headers: { "content-type": "application/json", "x-csrf-token": csrf },
+      body: JSON.stringify({ revision, widgets: all }),
+    });
+    return response.status;
+  }, widgets);
+  expect(status).toBe(200);
+}

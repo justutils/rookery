@@ -1,9 +1,11 @@
 import { messageOf } from "./api.ts";
 import { dashboardPage } from "./dashboard.ts";
 import { h, icon } from "./dom.ts";
-import { t } from "./i18n.ts";
+import { counted, t } from "./i18n.ts";
 import { nodesPage } from "./nodes.ts";
 import type { Store } from "./store.ts";
+import { serversWithUpdates } from "./updates.ts";
+import { updatesPage } from "./updates-page.ts";
 
 export interface Page {
   element: HTMLElement;
@@ -15,6 +17,7 @@ export interface Page {
 const PAGES: Record<string, (store: Store) => Page> = {
   "#/": dashboardPage,
   "#/servers": nodesPage,
+  "#/updates": updatesPage,
 };
 
 const DOWNLOAD = "M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 20h14";
@@ -87,11 +90,10 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
   const refresh = () => {
     offline.hidden = store.connected;
     outlet.classList.toggle("stale", !store.connected);
-    const servers = store.updates.filter((node) => node.count > 0).length;
+    const servers = serversWithUpdates(store.updates);
     count.textContent = String(servers);
     count.hidden = servers === 0;
-    const text = t(servers === 1 ? "count.server.one" : "count.server.other", { count: servers });
-    const label = servers === 0 ? t("nav.updates") : t("nav.updates_count", { count: text });
+    const label = servers === 0 ? t("nav.updates") : t("nav.updates_count", { count: counted("server", servers) });
     updates.setAttribute("aria-label", label);
     updates.title = label;
   };

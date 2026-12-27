@@ -1,12 +1,11 @@
-import { field, h } from "./dom.ts";
+import { choice, field, h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
 import { t } from "./i18n.ts";
-import type { Kind, Level, NodeView, Range, Widget } from "./types.ts";
+import { type Kind, type Level, LEVELS, type NodeView, type Range, type Widget } from "./types.ts";
 import { hasTotal } from "./widgets/index.ts";
 
 const KINDS: Kind[] = ["status", "cpu", "memory", "disk", "network", "guests", "updates", "tasks", "log"];
 const RANGES: Range[] = ["hour", "day", "week", "month", "year"];
-const LEVELS: Level[] = ["error", "warning", "info"];
 
 /** The size of a new widget, in columns and rows. */
 const SIZES: Record<Kind, [number, number]> = {
@@ -21,13 +20,6 @@ export function newWidget(kind: Kind, place: Partial<Widget> = {}): Widget {
     kind, title: "", node: null, total: false, range: "hour", level: "warning", x: 0, y: 0, w, h,
     ...place,
   };
-}
-
-function choice(options: [string, string][], selected: string): HTMLSelectElement {
-  const items = options.map(([value, text]) =>
-    h("option", { value, selected: value === selected }, text),
-  );
-  return h("select", {}, ...items);
 }
 
 /** Asks what a widget shows. Without `old` it makes a new one. */

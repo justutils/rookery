@@ -51,6 +51,11 @@ export function field(label: string, control: HTMLElement, hint?: string): HTMLE
   );
 }
 
+export function choice(options: [string, string][], selected: string): HTMLSelectElement {
+  const items = options.map(([value, text]) => h("option", { value, selected: value === selected }, text));
+  return h("select", {}, ...items);
+}
+
 export function checkbox(label: string, input: HTMLInputElement): HTMLElement {
   return h("label", { class: "check" }, input, h("span", {}, label));
 }

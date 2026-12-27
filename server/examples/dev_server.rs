@@ -2,8 +2,9 @@
 //!
 //! It prints one line of JSON with the addresses and the setup code. Then it reads
 //! commands and answers each with `ok`. The number is the node:
-//! `stop 0`, `resume 0`, `certificate 0`, `cpu 0 0.5`, `hang 0 /journal`,
-//! `refuse 0 /journal`, `answer 0 /tasks []`. Paths without a node are of that node.
+//! `stop 0`, `resume 0`, `certificate 0`, `cpu 0 0.5`, `version 0 9.2.4`, `hang 0 /journal`,
+//! `refuse 0 /journal`, `answer 0 /tasks []`. Paths are of the node,
+//! except those with two slashes, such as `//access/permissions`.
 
 #[path = "../tests/support/mod.rs"]
 mod support;
@@ -76,9 +77,9 @@ async fn main() {
         let mut word = || words.next().unwrap_or_default();
         let (command, index, value, data) = (word(), word(), word(), word());
         let fake = &mut nodes[index.parse::<usize>().expect("the node")];
-        let path = match value {
-            "/version" => value.to_owned(),
-            _ => format!("/nodes/node-a{value}"),
+        let path = match value.strip_prefix("//") {
+            Some(path) => format!("/{path}"),
+            None => format!("/nodes/node-a{value}"),
         };
         match command {
             "stop" => fake.stop(),
@@ -88,10 +89,13 @@ async fn main() {
                 fake.change_certificate();
                 fake.resume().await;
             }
-            "cpu" => {
+            "cpu" | "version" => {
                 let text = include_str!("../tests/fixtures/pve/node-status.json");
                 let mut status: Value = serde_json::from_str(text).unwrap();
-                status["cpu"] = json!(value.parse::<f64>().unwrap());
+                match command {
+                    "cpu" => status["cpu"] = json!(value.parse::<f64>().unwrap()),
+                    _ => status["pveversion"] = json!(format!("pve-manager/{value}/x")),
+                }
                 fake.respond("GET", "/nodes/node-a/status", 200, status);
             }
             "hang" => {

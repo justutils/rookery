@@ -1,12 +1,14 @@
-import { h } from "../dom.ts";
 import { t } from "../i18n.ts";
 import type { Store } from "../store.ts";
 import type { Widget } from "../types.ts";
 import { diskWidget } from "./disk.ts";
 import { guestsWidget } from "./guests.ts";
+import { logWidget } from "./log.ts";
 import { metricWidget } from "./metric.ts";
 import { nodesOf, type WidgetView } from "./scope.ts";
 import { statusWidget } from "./status.ts";
+import { tasksWidget } from "./tasks.ts";
+import { updatesWidget } from "./updates.ts";
 
 export { nodesOf, type WidgetView };
 
@@ -22,8 +24,12 @@ export function createWidget(widget: Widget, store: Store): WidgetView {
       return diskWidget(widget, store);
     case "guests":
       return guestsWidget(widget, store);
-    default:
-      return { element: h("div"), update: () => {}, close: () => {} };
+    case "updates":
+      return updatesWidget(widget, store);
+    case "tasks":
+      return tasksWidget(widget, store);
+    case "log":
+      return logWidget(widget, store);
   }
 }
 

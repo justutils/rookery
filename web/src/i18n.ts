@@ -25,6 +25,11 @@ export function t(key: Key, values: Values = {}): string {
   return format(texts[language][key], values);
 }
 
+/** "1 server", "2 servers". Both languages have only these two forms. */
+export function counted(what: "server" | "package", count: number): string {
+  return t(`count.${what}.${count === 1 ? "one" : "other"}`, { count });
+}
+
 export function isKey(key: string): key is Key {
   return Object.hasOwn(en, key);
 }

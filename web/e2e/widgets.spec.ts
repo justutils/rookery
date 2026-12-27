@@ -1,10 +1,9 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { add, command, info, overflow, setUp, useServer } from "./support.ts";
+import { add, command, info, layout, overflow, setUp, useServer, widget } from "./support.ts";
 
 useServer();
 
-const widget = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const row = (page: Page, name: string, node: string) =>
   widget(page, name).getByRole("group", { name: node, exact: true });
 
@@ -13,23 +12,6 @@ async function openWith(page: Page, nodes: number, widgets: object[]): Promise<v
   for (let i = 0; i < nodes; i++) await add(page, i, ["node-a", "node-b"][i]!);
   await layout(page, widgets);
   await page.getByRole("link", { name: "Dashboard" }).click();
-}
-
-/** Saves a layout without the mouse. */
-async function layout(page: Page, widgets: object[]): Promise<void> {
-  const status = await page.evaluate(async (widgets) => {
-    const { csrf } = await (await fetch("/api/session")).json();
-    const { revision } = await (await fetch("/api/dashboard")).json();
-    const base = { title: "", node: null, total: false, range: "hour", level: "warning", x: 0, w: 12, h: 4 };
-    const all = widgets.map((widget, i) => ({ ...base, id: `w${i}`, y: i * 4, ...widget }));
-    const response = await fetch("/api/dashboard", {
-      method: "PUT",
-      headers: { "content-type": "application/json", "x-csrf-token": csrf },
-      body: JSON.stringify({ revision, widgets: all }),
-    });
-    return response.status;
-  }, widgets);
-  expect(status).toBe(200);
 }
 
 test("values follow the node and stay grey when it stops", async ({ page }) => {

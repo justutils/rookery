@@ -5,6 +5,7 @@ import { duration, moment, t } from "./i18n.ts";
 import { addressOf, editNode } from "./node-form.ts";
 import { confirmPower } from "./power-dialog.ts";
 import { type Action, actions, describe, needsNewCertificate } from "./status.ts";
+import { privilegeHint } from "./privilege.ts";
 import type { NodeView } from "./types.ts";
 
 interface Card {
@@ -113,6 +114,7 @@ function card(view: NodeView, startedAt: number | null, small: boolean): HTMLEle
     ),
     h("p", { class: "facts" }, h("span", { class: "mono" }, addressOf(node)), ...facts),
     detail && h("p", { class: "detail" }, t(detail, { message })),
+    !small && privilegeHint(view),
     isOff && !node.mac && h("p", { class: "hint" }, t("nodes.no_mac")),
     failure,
     h(

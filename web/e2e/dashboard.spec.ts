@@ -1,10 +1,9 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import { add, command, info, overflow, setUp, useServer } from "./support.ts";
+import { add, command, info, overflow, setUp, useServer, widget } from "./support.ts";
 
 useServer();
 
-const widget = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
 /** Column, row, width and height, counted from 1. */
@@ -92,6 +91,7 @@ test("widgets are added, renamed and removed", async ({ page }) => {
   await button(page, "Remove RAM").click();
   await expect(widget(page, "RAM")).toHaveCount(0);
   await button(page, "Save").click();
+  await expect(button(page, "Edit")).toBeVisible();
   await page.reload();
   await expect(widget(page, "<b>Uplink</b>")).toBeVisible();
   await expect(widget(page, "RAM")).toHaveCount(0);
