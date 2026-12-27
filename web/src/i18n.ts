@@ -48,3 +48,20 @@ export function moment(unixSeconds: number, lang: Language = language, now = new
   const options = sameDay ? time : ({ day: "numeric", month: "short", ...time } as const);
   return new Intl.DateTimeFormat(lang, options).format(date);
 }
+
+const UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+
+/** Sizes in the units that Proxmox shows. */
+export function bytes(value: number, lang: Language = language): string {
+  let unit = 0;
+  while (Math.round(value * 10) / 10 >= 1023.5 && unit < UNITS.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  const maximumFractionDigits = value < 10 ? 1 : 0;
+  return `${new Intl.NumberFormat(lang, { maximumFractionDigits }).format(value)} ${UNITS[unit]}`;
+}
+
+export function percent(share: number, lang: Language = language): string {
+  return new Intl.NumberFormat(lang, { style: "percent", maximumFractionDigits: 0 }).format(share);
+}

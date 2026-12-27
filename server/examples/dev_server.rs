@@ -16,6 +16,21 @@ use rookery::AppState;
 use serde_json::{Value, json};
 use support::fake_pve::{FakePve, SECRET};
 
+/// The samples end at a fixed moment. The page shows them better when it is now.
+fn recent(text: &str) -> Value {
+    let mut rows: Value = serde_json::from_str(text).unwrap();
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64;
+    let shift = (now - 1_800_000_000) / 60 * 60;
+    for row in rows.as_array_mut().unwrap() {
+        for name in ["time", "starttime", "endtime"] {
+            if let Some(time) = row.get(name).and_then(Value::as_i64) {
+                row[name] = json!(time + shift);
+            }
+        }
+    }
+    rows
+}
+
 #[tokio::main]
 async fn main() {
     let dir = tempfile::tempdir().unwrap();
@@ -25,6 +40,17 @@ async fn main() {
     let state = AppState::open(config).await.unwrap();
     let listener = TcpListener::bind(state.config.listen).unwrap();
     let mut nodes = [FakePve::start().await, FakePve::start().await];
+    for fake in &nodes {
+        for (path, text) in [
+            (
+                "rrddata",
+                include_str!("../tests/fixtures/pve/rrddata-hour.json"),
+            ),
+            ("tasks", include_str!("../tests/fixtures/pve/tasks.json")),
+        ] {
+            fake.respond("GET", &format!("/nodes/node-a/{path}"), 200, recent(text));
+        }
+    }
     let info = json!({
         "url": format!("https://{}", listener.local_addr().unwrap()),
         "code": state.auth.setup_code(),
