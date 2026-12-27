@@ -1,0 +1,183 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { createInterface, type Interface } from "node:readline";
+
+import { expect, type Page, test } from "@playwright/test";
+
+interface Info {
+  url: string;
+  code: string;
+  token_secret: string;
+  nodes: { host: string; fingerprint: string }[];
+}
+
+const PASSWORD = "correct horse battery";
+let server: ChildProcess;
+let lines: Interface;
+let info: Info;
+
+const nextLine = () => new Promise<string>((resolve) => lines.once("line", resolve));
+
+async function command(text: string): Promise<void> {
+  const answer = nextLine();
+  server.stdin!.write(`${text}\n`);
+  expect(await answer).toBe("ok");
+}
+
+test.beforeEach(async () => {
+  server = spawn("../target/debug/examples/dev_server", { stdio: ["pipe", "pipe", "inherit"] });
+  lines = createInterface({ input: server.stdout! });
+  info = JSON.parse(await nextLine());
+});
+
+test.afterEach(() => {
+  server.kill();
+});
+
+async function setUp(page: Page): Promise<void> {
+  await page.goto(info.url);
+  await page.getByLabel("Code").fill(info.code);
+  await page.getByLabel("New password").fill(PASSWORD);
+  await page.getByLabel("Repeat the password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Set password" }).click();
+  await expect(page.getByRole("heading", { name: "Servers", exact: true })).toBeVisible();
+}
+
+interface Options {
+  mac?: string;
+  mode?: RegExp;
+  hostsPanel?: boolean;
+}
+
+async function add(page: Page, index: number, name: string, options: Options = {}): Promise<void> {
+  const node = info.nodes[index]!;
+  await page.getByRole("button", { name: "Add server" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Address").fill(`https://${node.host}/`);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByText(node.fingerprint)).toBeVisible();
+  await dialog.getByLabel("The fingerprint is the same").check();
+  await dialog.getByLabel("Name").fill(name);
+  await dialog.getByLabel("Token ID").fill("user@pve!panel");
+  await dialog.getByLabel("Token secret").fill(info.token_secret);
+  if (options.mode) await dialog.getByLabel(options.mode).check();
+  if (options.mac) await dialog.getByLabel("MAC address").fill(options.mac);
+  if (options.hostsPanel) {
+    await dialog.getByText("Advanced").click();
+    await dialog.getByLabel("Broadcast address").fill("127.0.0.1");
+    await dialog.getByLabel("Rookery runs on this server").check();
+  }
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+}
+
+const card = (page: Page, name: string) => page.getByRole("article", { name, exact: true });
+
+test("first start, logout and login", async ({ page }) => {
+  await setUp(page);
+  await page.getByRole("button", { name: "Log out" }).click();
+  await page.getByLabel("Password").fill("wrong");
+  await page.getByRole("button", { name: "Log in" }).click();
+  await expect(page.getByRole("alert")).toHaveText("The password is wrong.");
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await expect(page.getByText("No servers yet")).toBeVisible();
+});
+
+test("a node turns off and back on", async ({ page }) => {
+  await setUp(page);
+  await add(page, 0, "node-a", { mode: /should always be on/ });
+  await add(page, 1, "node-b", { mac: "02:00:00:00:00:01", hostsPanel: true });
+  await expect(card(page, "node-a").getByText("on", { exact: true })).toBeVisible();
+  await expect(card(page, "node-b").getByText("up for 12 days")).toBeVisible();
+
+  await command("stop 0");
+  await expect(card(page, "node-a").getByText("error", { exact: true })).toBeVisible();
+  await expect(card(page, "node-a").getByRole("button", { name: "Power on" })).toHaveCount(0);
+
+  await command("stop 1");
+  await expect(card(page, "node-b").getByText("off", { exact: true })).toBeVisible();
+  await expect(card(page, "node-b").getByText("last seen")).toBeVisible();
+  await card(page, "node-b").getByRole("button", { name: "Power on" }).click();
+  await expect(card(page, "node-b").getByText("starting")).toBeVisible();
+  await command("resume 1");
+  await expect(card(page, "node-b").getByText("on", { exact: true })).toBeVisible();
+});
+
+test("shutdown shows what will stop", async ({ page }) => {
+  await setUp(page);
+  await add(page, 0, "node-a", { mode: /should always be on/, hostsPanel: true });
+  await card(page, "node-a").getByRole("button", { name: "Shut down" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("guest-101")).toBeVisible();
+  await expect(dialog.getByText("guest-102")).toBeVisible();
+  await expect(dialog.getByText("Rookery will stop too")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(card(page, "node-a").getByText("on", { exact: true })).toBeVisible();
+
+  await card(page, "node-a").getByRole("button", { name: "Shut down" }).click();
+  await dialog.getByRole("button", { name: "Shut down" }).click();
+  await expect(card(page, "node-a").getByText("stopping")).toBeVisible();
+  await command("stop 0");
+  await expect(card(page, "node-a").getByText("stopped by you")).toBeVisible();
+});
+
+test("a changed certificate must be confirmed again", async ({ page }) => {
+  await setUp(page);
+  await add(page, 0, "node-a");
+  await command("certificate 0");
+  await card(page, "node-a").getByRole("button", { name: "Check certificate" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Certificate fingerprint")).toBeVisible();
+  await expect(dialog.getByText(info.nodes[0]!.fingerprint)).toHaveCount(0);
+  await dialog.getByLabel("The fingerprint is the same").check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(card(page, "node-a").getByText("on", { exact: true })).toBeVisible();
+});
+
+test("names are text, and removal asks first", async ({ page }) => {
+  const name = "<img src=x onerror=alert(1)>";
+  page.on("dialog", () => expect(true, "script ran").toBe(false));
+  await setUp(page);
+  await add(page, 0, name);
+  await expect(card(page, name).getByRole("heading", { name })).toBeVisible();
+  await expect(card(page, name).locator("img")).toHaveCount(0);
+
+  await card(page, name).getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill("node-a");
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await card(page, "node-a").getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByRole("dialog").getByText("Remember to revoke the token")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByText("No servers yet")).toBeVisible();
+});
+
+test("a lost connection is shown", async ({ page }) => {
+  await setUp(page);
+  await add(page, 0, "node-a");
+  server.kill();
+  await expect(page.getByText("Connection to Rookery lost")).toBeVisible();
+});
+
+test("works on a phone", async ({ browser }) => {
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true, locale: "it-IT", viewport: { width: 360, height: 740 },
+  });
+  const page = await context.newPage();
+  await page.goto(info.url);
+  await expect(page.getByRole("heading", { name: "Imposta la password" })).toBeVisible();
+  const overflow = () =>
+    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(await overflow()).toBe(0);
+  await page.getByLabel("Codice").fill(info.code);
+  await page.getByLabel("Nuova password").fill(PASSWORD);
+  await page.getByLabel("Ripeti la password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Imposta password" }).click();
+  await page.getByRole("button", { name: "Aggiungi server" }).first().click();
+  await page.getByLabel("Indirizzo").fill(info.nodes[0]!.host);
+  await page.getByRole("button", { name: "Continua" }).click();
+  await expect(page.getByText("Impronta del certificato")).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+  expect(await overflow()).toBe(0);
+  await context.close();
+});

@@ -29,6 +29,12 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - name: Browser tests
+        run: |
+          cargo build --locked --example dev_server
+          cd web
+          npx playwright install --with-deps chromium-headless-shell
+          npm run e2e -- --trace off
       - name: Scripts
         run: |
           bash scripts/test-record-fixtures.sh

@@ -1,0 +1,50 @@
+import { en, type Key } from "./i18n/en.ts";
+import { it } from "./i18n/it.ts";
+
+export type { Key };
+export type Language = "en" | "it";
+export type Values = Record<string, string | number>;
+
+const texts: Record<Language, Record<Key, string>> = { en, it };
+
+export function pickLanguage(preferred: readonly string[]): Language {
+  for (const tag of preferred) {
+    const language = tag.toLowerCase().split("-")[0];
+    if (language === "en" || language === "it") return language;
+  }
+  return "en";
+}
+
+export const language = pickLanguage(globalThis.navigator?.languages ?? []);
+
+export function format(text: string, values: Values): string {
+  return text.replace(/\{(\w+)\}/g, (whole, name: string) => String(values[name] ?? whole));
+}
+
+export function t(key: Key, values: Values = {}): string {
+  return format(texts[language][key], values);
+}
+
+export function isKey(key: string): key is Key {
+  return Object.hasOwn(en, key);
+}
+
+export function duration(seconds: number, lang: Language = language): string {
+  const units = [["day", 86_400], ["hour", 3600], ["minute", 60]] as const;
+  for (const [unit, size] of units) {
+    if (seconds >= size) {
+      const options = { style: "unit", unit, unitDisplay: "long" } as const;
+      return new Intl.NumberFormat(lang, options).format(Math.floor(seconds / size));
+    }
+  }
+  return texts[lang]["duration.short"];
+}
+
+/** The time, with the date when it is not today. */
+export function moment(unixSeconds: number, lang: Language = language, now = new Date()): string {
+  const date = new Date(unixSeconds * 1000);
+  const time = { hour: "2-digit", minute: "2-digit" } as const;
+  const sameDay = date.toDateString() === now.toDateString();
+  const options = sameDay ? time : ({ day: "numeric", month: "short", ...time } as const);
+  return new Intl.DateTimeFormat(lang, options).format(date);
+}
