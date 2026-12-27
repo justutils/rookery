@@ -118,14 +118,14 @@ Each guest has the same choice as a server: "always on" or "on demand". New gues
 
 - One dashboard with a free grid. Widgets can be added, moved, resized in width and height, renamed and removed.
 - The layout is stored on the server and is the same on every device. On phones, widgets stack in one column in the same order.
-- Each widget has a scope: **one node** or **all**. With "all", the user picks a total or one value per node.
+- Each widget has a scope: **one node** or **all**. With "all", CPU, RAM and network offer a total or one value per node. The other widgets list every node.
 
 | Widget | Content |
 |---|---|
 | Node status | Status, uptime, power buttons |
 | CPU | Current value and chart |
 | RAM | Current value and chart |
-| Disk | Used space per storage |
+| Disk | Used space per storage. No total: two storages can share one pool, and the sum would be false |
 | Network | Traffic in and out |
 | VMs and containers | List with status and quick actions |
 | Web pages | One button per saved link, grouped by node |
@@ -133,7 +133,7 @@ Each guest has the same choice as a server: "always on" or "on demand". New gues
 | Recent tasks | Latest tasks, with failures highlighted |
 | Logs | Latest journal messages, filtered by level: info, warning, error |
 
-**Updates in the top bar.** An icon with the number of machines that have updates is visible on every page. A click opens the full list. It turns red when security updates are pending. The widget is optional, for those who want the detail per node.
+**Updates in the top bar.** An icon with the number of machines that have updates is visible on every page. A click opens the full list. It turns red when a guest has security updates pending. Proxmox does not say which updates of a node are for security, so nodes only count. The widget is optional, for those who want the detail per node.
 
 **Log levels.** The journal has eight priorities. "Error" covers 0 to 3, "warning" adds 4, "info" adds 5 and 6. Debug messages are never shown in the widget. Proxmox VE offers this filter from version 9.2.4. On older nodes the widget shows the messages without levels and says so. The widget covers the nodes: guests keep their own logs, which the Proxmox API does not offer.
 
@@ -225,11 +225,13 @@ Remaining risk: someone who already controls Rookery could read the password whi
 
 Nothing updates by itself. Rookery informs, the user decides.
 
-For each machine: number of packages, how many are security updates, a list with current and new versions, whether a reboot is needed, and the time of the last check. Data older than 48 hours is marked as old. If the machine is off, the last data stays in grey.
+For each machine: number of packages, a list with current and new versions, whether a reboot is needed, and the time of the last check. Data older than 48 hours is marked as old. If the machine is off, the last data stays in grey. Guests also show how many are security updates.
 
 ### Nodes
 
-- **Read:** `GET /nodes/{node}/apt/update`, which needs only `Sys.Audit`. It shows the last list the node downloaded by itself.
+- **Read:** `GET /nodes/{node}/apt/update`, which needs only `Sys.Audit`. It shows the last list the node downloaded by itself. The time of the last check is the end of the node's last `aptupdate` task.
+- **Security:** the API gives only the origin of a package, and Debian uses the same one for security and other updates. Rookery says so and does not guess.
+- **Reboot:** needed when the newest installed kernel is newer than the running one. Other reasons are not visible from the API.
 - **Install:** Proxmox reserves this for `root@pam`. It uses the same password confirmation as privileged containers, with the same rules. The Proxmox upgrade terminal opens and the user follows it.
 - Before starting, Rookery lists the running guests. The node never reboots automatically.
 
@@ -329,8 +331,8 @@ Some guests provide DNS or DHCP to the whole network. Stopping or updating them 
 ## Stages
 
 1. **Base:** login, server management, status, power on and off.
-2. **Dashboard:** grid, widgets, logs with levels, last value of stopped nodes, read-only node updates with the icon in the top bar.
-3. **Management:** list, alarm choice per guest, links to web pages with their widget, actions, start on a stopped node, full logs, snapshots, console.
+2. **Dashboard:** grid, widgets, a guest list without actions, logs with levels, last value of stopped nodes, read-only node updates with the icon in the top bar.
+3. **Management:** guest page, quick actions in the widget, alarm choice per guest, links to web pages with their widget, actions, start on a stopped node, full logs, snapshots, console.
 4. **Creation:** disk and network changes, creation and deletion, privileged containers.
 5. **Updates:** installation on nodes, agent for VMs and containers, `apt` and `pihole` sources, DNS and DHCP detection.
 

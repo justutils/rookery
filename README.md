@@ -22,7 +22,7 @@ The [installation guide](docs/installation.md) covers the server and the permiss
 - Create and manage VMs and containers, with console and snapshots.
 - See and install updates for nodes and guests.
 
-The [design](docs/superpowers/specs/2026-12-23-rookery-design.md) explains the choices. The [stage 1 plan](docs/superpowers/plans/2026-12-27-stage-1-base.md) lists the current work.
+The [design](docs/superpowers/specs/2026-12-23-rookery-design.md) explains the choices. The plans of [stage 1](docs/superpowers/plans/2026-12-27-stage-1-base.md) and [stage 2](docs/superpowers/plans/2026-12-27-stage-2-dashboard.md) list the work.
 
 ## Development
 
