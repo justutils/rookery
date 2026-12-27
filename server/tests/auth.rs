@@ -135,6 +135,46 @@ async fn write_from_other_origin_is_refused() {
     assert_eq!(login.status(), 403);
 }
 
+/// A reverse proxy has another address than Rookery and may not pass on its own.
+#[tokio::test]
+async fn reverse_proxy_with_another_name_works() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let ask = |name: &'static str, value: &'static str| {
+        try_logout(&admin, move |headers| {
+            headers.insert("origin", "https://rookery.example".parse().unwrap());
+            headers.insert(name, value.parse().unwrap());
+        })
+    };
+    for site in ["cross-site", "same-site", "none"] {
+        assert_eq!(ask("sec-fetch-site", site).await, 403, "{site}");
+    }
+    assert_eq!(ask("x-forwarded-host", "evil.example").await, 403);
+    // The browser itself says that the page and the request have the same address.
+    assert_eq!(ask("sec-fetch-site", "same-origin").await, 204);
+}
+
+#[tokio::test]
+async fn browser_that_says_another_site_is_refused() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let other = try_logout(&admin, |headers| {
+        headers.insert("sec-fetch-site", "cross-site".parse().unwrap());
+    });
+    assert_eq!(other.await, 403);
+}
+
+#[tokio::test]
+async fn reverse_proxy_can_name_its_address() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let named = try_logout(&admin, |headers| {
+        headers.insert("origin", "https://rookery.example".parse().unwrap());
+        headers.insert("x-forwarded-host", "rookery.example".parse().unwrap());
+    });
+    assert_eq!(named.await, 204);
+}
+
 #[tokio::test]
 async fn logout_ends_the_session() {
     let server = TestServer::start().await;

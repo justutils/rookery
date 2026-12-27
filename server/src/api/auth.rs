@@ -172,12 +172,23 @@ async fn current_session(
     }
 }
 
+/// Whether the request comes from a page of this console. No page can change these headers.
 pub(super) fn same_origin(uri: &Uri, headers: &HeaderMap) -> Result<(), ApiError> {
     let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
     let origin = text(header::ORIGIN).and_then(|origin| origin.strip_prefix("https://"));
     // HTTP/2 sends the host as part of the address, HTTP/1.1 in a header.
     let host = uri.authority().map(|host| host.as_str());
-    if origin.is_some() && origin == host.or_else(|| text(header::HOST)) {
+    let host = host.or_else(|| text(header::HOST));
+    // A reverse proxy may change the host. The browser compares the addresses that it sees.
+    let same = match headers.get("sec-fetch-site") {
+        Some(site) => site == "same-origin",
+        None => {
+            let public = headers.get("x-forwarded-host");
+            let public = public.and_then(|value| value.to_str().ok());
+            origin.is_some() && (origin == host || origin == public)
+        }
+    };
+    if same {
         return Ok(());
     }
     Err(ApiError::new(
