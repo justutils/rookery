@@ -183,3 +183,20 @@ test("one column on a phone", async ({ page }) => {
   await button(page, "Move Status down").click();
   expect((await names()).slice(0, 2)).toEqual(["RAM", "Status"]);
 });
+
+test("leaving waits for a save on its way", async ({ page }) => {
+  await open(page);
+  await button(page, "Edit").click();
+  await button(page, "Remove RAM").click();
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/dashboard", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await button(page, "Save").click();
+  await page.getByRole("link", { name: "Servers" }).click();
+  release();
+  await expect(page.getByRole("heading", { name: "Servers", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});

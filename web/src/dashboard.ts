@@ -84,7 +84,7 @@ function grid(store: Store): Page {
   let draft: { from: Dashboard; widgets: Widget[] } | null = null;
   /** The widget that is following the pointer or the arrows. */
   let held: { id: string; mode: "move" | "resize"; before: Widget[]; rect: Rect } | null = null;
-  let saving = false;
+  let saving: Promise<void> | null = null;
 
   const saved = () => store.dashboard?.widgets ?? FIRST_LAYOUT;
   const layout = () => draft?.widgets ?? saved();
@@ -102,7 +102,7 @@ function grid(store: Store): Page {
         ? [
             button("dashboard.add", addWidget),
             button("dashboard.cancel", stopEditing),
-            button("dashboard.save", () => void save(draft!.from.revision), "primary"),
+            button("dashboard.save", () => save(draft!.from.revision), "primary"),
           ]
         : [button("dashboard.edit", edit)]),
     );
@@ -136,9 +136,11 @@ function grid(store: Store): Page {
       frames.get(widget.id)?.element.scrollIntoView({ block: "nearest" });
     });
   };
-  const save = async (revision: number) => {
-    if (saving || !draft) return;
-    saving = true;
+  const save = (revision: number) => {
+    saving ??= send(revision).finally(() => (saving = null));
+  };
+  const send = async (revision: number) => {
+    if (!draft) return;
     fail(null);
     try {
       store.setDashboard(await call<Dashboard>("PUT", "/dashboard", { revision, widgets: draft.widgets }));
@@ -146,8 +148,6 @@ function grid(store: Store): Page {
     } catch (error) {
       if (error instanceof ApiError && error.code === "changed_elsewhere") askWhichOne();
       else fail(error);
-    } finally {
-      saving = false;
     }
   };
   const askWhichOne = () => {
@@ -168,7 +168,7 @@ function grid(store: Store): Page {
         store.setDashboard(latest);
         stopEditing();
       });
-      const keep = choose("dashboard.keep", (latest) => void save(latest.revision), "primary");
+      const keep = choose("dashboard.keep", (latest) => save(latest.revision), "primary");
       return [h("div", {}, h("p", {}, t("dashboard.changed_text")), h("div", { class: "buttons" }, load, keep))];
     });
   };
@@ -389,7 +389,7 @@ function grid(store: Store): Page {
     board.classList.toggle("editing", draft !== null);
     hint.hidden = draft === null;
     none.hidden = widgets.length > 0 || draft !== null;
-    notice.hidden = !draft || saving || store.dashboard.revision <= draft.from.revision;
+    notice.hidden = !draft || saving !== null || store.dashboard.revision <= draft.from.revision;
   };
 
   const warn = (event: BeforeUnloadEvent) => {
@@ -406,7 +406,10 @@ function grid(store: Store): Page {
       removeEventListener("beforeunload", warn);
       for (const { view } of frames.values()) view?.close();
     },
-    leave: () => (changed() ? confirmLeave() : Promise.resolve(true)),
+    leave: async () => {
+      await saving;
+      return changed() ? confirmLeave() : true;
+    },
   };
 }
 
