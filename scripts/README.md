@@ -1,6 +1,6 @@
 # Maintainer scripts
 
-Two scripts to run once against a real Proxmox VE 9.1 or newer node. Neither changes any configuration.
+The first two run once against a real Proxmox VE 9.1 or newer node. Neither changes any configuration.
 
 ## Record sample answers
 
@@ -48,4 +48,14 @@ Then remove the temporary user and its token:
 
 ```bash
 pveum user delete console-check@pve
+```
+
+## List the calls of Proxmox
+
+`proxmox-calls.mjs` writes `server/tests/fixtures/pve-calls.json`: the privileges of Proxmox VE and every call of its API with what it checks. The tests compare the calls that Rookery serves with it. Run it again after a new version of Proxmox, and read what changed.
+
+It reads two files from the sources of Proxmox:
+
+```bash
+node scripts/proxmox-calls.mjs pve-docs/api-viewer/apidata.js pve-access-control/src/PVE/AccessControl.pm > server/tests/fixtures/pve-calls.json
 ```
