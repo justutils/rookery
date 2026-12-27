@@ -6,21 +6,25 @@ Rookery is for people who manage several Proxmox VE servers that are not joined 
 
 **Status: early development.** There is no release yet.
 
+![The dashboard with two nodes, one of them off](docs/images/dashboard.png)
+
 ## What works today
 
 - Add, edit and remove any number of nodes. Rookery trusts each node by its certificate's fingerprint.
 - See which nodes are on, and since when.
 - Decide per node whether being off is an error.
 - Power nodes on with Wake-on-LAN, shut them down and reboot them. Before a shutdown you see which VMs and containers will stop.
+- Arrange a dashboard of widgets, each for one node or for all: status, CPU, RAM, disks, network, VMs and containers, updates, recent tasks and log. A node that is off stays there in grey, with its last values.
+- See which packages each node can update, and when it last looked for them.
+- Filter the log by errors, warnings or everything.
 - English and Italian, light and dark, desktop and phone.
 
 The [installation guide](docs/installation.md) covers the server and the permissions that it needs on each node.
 
 ## Planned for the first version
 
-- A dashboard whose widgets cover one node or all of them.
 - Create and manage VMs and containers, with console and snapshots.
-- See and install updates for nodes and guests.
+- Install updates on nodes, and see and install those of guests.
 
 The [design](docs/superpowers/specs/2026-12-23-rookery-design.md) explains the choices. The plans of [stage 1](docs/superpowers/plans/2026-12-27-stage-1-base.md) and [stage 2](docs/superpowers/plans/2026-12-27-stage-2-dashboard.md) list the work.
 

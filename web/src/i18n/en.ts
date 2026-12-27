@@ -119,6 +119,7 @@ export const en = {
   "updates.none": "no updates",
   "updates.checked": "checked {moment}",
   "updates.checked_old": "checked {moment}, old",
+  "updates.unknown": "last check unknown",
   "updates.never": "never checked",
   "updates.kernel": "Restart to use kernel {kernel}",
   "updates.new": "new: {version}",

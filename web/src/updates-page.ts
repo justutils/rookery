@@ -48,7 +48,7 @@ export function updatesPage(store: Store): Page {
         { class: isOn(view) ? "card" : "card off", "aria-label": view.node.name },
         h("div", { class: "group-head" }, h("h2", {}, view.node.name), stale !== null && h("span", { class: "hint" }, stale)),
         h("p", {}, count ?? t("metric.none")),
-        ...(found ? updateFacts(found) : []),
+        ...(found ? updateFacts({ ...found, count: found.packages.length }) : []),
         found && found.packages.length > 0 && h("ul", { class: "packages" }, ...found.packages.map(row)),
       );
     });

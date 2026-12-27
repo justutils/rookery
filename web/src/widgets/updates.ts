@@ -18,11 +18,11 @@ export function updatesWidget(widget: Widget, store: Store): WidgetView {
 }
 
 /** The last check and the waiting kernel, in words. */
-export function updateFacts(updates: Pick<UpdateSummary, "checked_at" | "waiting_kernel">): HTMLElement[] {
-  const { checked_at, waiting_kernel } = updates;
+export function updateFacts({ checked_at, waiting_kernel, count }: Omit<UpdateSummary, "node_id" | "read_at">): HTMLElement[] {
   const old = checked_at !== null && checkIsOld(checked_at);
   const check = checked_at === null
-    ? t("updates.never")
+    // With updates to install there was a check, but the node has forgotten when.
+    ? t(count > 0 ? "updates.unknown" : "updates.never")
     : t(old ? "updates.checked_old" : "updates.checked", { moment: moment(checked_at) });
   const facts = [h("p", { class: old || checked_at === null ? "hint attention" : "hint" }, check)];
   if (waiting_kernel) facts.push(h("p", { class: "attention" }, t("updates.kernel", { kernel: waiting_kernel })));

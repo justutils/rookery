@@ -72,6 +72,8 @@ async fn main() {
             }
         }
     });
+    let status = include_str!("../tests/fixtures/pve/node-status.json");
+    let mut statuses: [Value; 2] = [(); 2].map(|()| serde_json::from_str(status).unwrap());
     while let Some(line) = commands.recv().await {
         let mut words = line.splitn(4, ' ');
         let mut word = || words.next().unwrap_or_default();
@@ -90,13 +92,12 @@ async fn main() {
                 fake.resume().await;
             }
             "cpu" | "version" => {
-                let text = include_str!("../tests/fixtures/pve/node-status.json");
-                let mut status: Value = serde_json::from_str(text).unwrap();
+                let status = &mut statuses[index.parse::<usize>().unwrap()];
                 match command {
                     "cpu" => status["cpu"] = json!(value.parse::<f64>().unwrap()),
                     _ => status["pveversion"] = json!(format!("pve-manager/{value}/x")),
                 }
-                fake.respond("GET", "/nodes/node-a/status", 200, status);
+                fake.respond("GET", "/nodes/node-a/status", 200, status.clone());
             }
             "hang" => {
                 let never = Duration::from_secs(3600);

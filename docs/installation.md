@@ -74,7 +74,29 @@ From then on Rookery talks only to a server with that certificate. If you renew 
 
 For **When it is off**, choose whether a node that is off is an error or not.
 
-## 6. Prepare Wake-on-LAN
+## 6. Arrange the dashboard
+
+The first page shows every node until you change it. Choose **Edit** to add, move, resize and remove widgets, then **Save**. There is one dashboard for all your devices.
+
+| Widget | Privileges | Read from the node |
+| --- | --- | --- |
+| Status | `Sys.Audit`, and `Sys.PowerMgmt` for the buttons | Every 10 seconds |
+| CPU, RAM | `Sys.Audit` | Every 10 seconds, the chart every minute |
+| Network | `Sys.Audit` | Every minute |
+| Disks | `Datastore.Audit` | Every minute |
+| VMs and containers | `VM.Audit` | Every minute |
+| Updates | `Sys.Audit` | Every hour, and when the node comes back on |
+| Recent tasks | `Sys.Audit` | Every 15 seconds |
+| Log | `Sys.Syslog` | Every 15 seconds |
+
+Charts, tasks and logs are read only while someone looks at them. When a privilege is missing, the widget names it and shows the command to add it.
+
+- **A node that is off** keeps its last values, in grey and with their time. Rookery saves them every 10 minutes and when it stops.
+- **Totals** add up only the nodes that are on.
+- **Log levels** need Proxmox VE 9.2.4 or newer. Older nodes show all their messages.
+- **Updates** are those that Proxmox found at its last daily check. Rookery does not start a check and installs nothing. Proxmox does not tell which updates are for security, so Rookery does not either. For their security notes, see the node's **Updates** page in Proxmox and the [Debian security tracker](https://security-tracker.debian.org/).
+
+## 7. Prepare Wake-on-LAN
 
 Skip this for nodes that you never power on from Rookery.
 
@@ -150,4 +172,5 @@ pveum role delete Rookery
 | The service does not start and the log shows `status=226/NAMESPACE` | Nesting is not enabled in the container |
 | A node cannot be added because it is in a cluster | Rookery manages only independent nodes |
 | "The token needs the Sys.Audit privilege on /" | The fifth command of step 4 is missing: the token needs the role too |
-| A node does not power on | See step 6. Check also that the container is on the node's network |
+| A widget says that the token lacks a privilege | Run the command that it shows. Rookery notices within a minute |
+| A node does not power on | See step 7. Check also that the container is on the node's network |
