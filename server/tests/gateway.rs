@@ -20,6 +20,17 @@ fn fixture(name: &str) -> Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
+/// Marks what the client asks. Rookery reads the same addresses by itself, at any moment.
+const MARK: &str = "snapshot=mark";
+
+fn marked(fake: &FakePve) -> Vec<String> {
+    let asked = fake.requests().into_iter();
+    asked
+        .filter(|one| one.query.contains(MARK))
+        .map(|one| one.path)
+        .collect()
+}
+
 #[tokio::test]
 async fn wrong_token_waits() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
@@ -209,7 +220,6 @@ async fn strange_addresses_are_refused() {
     let admin = server.set_up().await;
     add(&server, &admin, &fake, json!({})).await;
     let client = Client::full(&server, &admin).await;
-    fake.forget_requests();
     for path in [
         "/nodes/node-a%2Fstatus",
         "/nodes/node-a/lxc/1000102%2F..%2F1000104/config",
@@ -217,19 +227,15 @@ async fn strange_addresses_are_refused() {
         "/nodes/node-a/tasks/UPID%3A..%2F..%2Fstatus/log",
         "/nodes/node-a/%zz",
     ] {
-        let reply = client.get(path).await;
+        let reply = client.get(&format!("{path}?{MARK}")).await;
         assert!(reply.status >= 400, "{path}: {}", reply.body);
     }
-    let asked = fake.requests();
-    let known = [
-        "/nodes/node-a/status",
-        "/nodes/node-a/lxc",
-        "/nodes/node-a/qemu",
-    ];
-    for one in asked {
-        let polled = known.contains(&&*one.path) || !one.path.contains("lxc/");
-        assert!(polled && !one.path.contains(".."), "{}", one.path);
-    }
+    assert_eq!(marked(&fake), [""; 0]);
+    // The mark does arrive with a good address.
+    client
+        .get(&format!("/nodes/node-a/lxc/1000102/config?{MARK}"))
+        .await;
+    assert_eq!(marked(&fake), ["/nodes/node-a/lxc/102/config"]);
 }
 
 #[tokio::test]
@@ -441,18 +447,12 @@ async fn only_the_right_id_exists() {
     let admin = server.set_up().await;
     add(&server, &admin, &fake, json!({ "api_prefix": 2 })).await;
     let client = Client::full(&server, &admin).await;
-    fake.forget_requests();
     for id in ["102", "1000102", "999999999"] {
-        let reply = client.get(&format!("{NODE}/lxc/{id}/config")).await;
+        let reply = client.get(&format!("{NODE}/lxc/{id}/config?{MARK}")).await;
         let text = format!("Configuration file 'nodes/node-a/lxc/{id}.conf' does not exist");
         assert_eq!(reply.error(), (500, &*text));
     }
-    let reply = client.get(&format!("{NODE}/lxc/99/config")).await;
+    let reply = client.get(&format!("{NODE}/lxc/99/config?{MARK}")).await;
     assert_eq!(reply.error(), (400, "Parameter verification failed."));
-    assert!(
-        !fake
-            .requests()
-            .iter()
-            .any(|one| one.query.is_empty() && one.path.contains("/config"))
-    );
+    assert_eq!(marked(&fake), [""; 0]);
 }
