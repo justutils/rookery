@@ -1,0 +1,31 @@
+[Unit]
+Description=Rookery, a console for Proxmox VE nodes
+Documentation=https://github.com/justutils/rookery
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/rookery serve --config /etc/rookery/config.toml
+User=rookery
+Group=rookery
+UMask=0077
+StateDirectory=rookery
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+MemoryMax=128M
+
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

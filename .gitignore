@@ -5,3 +5,4 @@ node_modules/
 /fixtures/
 /web/test-results/
 /web/playwright-report/
+/dist/

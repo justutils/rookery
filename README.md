@@ -4,14 +4,21 @@ A light console for independent Proxmox VE nodes.
 
 Rookery is for people who manage several Proxmox VE servers that are not joined in a cluster, including servers that are powered on only when needed.
 
-**Status: early development.** There is no usable release yet.
+**Status: early development.** There is no release yet.
+
+## What works today
+
+- Add, edit and remove any number of nodes. Rookery trusts each node by its certificate's fingerprint.
+- See which nodes are on, and since when.
+- Decide per node whether being off is an error.
+- Power nodes on with Wake-on-LAN, shut them down and reboot them. Before a shutdown you see which VMs and containers will stop.
+- English and Italian, light and dark, desktop and phone.
+
+The [installation guide](docs/installation.md) covers the server and the permissions that it needs on each node.
 
 ## Planned for the first version
 
-- Add, edit and remove any number of Proxmox VE nodes.
 - A dashboard whose widgets cover one node or all of them.
-- Decide per node whether being off is an error.
-- Power nodes on with Wake-on-LAN, shut them down and reboot them.
 - Create and manage VMs and containers, with console and snapshots.
 - See and install updates for nodes and guests.
 
@@ -27,6 +34,15 @@ npm --prefix web run build
 cargo test
 cargo run -- serve --config dev.toml
 ```
+
+The browser tests use two simulated nodes:
+
+```sh
+cargo build --example dev_server
+npm --prefix web run e2e -- --trace off
+```
+
+`packaging/build.sh` builds the Debian package. `packaging/test-install.sh` installs it in a container with systemd and needs Docker. After a change of Rust dependencies, run `scripts/third-party-notices.py`.
 
 A `dev.toml` for local use:
 

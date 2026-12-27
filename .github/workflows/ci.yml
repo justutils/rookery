@@ -39,3 +39,14 @@ jobs:
         run: |
           bash scripts/test-record-fixtures.sh
           python3 scripts/test_check_console_token.py
+          python3 scripts/third-party-notices.py --check
+
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: bash packaging/build.sh
+      - run: bash packaging/test-install.sh dist/rookery_*_amd64.deb

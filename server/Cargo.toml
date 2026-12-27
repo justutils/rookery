@@ -33,3 +33,20 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
 tempfile = "3"
+
+[package.metadata.deb]
+maintainer = "just:utils <https://github.com/justutils>"
+section = "admin"
+depends = "$auto, passwd"
+extended-description = """\
+Rookery watches and manages several Proxmox VE servers that are not joined
+in a cluster, including servers that are powered on only when needed."""
+maintainer-scripts = "../packaging"
+assets = [
+  ["target/release/rookery", "usr/bin/", "755"],
+  ["../packaging/config.toml", "etc/rookery/config.toml", "644"],
+  ["../THIRD-PARTY-NOTICES.md", "usr/share/doc/rookery/", "644"],
+]
+
+[package.metadata.deb.systemd-units]
+unit-scripts = "../packaging"

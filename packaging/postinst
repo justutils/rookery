@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ] && ! getent passwd rookery >/dev/null; then
+    useradd --system --user-group --home-dir /var/lib/rookery --no-create-home \
+        --shell /usr/sbin/nologin rookery
+fi
+
+#DEBHELPER#
