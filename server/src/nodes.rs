@@ -32,7 +32,7 @@ pub struct Node {
 
 #[derive(Clone)]
 pub struct NodeStore {
-    db: Db,
+    pub(crate) db: Db,
     secrets: SecretBox,
 }
 

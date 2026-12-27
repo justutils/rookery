@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
 CREATE TABLE settings (key TEXT PRIMARY KEY, value BLOB NOT NULL);
 CREATE TABLE sessions (
   token_hash BLOB PRIMARY KEY, csrf TEXT NOT NULL,
@@ -21,7 +22,13 @@ CREATE TABLE nodes (
   transition TEXT, transition_since INTEGER, start_failed INTEGER NOT NULL DEFAULT 0,
   UNIQUE (host, port));
 CREATE UNIQUE INDEX one_panel_host ON nodes (hosts_panel) WHERE hosts_panel = 1;
-"];
+",
+    "
+CREATE TABLE readings (
+  node_id INTEGER PRIMARY KEY REFERENCES nodes (id) ON DELETE CASCADE,
+  data TEXT NOT NULL);
+",
+];
 
 #[derive(Clone)]
 pub struct Db {
@@ -102,7 +109,7 @@ mod tests {
             .call(|c| Ok(c.pragma_query_value(None, "user_version", |row| row.get(0))?))
             .await
             .unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version as usize, MIGRATIONS.len());
     }
 
     #[test]

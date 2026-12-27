@@ -7,6 +7,7 @@ pub mod nodes;
 pub mod poller;
 pub mod power;
 pub mod pve;
+pub mod readings;
 pub mod secrets;
 pub mod state;
 mod tls;
@@ -71,7 +72,7 @@ impl AppState {
         let db = Db::open(&db_path)?;
         let auth = Arc::new(Auth::load(&db).await?);
         let nodes = NodeStore::new(db.clone(), secrets.clone());
-        let poller = Poller::new(nodes.clone(), clock.clone(), config.timing.poll);
+        let poller = Poller::new(nodes.clone(), clock.clone(), config.timing.clone());
         Ok(AppState {
             config: Arc::new(config),
             nodes,

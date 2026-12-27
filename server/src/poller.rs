@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::Instant;
 
 use anyhow::Result;
 use serde::Serialize;
@@ -11,8 +11,10 @@ use tokio::task::AbortHandle;
 use tokio::time::MissedTickBehavior;
 
 use crate::clock::Clock;
+use crate::config::Timing;
 use crate::nodes::{Node, NodeStore};
-use crate::pve::{NodeStatus, PveError};
+use crate::pve::{Missing, NodeStatus, PveClient, PveError, missing_privileges};
+use crate::readings::Readings;
 use crate::state::{Event, NodeState, Problem, Saved, View};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -22,7 +24,11 @@ pub struct NodeView {
     pub last_seen: Option<i64>,
     pub uptime: Option<u64>,
     pub pve_version: Option<String>,
+    pub missing_privileges: Vec<Missing>,
 }
+
+/// The last readings of a node, with a number that grows at every change.
+pub type Numbered = (i64, u64, Option<Arc<Readings>>);
 
 #[derive(Clone)]
 pub struct Poller {
@@ -32,16 +38,27 @@ pub struct Poller {
 struct Shared {
     store: NodeStore,
     clock: Arc<dyn Clock>,
-    interval: Duration,
+    timing: Timing,
     watched: Mutex<HashMap<i64, Watched>>,
     /// What the pages see. A node leaves it when it is removed.
     views: Mutex<HashMap<i64, NodeView>>,
     changes: watch::Sender<u64>,
+    readings: Mutex<HashMap<i64, Numbered>>,
+    readings_changes: watch::Sender<u64>,
 }
 
 struct Watched {
     current: Arc<AsyncMutex<Current>>,
-    task: AbortHandle,
+    tasks: Tasks,
+}
+
+/// The poll and the slower readings of one node.
+struct Tasks([AbortHandle; 2]);
+
+impl Tasks {
+    fn abort(&self) {
+        self.0.iter().for_each(AbortHandle::abort);
+    }
 }
 
 struct Current {
@@ -50,10 +67,21 @@ struct Current {
     saved: Saved,
     last_seen: Option<i64>,
     status: Option<NodeStatus>,
+    missing: Vec<Missing>,
+    readings: Option<Readings>,
+    /// The database does not have the current readings.
+    unsaved: bool,
+    last_save: Option<Instant>,
+    /// Grows every time the node turns from any other state to online.
+    returns: u64,
     removed: bool,
 }
 
 impl Current {
+    fn is_online(&self) -> bool {
+        matches!(self.state.view(), View::Online { .. })
+    }
+
     fn view(&self) -> NodeView {
         let status = self.status.as_ref();
         NodeView {
@@ -62,20 +90,23 @@ impl Current {
             last_seen: self.last_seen,
             uptime: status.map(|status| status.uptime),
             pve_version: status.and_then(NodeStatus::version),
+            missing_privileges: self.missing.clone(),
         }
     }
 }
 
 impl Poller {
-    pub fn new(store: NodeStore, clock: Arc<dyn Clock>, interval: Duration) -> Poller {
+    pub fn new(store: NodeStore, clock: Arc<dyn Clock>, timing: Timing) -> Poller {
         Poller {
             shared: Arc::new(Shared {
                 store,
                 clock,
-                interval,
+                timing,
                 watched: Mutex::default(),
                 views: Mutex::default(),
                 changes: watch::Sender::new(0),
+                readings: Mutex::default(),
+                readings_changes: watch::Sender::new(0),
             }),
         }
     }
@@ -89,7 +120,7 @@ impl Poller {
 
     pub fn stop(&self) {
         for (_, watched) in lock(&self.shared.watched).drain() {
-            watched.task.abort();
+            watched.tasks.abort();
         }
     }
 
@@ -97,7 +128,7 @@ impl Poller {
     pub async fn reload(&self, id: i64) -> Result<()> {
         // An answer from the old address must not count for the new one.
         if let Some(watched) = lock(&self.shared.watched).get(&id) {
-            watched.task.abort();
+            watched.tasks.abort();
         }
         // Saving one node can change another: only one of them hosts Rookery.
         for node in self.shared.store.list().await? {
@@ -116,8 +147,8 @@ impl Poller {
             }
         }
         if let Some(watched) = lock(&self.shared.watched).get_mut(&id) {
-            watched.task.abort();
-            watched.task = self.spawn(id, watched.current.clone());
+            watched.tasks.abort();
+            watched.tasks = self.spawn(id, &watched.current);
         }
         Ok(())
     }
@@ -130,6 +161,10 @@ impl Poller {
             current.state = NodeState::restore(mode, Saved::default());
             current.last_seen = None;
             current.status = None;
+            current.missing = Vec::new();
+            current.readings = None;
+            self.save_readings(current).await;
+            self.publish_readings(current);
         }
         self.apply(current, Event::ModeChanged(mode)).await;
     }
@@ -143,13 +178,19 @@ impl Poller {
             saved,
             last_seen: None,
             status: None,
+            missing: Vec::new(),
+            readings: self.shared.store.saved_readings(id).await?,
+            unsaved: false,
+            last_save: None,
+            returns: 0,
             removed: false,
         };
         self.publish(&current);
+        self.publish_readings(&current);
         let current = Arc::new(AsyncMutex::new(current));
-        let task = self.spawn(id, current.clone());
-        if let Some(old) = lock(&self.shared.watched).insert(id, Watched { current, task }) {
-            old.task.abort();
+        let tasks = self.spawn(id, &current);
+        if let Some(old) = lock(&self.shared.watched).insert(id, Watched { current, tasks }) {
+            old.tasks.abort();
         }
         Ok(())
     }
@@ -159,9 +200,10 @@ impl Poller {
         let Some(watched) = lock(&self.shared.watched).remove(&id) else {
             return;
         };
-        watched.task.abort();
+        watched.tasks.abort();
         watched.current.lock().await.removed = true;
         lock(&self.shared.views).remove(&id);
+        lock(&self.shared.readings).remove(&id);
         self.shared.changes.send_modify(|count| *count += 1);
     }
 
@@ -176,6 +218,14 @@ impl Poller {
         self.shared.changes.subscribe()
     }
 
+    pub fn readings(&self) -> Vec<Numbered> {
+        lock(&self.shared.readings).values().cloned().collect()
+    }
+
+    pub fn subscribe_readings(&self) -> watch::Receiver<u64> {
+        self.shared.readings_changes.subscribe()
+    }
+
     /// Holds a node still: until the result is dropped, nothing else changes its state.
     pub async fn act(&self, id: i64) -> Option<Acting> {
         let current = lock(&self.shared.watched).get(&id)?.current.clone();
@@ -186,37 +236,97 @@ impl Poller {
         })
     }
 
-    fn spawn(&self, id: i64, current: Arc<AsyncMutex<Current>>) -> AbortHandle {
-        let poller = self.clone();
-        let task = tokio::spawn(async move {
-            let mut ticks = tokio::time::interval(poller.shared.interval);
-            ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
-            let mut client = None;
-            loop {
-                ticks.tick().await;
-                if client.is_none() {
-                    client = match poller.shared.store.client(id).await {
-                        Ok(client) => Some(client),
-                        Err(error) => {
-                            tracing::error!("server {id}: {error:#}");
-                            None
-                        }
-                    };
-                }
-                let Some(client) = &client else { continue };
-                let name = current.lock().await.node.pve_node.clone();
-                let answer = client.node_status(&name).await;
-                poller.record(&mut *current.lock().await, answer).await;
+    fn spawn(&self, id: i64, current: &Arc<AsyncMutex<Current>>) -> Tasks {
+        let poll = self.clone().poll(id, current.clone());
+        let read = self.clone().read(id, current.clone());
+        Tasks([
+            tokio::spawn(poll).abort_handle(),
+            tokio::spawn(read).abort_handle(),
+        ])
+    }
+
+    async fn poll(self, id: i64, current: Arc<AsyncMutex<Current>>) {
+        let mut ticks = tokio::time::interval(self.shared.timing.poll);
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut client = None;
+        loop {
+            ticks.tick().await;
+            if client.is_none() {
+                client = self.client(id).await;
             }
-        });
-        task.abort_handle()
+            let Some(client) = &client else { continue };
+            let name = current.lock().await.node.pve_node.clone();
+            let answer = client.node_status(&name).await;
+            self.record(&mut *current.lock().await, answer).await;
+        }
+    }
+
+    /// Reads what can be slow, apart from the poll, so it never delays the status.
+    async fn read(self, id: i64, current: Arc<AsyncMutex<Current>>) {
+        let mut ticks = tokio::time::interval(self.shared.timing.poll);
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut client = None;
+        let mut last: Option<(Instant, u64)> = None;
+        loop {
+            ticks.tick().await;
+            let (name, returns, slow) = {
+                let current = current.lock().await;
+                let Some(readings) = current.readings.as_ref().filter(|_| current.is_online())
+                else {
+                    continue;
+                };
+                let name = current.node.pve_node.clone();
+                (name, current.returns, readings.slow.clone())
+            };
+            let due = last.is_none_or(|(at, seen)| {
+                at.elapsed() >= self.shared.timing.slow || seen != returns
+            });
+            if !due {
+                continue;
+            }
+            if client.is_none() {
+                client = self.client(id).await;
+            }
+            let Some(client) = &client else { continue };
+            last = Some((Instant::now(), returns));
+            let now = self.shared.clock.now();
+            let (slow, permissions) = tokio::join!(
+                slow.unwrap_or_default().refresh(client, &name, now),
+                client.permissions(),
+            );
+            let mut current = current.lock().await;
+            if current.removed {
+                return;
+            }
+            if let Some(readings) = &mut current.readings {
+                readings.slow = Some(slow);
+                current.unsaved = true;
+                self.publish_readings(&current);
+            }
+            if let Ok(permissions) = permissions {
+                current.missing = missing_privileges(&permissions, &name);
+                self.publish(&current);
+            }
+        }
+    }
+
+    async fn client(&self, id: i64) -> Option<PveClient> {
+        let client = self.shared.store.client(id).await;
+        client
+            .inspect_err(|error| tracing::error!("server {id}: {error:#}"))
+            .ok()
     }
 
     async fn record(&self, current: &mut Current, answer: Result<NodeStatus, PveError>) {
+        let failed = answer.is_err();
         let event = match answer {
             Ok(status) => {
                 let uptime = status.uptime;
-                current.last_seen = Some(self.shared.clock.now());
+                let now = self.shared.clock.now();
+                current.last_seen = Some(now);
+                let slow = current.readings.take().and_then(|old| old.slow);
+                current.readings = Some(Readings::new(now, &status, slow));
+                current.unsaved = true;
                 current.status = Some(status);
                 Event::ProbeOk { uptime }
             }
@@ -228,7 +338,24 @@ impl Poller {
             Err(PveError::Forbidden(text)) => Event::ProbeRejected(Problem::Forbidden(text)),
             Err(error) => Event::ProbeRejected(Problem::Other(error.to_string())),
         };
+        let was_online = current.is_online();
         self.apply(current, event).await;
+        if current.is_online() {
+            if !was_online {
+                current.returns += 1;
+            }
+            self.publish_readings(current);
+        }
+        let save = self.shared.timing.save;
+        let due = current.last_save.is_none_or(|at| at.elapsed() >= save);
+        let complete = current
+            .readings
+            .as_ref()
+            .is_some_and(|readings| readings.slow.is_some());
+        // The first failure can be the start of a long time off.
+        if current.unsaved && (failed || (due && complete)) {
+            self.save_readings(current).await;
+        }
     }
 
     async fn apply(&self, current: &mut Current, event: Event) {
@@ -252,12 +379,52 @@ impl Poller {
         self.publish(current);
     }
 
+    async fn save_readings(&self, current: &mut Current) {
+        if current.removed {
+            return;
+        }
+        let id = current.node.id;
+        let saving = self
+            .shared
+            .store
+            .save_readings(id, current.readings.as_ref());
+        match saving.await {
+            Ok(()) => {
+                current.unsaved = false;
+                current.last_save = Some(Instant::now());
+            }
+            Err(error) => tracing::error!("server {id}: cannot save its readings: {error:#}"),
+        }
+    }
+
+    fn publish_readings(&self, current: &Current) {
+        if current.removed {
+            return;
+        }
+        let readings = current.readings.clone().map(Arc::new);
+        let mut all = lock(&self.shared.readings);
+        if readings.is_none() && !all.contains_key(&current.node.id) {
+            return;
+        }
+        let id = current.node.id;
+        let number = all.get(&id).map_or(0, |(_, number, _)| number + 1);
+        all.insert(id, (id, number, readings));
+        drop(all);
+        self.shared
+            .readings_changes
+            .send_modify(|count| *count += 1);
+    }
+
     fn publish(&self, current: &Current) {
         let new = current.view();
         let old = lock(&self.shared.views).insert(new.node.id, new.clone());
         // Uptime and last contact change at every poll. They are not news by themselves.
         let news = old.is_none_or(|old| {
-            (&old.node, &old.view, &old.pve_version) != (&new.node, &new.view, &new.pve_version)
+            NodeView {
+                last_seen: new.last_seen,
+                uptime: new.uptime,
+                ..old
+            } != new
         });
         if news {
             self.shared.changes.send_modify(|count| *count += 1);

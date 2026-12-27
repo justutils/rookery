@@ -31,6 +31,8 @@ pub fn config(data_dir: &Path) -> Config {
         wake_port: WAKE_PORT.with(|port| port.get()),
         timing: Timing {
             poll: Duration::from_millis(20),
+            slow: Duration::from_millis(50),
+            save: Duration::from_millis(200),
             keep_alive: Duration::from_millis(100),
         },
     }
@@ -254,9 +256,13 @@ pub struct Events {
 impl Events {
     /// The next list of nodes, or nothing when the server ends the stream.
     pub async fn next(&mut self) -> Option<Value> {
+        self.next_of("nodes").await
+    }
+
+    pub async fn next_of(&mut self, wanted: &str) -> Option<Value> {
         loop {
             let (name, data) = self.read().await?;
-            if name == "nodes" {
+            if name == wanted {
                 return Some(data);
             }
         }
