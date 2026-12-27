@@ -37,7 +37,7 @@
 | `/cluster/status` | One entry `cluster` with `id`, `name`, `nodes`, `version`, `quorate`, and one `node` for each with `id`, `name`, `nodeid`, `local`, `online`, `ip`, `level` |
 | Parameters | In the query, or in the body as a form or as JSON |
 
-Not verified on a real node: the exact text of every error, and the behaviour of each client. Task 10 lists the trial.
+The text for a guest that does not exist comes from `pve-guest-common`, which was not read: Task 5 checks it there first. Not verified on a real node: the exact text of every error, and the behaviour of each client. Task 10 lists the trial.
 
 ## Review Focus
 
