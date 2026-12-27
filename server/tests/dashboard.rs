@@ -1,0 +1,130 @@
+mod support;
+
+use reqwest::Method;
+use serde_json::{Value, json};
+use support::{Admin, TestServer};
+
+fn widget(id: &str, x: u8, y: u16) -> Value {
+    json!({ "id": id, "kind": "cpu", "title": "", "node": null, "total": true,
+            "range": "hour", "level": "warning", "x": x, "y": y, "w": 4, "h": 2 })
+}
+
+async fn save(admin: &Admin<'_>, revision: u64, widgets: Value) -> (u16, Value) {
+    let body = json!({ "revision": revision, "widgets": widgets });
+    admin.send(Method::PUT, "/api/dashboard", body).await
+}
+
+#[tokio::test]
+async fn first_dashboard_is_empty() {
+    let server = TestServer::start().await;
+    assert_eq!(server.get("/api/dashboard").await.status(), 401);
+    let admin = server.set_up().await;
+    let empty = json!({ "revision": 0, "widgets": null });
+    assert_eq!(admin.get("/api/dashboard").await, (200, empty));
+}
+
+#[tokio::test]
+async fn layout_survives_a_restart() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let cookie = admin.cookie.clone();
+    let widgets = json!([widget("a", 0, 0), widget("b", 4, 0)]);
+    let saved = json!({ "revision": 1, "widgets": widgets });
+    assert_eq!(save(&admin, 0, widgets).await, (200, saved.clone()));
+    let server = server.restart().await;
+    let admin = server.with_cookie(cookie).await;
+    assert_eq!(admin.get("/api/dashboard").await, (200, saved));
+}
+
+#[tokio::test]
+async fn second_editor_is_refused() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let first = json!([widget("a", 0, 0)]);
+    assert_eq!(save(&admin, 0, first.clone()).await.0, 200);
+    let (status, body) = save(&admin, 0, json!([])).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (409, &json!("changed_elsewhere"))
+    );
+    assert_eq!(admin.get("/api/dashboard").await.1["widgets"], first);
+    assert_eq!(save(&admin, 1, json!([])).await.0, 200);
+}
+
+#[tokio::test]
+async fn wrong_layouts_are_refused() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let with = |name: &str, value: Value| {
+        let mut widget = widget("a", 0, 0);
+        widget[name] = value;
+        json!([widget])
+    };
+    let many: Vec<_> = (0..61)
+        .map(|i| widget(&format!("w{i}"), 0, i * 2))
+        .collect();
+    let mut disks = widget("a", 0, 0);
+    disks["kind"] = json!("disk");
+    let mut one = widget("a", 0, 0);
+    one["node"] = json!(1);
+    for (why, widgets) in [
+        ("overlap", json!([widget("a", 0, 0), widget("b", 3, 1)])),
+        ("too many", json!(many)),
+        ("same id", json!([widget("a", 0, 0), widget("a", 4, 0)])),
+        ("total of disks", json!([disks])),
+        ("total of one node", json!([one])),
+        ("too far right", with("x", json!(9))),
+        ("too narrow", with("w", json!(1))),
+        ("no height", with("h", json!(0))),
+        ("too tall", with("h", json!(13))),
+        ("too low", with("y", json!(1001))),
+        ("long title", with("title", json!("x".repeat(61)))),
+        ("id", with("id", json!("A b"))),
+        ("empty id", with("id", json!(""))),
+    ] {
+        let (status, body) = save(&admin, 0, widgets).await;
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (422, &json!("invalid_dashboard")),
+            "{why}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn removed_node_does_not_block_saving() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let mut widget = widget("a", 0, 0);
+    widget["node"] = json!(77);
+    widget["total"] = json!(false);
+    assert_eq!(save(&admin, 0, json!([widget])).await.0, 200);
+}
+
+#[tokio::test]
+async fn other_pages_are_told() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let mut events = admin.events().await;
+    let first = events.next_of("dashboard").await.unwrap();
+    assert_eq!(first["revision"], 0);
+    save(&admin, 0, json!([widget("a", 0, 0)])).await;
+    let second = events.next_of("dashboard").await.unwrap();
+    assert_eq!(
+        (&second["revision"], &second["widgets"][0]["id"]),
+        (&json!(1), &json!("a"))
+    );
+}
+
+#[tokio::test]
+async fn saving_needs_csrf() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let request = server
+        .http
+        .put(server.url("/api/dashboard"))
+        .header("cookie", &admin.cookie)
+        .header("origin", server.origin())
+        .json(&json!({ "revision": 0, "widgets": [] }));
+    assert_eq!(request.send().await.unwrap().status(), 403);
+}

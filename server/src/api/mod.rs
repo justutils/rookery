@@ -2,6 +2,7 @@
 
 mod assets;
 mod auth;
+mod dashboard;
 mod error;
 mod events;
 mod nodes;
@@ -29,6 +30,7 @@ pub fn router(state: AppState) -> Router {
         .route("/login", post(auth::login))
         .route("/logout", post(auth::logout))
         .route("/events", get(events::events))
+        .route("/dashboard", get(dashboard::get).put(dashboard::save))
         .route("/nodes", get(nodes::list).post(nodes::create))
         .route("/nodes/probe", post(nodes::probe))
         .route("/nodes/{id}", put(nodes::update).delete(nodes::remove))

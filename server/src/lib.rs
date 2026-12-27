@@ -3,6 +3,7 @@ pub mod auth;
 pub mod cache;
 pub mod clock;
 pub mod config;
+pub mod dashboard;
 pub mod db;
 pub mod nodes;
 pub mod poller;
@@ -25,6 +26,7 @@ use crate::auth::Auth;
 use crate::cache::Cache;
 use crate::clock::{Clock, SystemClock};
 use crate::config::Config;
+use crate::dashboard::DashboardStore;
 use crate::db::Db;
 use crate::nodes::NodeStore;
 use crate::poller::Poller;
@@ -40,6 +42,7 @@ pub struct AppState {
     pub auth: Arc<Auth>,
     pub clock: Arc<dyn Clock>,
     pub cache: Cache,
+    pub dashboard: DashboardStore,
 }
 
 impl AppState {
@@ -80,11 +83,12 @@ impl AppState {
             config: Arc::new(config),
             nodes,
             poller,
-            db,
             secrets,
             auth,
             clock,
             cache: Cache::default(),
+            dashboard: DashboardStore::new(db.clone()),
+            db,
         })
     }
 }

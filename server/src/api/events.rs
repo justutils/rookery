@@ -21,7 +21,9 @@ pub async fn events(
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let mut nodes = state.poller.subscribe();
     let mut readings = state.poller.subscribe_readings();
+    let mut dashboard = state.dashboard.subscribe();
     nodes.mark_changed();
+    dashboard.mark_changed();
     readings.mark_changed();
     let mut checks = tokio::time::interval(state.config.timing.keep_alive);
     checks.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -31,6 +33,7 @@ pub async fn events(
         token: session.token_hash,
         nodes,
         readings,
+        dashboard,
         sent: HashMap::new(),
         checks,
         waiting: VecDeque::new(),
@@ -46,6 +49,7 @@ struct Page {
     token: Vec<u8>,
     nodes: watch::Receiver<u64>,
     readings: watch::Receiver<u64>,
+    dashboard: watch::Receiver<u64>,
     /// The number of the last readings sent, for each node.
     sent: HashMap<i64, u64>,
     checks: Interval,
@@ -74,6 +78,11 @@ impl Page {
                             self.send("readings", json!({ "node_id": node_id, "readings": readings }))?;
                         }
                     }
+                }
+                result = self.dashboard.changed() => {
+                    result.ok()?;
+                    let dashboard = self.state.dashboard.get().await;
+                    self.send("dashboard", dashboard.ok()?)?;
                 }
                 _ = self.checks.tick() => {
                     // A logout in another page must also end this one.
