@@ -2,6 +2,7 @@ import { messageOf } from "./api.ts";
 import { dashboardPage } from "./dashboard.ts";
 import { h, icon } from "./dom.ts";
 import { counted, t } from "./i18n.ts";
+import { guestsPage } from "./guests-page.ts";
 import { nodesPage } from "./nodes.ts";
 import type { Store } from "./store.ts";
 import { serversWithUpdates } from "./updates.ts";
@@ -14,9 +15,11 @@ export interface Page {
   leave?: () => Promise<boolean>;
 }
 
-const PAGES: Record<string, (store: Store) => Page> = {
+/** Each page gets what comes after the question mark. */
+const PAGES: Record<string, (store: Store, query: string) => Page> = {
   "#/": dashboardPage,
   "#/servers": nodesPage,
+  "#/guests": guestsPage,
   "#/updates": updatesPage,
 };
 
@@ -40,6 +43,9 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
     h("a", { href: "#/" }, t("nav.dashboard")),
     h("a", { href: "#/servers" }, t("nav.servers")),
   ];
+  const alarms = h("span", { class: "alarms", hidden: true });
+  const guests = h("a", { href: "#/guests" }, t("kind.guests"), alarms);
+  links.push(guests);
   const count = h("span", { class: "count", hidden: true });
   const updates = h("a", { class: "updates", href: "#/updates" }, icon(DOWNLOAD), count);
   links.push(updates);
@@ -66,9 +72,9 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
 
   let page: Page | undefined;
   let shown = "";
-  const show = (address: string) => {
+  const show = (address: string, query: string) => {
     page?.close();
-    page = PAGES[address]!(store);
+    page = PAGES[address]!(store, query);
     shown = address;
     outlet.replaceChildren(page.element);
     for (const link of links) {
@@ -77,20 +83,26 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
     }
   };
   const route = async () => {
-    const wanted = Object.hasOwn(PAGES, location.hash) ? location.hash : "#/";
-    if (wanted === shown) return;
+    const [address = "", query = ""] = location.hash.split("?");
+    const wanted = Object.hasOwn(PAGES, address) ? address : "#/";
     if (page?.leave) {
+      if (wanted === shown) return;
       const from = shown;
       history.replaceState(null, "", from);
       if (!(await page.leave())) return;
-      history.replaceState(null, "", wanted);
+      history.replaceState(null, "", query ? `${wanted}?${query}` : wanted);
     }
-    show(wanted);
+    show(wanted, query);
   };
 
   const refresh = () => {
     offline.hidden = store.connected;
     outlet.classList.toggle("stale", !store.connected);
+    const off = [...store.guests.values()].flatMap((node) => node.guests).filter((guest) => guest.state === "alarm").length;
+    alarms.textContent = String(off);
+    alarms.hidden = off === 0;
+    if (off === 0) guests.removeAttribute("aria-label");
+    else guests.setAttribute("aria-label", t("nav.guests_alarm", { count: counted("alarm", off) }));
     const servers = serversWithUpdates(store.updates);
     count.textContent = String(servers);
     count.hidden = servers === 0;

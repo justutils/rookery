@@ -289,3 +289,27 @@ dialog h2 { margin-bottom: 1rem; overflow-wrap: anywhere; }
 .level.error { color: var(--error); font-weight: 600; }
 .level.warning { color: var(--busy); font-weight: 600; }
 @media (max-width: 699px) { .feed { max-height: 24rem; } }
+
+.alarms {
+  min-width: 1.35rem; margin-left: 0.4rem; padding: 0 0.35rem; border-radius: 99px; background: var(--error);
+  color: light-dark(#fff, #2b0d0a); font-size: 0.8125rem; line-height: 1.35rem; text-align: center;
+}
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+.filters .field:first-child { grid-column: span 2; }
+.filters label { font-size: 0.875rem; }
+main > .notes { margin-bottom: 1rem; }
+.guest-list { display: grid; gap: 0.6rem; margin: 0; padding: 0; list-style: none; }
+.guest-list > .card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem 1.5rem; align-items: start; padding: 0.8rem 1rem; }
+.guest-list h2 { font-size: 1rem; overflow-wrap: anywhere; }
+.networks { grid-column: 1 / -1; min-width: 0; font-size: 0.9375rem; }
+.network { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1rem; min-width: 0; }
+.network + .network { margin-top: 0.35rem; }
+.address, .copied { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 0.4rem; min-width: 0; overflow-wrap: anywhere; }
+.copy { min-height: 2rem; padding: 0 0.5rem; border-color: transparent; background: none; color: var(--accent); font-size: 0.8125rem; font-weight: 500; }
+.tags { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.3rem; padding: 0; list-style: none; }
+.tags li { padding: 0 0.5rem; border: 1px solid var(--line); border-radius: 99px; font-size: 0.8125rem; overflow-wrap: anywhere; }
+@media (min-width: 900px) {
+  .guest-list > .card { grid-template-columns: minmax(0, 2fr) 11rem minmax(0, 4fr); }
+  .networks { grid-column: auto; }
+}
+@media (max-width: 699px) { .bar nav { flex-wrap: wrap; } .bar nav a { padding: 0 0.55rem; } }

@@ -47,6 +47,9 @@ export function createStore(): StoreFeed {
   const handlers = {
     nodes: (data: unknown) => {
       store.nodes = data as NodeView[];
+      for (const id of store.guests.keys()) {
+        if (!store.nodes.some(({ node }) => node.id === id)) store.guests.delete(id);
+      }
       changed();
     },
     readings: (data: unknown) => {
