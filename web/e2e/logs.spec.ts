@@ -92,3 +92,13 @@ test("the system log has filters and older messages", async ({ page }) => {
   await command("stop 0");
   await expect(page.getByText("cannot be read while the server is off")).toBeVisible();
 });
+
+test("a cut log says how many messages it shows", async ({ page }) => {
+  await setUp(page);
+  await add(page, 0, "node-a");
+  const entries = Array.from({ length: 1234 }, (_, n) => ({ time: 1799990000 + n, source: "x", level: "info", message: `m${n}` }));
+  await page.route(/\/journal/, (route) => route.fulfill({ json: { entries, before: null, cut: true, levels: true } }));
+  await logs(page);
+  await page.getByRole("link", { name: "System" }).click();
+  await expect(page.getByText("Only the oldest 1,234 of this range")).toBeVisible();
+});

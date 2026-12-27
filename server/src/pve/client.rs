@@ -312,6 +312,21 @@ impl PveClient {
         Ok(())
     }
 
+    /// Forgets the new values of these options, which wait for a restart.
+    pub async fn revert_guest_config(
+        &self,
+        node: &str,
+        guest: GuestId,
+        options: &[String],
+        digest: &str,
+    ) -> Result<(), PveError> {
+        let path = format!("{}/config", guest_path(node, guest));
+        let options = options.join(",");
+        let form = [("revert", options.as_str()), ("digest", digest)];
+        self.change::<Value>(Method::PUT, &path, &form).await?;
+        Ok(())
+    }
+
     /// The options whose new value waits for a restart of the guest.
     pub async fn pending(&self, node: &str, guest: GuestId) -> Result<Vec<String>, PveError> {
         let path = format!("{}/pending", guest_path(node, guest));

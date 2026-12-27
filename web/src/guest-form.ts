@@ -22,6 +22,7 @@ export function configSection(store: Store, path: string): Section {
   const show = (configuration: Configuration, row: Row) => {
     editor = buildEditor(configuration, row, path, (saved) => show(saved, present ?? row), () => void load(read, true));
     body.replaceChildren(editor.element);
+    editor.allow(row);
   };
   const load = async (reason: string, discard = false) => {
     read = reason;
@@ -92,10 +93,35 @@ function buildEditor(
   // The browser changes the ends of the lines, so the start is what the fields say.
   const start = JSON.stringify(values());
 
-  const labelled = (label: string, control: HTMLElement, options: string[], hint?: string) => {
+  const reverts: [HTMLButtonElement, HTMLInputElement | HTMLTextAreaElement][] = [];
+  const isTouched = () => JSON.stringify(values()) !== start;
+  const allowReverts = () => {
+    for (const [revert, control] of reverts) {
+      revert.disabled = control.disabled || isTouched();
+      revert.title = isTouched() ? t("config.cancel_first") : "";
+    }
+  };
+  const revertButton = (label: string, name: string, control: HTMLInputElement | HTMLTextAreaElement) => {
+    const revert = h("button", { type: "button", class: "revert", "aria-label": `${t("config.cancel")}: ${label}` }, t("config.cancel"));
+    revert.addEventListener("click", async () => {
+      fail(null);
+      revert.disabled = true;
+      try {
+        saved(await call<Configuration>("POST", `${path}/config/revert`, { digest, field: name }));
+      } catch (error) {
+        again.hidden = !(error instanceof ApiError && error.code === "config_changed");
+        fail(messageOf(error));
+        allowReverts();
+      }
+    });
+    reverts.push([revert, control]);
+    return revert;
+  };
+  const labelled = (label: string, control: HTMLInputElement | HTMLTextAreaElement, name: string, options: string[], hint?: string) => {
     const element = field(label, control, hint);
     if (options.some((option) => pending.includes(option))) {
       element.querySelector("label")!.append(h("span", { class: "waits" }, t("config.after_restart")));
+      element.append(revertButton(label, name, control));
     }
     return element;
   };
@@ -104,26 +130,26 @@ function buildEditor(
     const count = cores.valueAsNumber || 0;
     return sockets !== null && sockets > 1 ? t("config.sockets", { sockets, cores: count, total: sockets * count }) : undefined;
   };
-  const coresField = labelled(t("config.cores"), cores, ["cores", "sockets"], coresHint());
+  const coresField = labelled(t("config.cores"), cores, "cores", ["cores", "sockets"], coresHint());
   cores.addEventListener("input", () => {
     const hint = coresField.querySelector(".hint");
     if (hint) hint.textContent = coresHint() ?? "";
   });
 
   const again = h("button", { type: "button", hidden: true, onclick: reload }, t("config.reload"));
-  const { form, button } = taskForm(
+  const { form, button, fail } = taskForm(
     [
       h(
         "div",
         { class: "fields" },
-        labelled(t("config.name"), name, ["name", "hostname"]),
+        labelled(t("config.name"), name, "name", ["name", "hostname"]),
         coresField,
-        labelled(t("config.memory"), memory, ["memory"]),
-        ...(container ? [labelled(t("config.swap"), swap, ["swap"])] : []),
-        labelled(t("config.tags"), tags, ["tags"], t("config.tags_hint")),
+        labelled(t("config.memory"), memory, "memory", ["memory"]),
+        ...(container ? [labelled(t("config.swap"), swap, "swap", ["swap"])] : []),
+        labelled(t("config.tags"), tags, "tags", ["tags"], t("config.tags_hint")),
       ),
       checkbox(t("config.boot"), boot),
-      labelled(t("config.notes"), notes, ["description"]),
+      labelled(t("config.notes"), notes, "notes", ["description"]),
     ],
     t("config.save"),
     async () => {
@@ -141,6 +167,7 @@ function buildEditor(
     },
     [again],
   );
+  form.addEventListener("input", allowReverts);
   const lacking = h("p", { class: "hint", hidden: true });
   const needs: [HTMLInputElement | HTMLTextAreaElement, string][] = [
     [name, container ? "VM.Config.Network" : "VM.Config.Options"],
@@ -162,10 +189,11 @@ function buildEditor(
   );
   return {
     element,
-    isTouched: () => JSON.stringify(values()) !== start,
+    isTouched,
     allow: ({ node }) => {
       const on = isOn(node);
       for (const [control, privilege] of needs) control.disabled = !on || lacks(node, privilege);
+      allowReverts();
       if (button.textContent === t("config.save")) button.disabled = !on || needs.every(([, privilege]) => lacks(node, privilege));
       const names = [...new Set(needs.map(([, privilege]) => privilege))].filter((privilege) => lacks(node, privilege));
       lacking.hidden = names.length === 0;

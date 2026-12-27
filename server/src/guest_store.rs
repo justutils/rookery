@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Mutex as AsyncMutex, Semaphore, watch};
+use tokio::sync::{Mutex as AsyncMutex, Notify, Semaphore, watch};
 
 use crate::db::Db;
 use crate::guests::{
@@ -47,6 +47,11 @@ struct Book {
     /// Held while a list is read, so that an old answer never replaces a new one.
     reading: Arc<AsyncMutex<()>>,
     readers: Arc<Semaphore>,
+    /// Told when the node has come on, and when its first list after that is there.
+    returned: Arc<Notify>,
+    listed: Arc<Notify>,
+    /// The choices of guests whose last reading, from another version, cannot be read.
+    without_reading: HashMap<u32, Choices>,
 }
 
 #[derive(Clone)]
@@ -213,11 +218,8 @@ impl Guests {
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         });
         let mut entries = BTreeMap::new();
+        let mut without_reading = HashMap::new();
         for (vmid, mode, stopped_by_user, labels, links, last) in rows.await? {
-            // Another version may have written it in another way. The next list brings it back.
-            let Ok(last) = serde_json::from_str::<Last>(&last) else {
-                continue;
-            };
             let mode = if mode == "always" {
                 GuestMode::Always
             } else {
@@ -228,6 +230,11 @@ impl Guests {
                 stopped_by_user,
                 labels: serde_json::from_str(&labels).unwrap_or_default(),
                 links: serde_json::from_str(&links).unwrap_or_default(),
+            };
+            // Another version may have written it in another way. The next list brings it back.
+            let Ok(last) = serde_json::from_str::<Last>(&last) else {
+                without_reading.insert(vmid, choices);
+                continue;
             };
             let entry = Entry {
                 choices,
@@ -248,6 +255,9 @@ impl Guests {
             saved_at: None,
             reading: Arc::default(),
             readers: Arc::new(Semaphore::new(READERS)),
+            returned: Arc::default(),
+            listed: Arc::default(),
+            without_reading,
         };
         lock(&self.books).insert(node_id, book);
         self.tell();
@@ -271,14 +281,15 @@ impl Guests {
         });
     }
 
-    pub fn set_node(&self, node_id: i64, online: bool, uptime: u64) {
+    /// Says whether the node was off for this and is now on.
+    pub fn set_node(&self, node_id: i64, online: bool, uptime: u64) -> bool {
         let mut books = lock(&self.books);
         let Some(book) = books.get_mut(&node_id) else {
-            return;
+            return false;
         };
         book.settled = online && uptime >= BOOT_SECONDS;
         if book.online == online {
-            return;
+            return false;
         }
         book.online = online;
         for entry in book.entries.values_mut() {
@@ -287,6 +298,15 @@ impl Guests {
         book.number += 1;
         drop(books);
         self.tell();
+        online
+    }
+
+    pub(crate) fn returned(&self, node_id: i64) -> Option<Arc<Notify>> {
+        Some(lock(&self.books).get(&node_id)?.returned.clone())
+    }
+
+    pub(crate) fn listed(&self, node_id: i64) -> Option<Arc<Notify>> {
+        Some(lock(&self.books).get(&node_id)?.listed.clone())
     }
 
     pub(crate) fn reading_lock(&self, node_id: i64) -> Option<Arc<AsyncMutex<()>>> {
@@ -349,7 +369,10 @@ impl Guests {
             for status in list {
                 let config = configs.get(&status.vmid);
                 let Some(entry) = book.entries.get_mut(&status.vmid) else {
-                    book.entries.insert(status.vmid, Entry::new(status, now));
+                    let choices = book.without_reading.remove(&status.vmid);
+                    let mut entry = Entry::new(status, now);
+                    entry.choices = choices.unwrap_or_default();
+                    book.entries.insert(entry.last.status.vmid, entry);
                     continue;
                 };
                 let last = &entry.last;

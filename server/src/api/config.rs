@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Admin, ApiError, Body};
 use crate::AppState;
-use crate::guest_settings::{self, Disk, Settings, Wrong};
+use crate::guest_settings::{self, Disk, Field, Settings, Wrong};
 use crate::jobs::JobError;
 use crate::pve::{GuestId, PveClient, PveError};
 
@@ -26,6 +26,12 @@ pub struct Change {
     /// Of the configuration that the page showed.
     digest: String,
     settings: Settings,
+}
+
+#[derive(Deserialize)]
+pub struct Revert {
+    digest: String,
+    field: Field,
 }
 
 pub async fn get(
@@ -61,6 +67,32 @@ pub async fn save(
         // The name and the tags are in the list too.
         let _ = state.poller.read_guests(id).await;
     }
+    Ok(Json(read(&client, &node, guest).await?))
+}
+
+/// Cancels a change that waits for a restart.
+pub async fn revert(
+    _: Admin,
+    State(state): State<AppState>,
+    Path((id, vmid)): Path<(i64, u32)>,
+    Body(Revert { digest, field }): Body<Revert>,
+) -> Result<Json<Configuration>, ApiError> {
+    let (client, node, guest) = open(&state, id, vmid).await?;
+    let found = read(&client, &node, guest).await?;
+    if found.digest != digest {
+        return Err(changed_elsewhere());
+    }
+    let mut waiting = found.pending.clone();
+    waiting.retain(|option| field.options().contains(&option.as_str()));
+    if waiting.is_empty() {
+        return Ok(Json(found));
+    }
+    client
+        .revert_guest_config(&node, guest, &waiting, &digest)
+        .await
+        .map_err(refusal)?;
+    tracing::info!("guest {vmid}: cancelled the changes of {waiting:?}");
+    let _ = state.poller.read_guests(id).await;
     Ok(Json(read(&client, &node, guest).await?))
 }
 

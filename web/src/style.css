@@ -353,6 +353,7 @@ fieldset > .hint { margin: 0.25rem 0 0; }
 .guests .pages > li { display: block; padding: 0; border: 0; }
 
 .config .fields { display: grid; align-items: start; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0 1rem; }
+.config .revert { justify-self: start; margin: 0.5rem 0 0.75rem; }
 .config .waits { margin-left: 0.5rem; padding: 0 0.5rem; border-radius: 6px; background: var(--page); color: var(--soft); font-size: 0.8125rem; font-weight: 400; }
 .config h3 { margin: 1rem 0 0.4rem; font-size: 1rem; }
 .config .buttons { align-items: center; }

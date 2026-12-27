@@ -35,6 +35,34 @@ pub struct Disk {
     pub value: String,
 }
 
+/// A field of the page.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Field {
+    Name,
+    Cores,
+    Memory,
+    Swap,
+    StartAtBoot,
+    Notes,
+    Tags,
+}
+
+impl Field {
+    /// The options of Proxmox behind it.
+    pub fn options(self) -> &'static [&'static str] {
+        match self {
+            Field::Name => &["name", "hostname"],
+            Field::Cores => &["cores", "sockets"],
+            Field::Memory => &["memory"],
+            Field::Swap => &["swap"],
+            Field::StartAtBoot => &["onboot"],
+            Field::Notes => &["description"],
+            Field::Tags => &["tags"],
+        }
+    }
+}
+
 fn name_option(guest: GuestId) -> &'static str {
     match guest.kind {
         GuestKind::Container => "hostname",

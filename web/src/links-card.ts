@@ -3,7 +3,7 @@ import { field, h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
 import type { Row } from "./guest-state.ts";
 import { t } from "./i18n.ts";
-import { addressOf } from "./links.ts";
+import { addressOf, whyClosed } from "./links.ts";
 import { drawer } from "./section.ts";
 import type { Store } from "./store.ts";
 import type { Link } from "./types.ts";
@@ -16,15 +16,15 @@ export function linkList({ node, guest }: Row, key: string): HTMLElement {
     { class: "pages" },
     ...guest.links.map((link, i) => {
       const target = addressOf(link, guest.networks);
-      const on = isOn(node) && guest.status.running;
-      if (on && "url" in target) {
+      const closed = whyClosed(target, isOn(node) && guest.status.running);
+      if (closed === null && "url" in target) {
         return h(
           "li",
           {},
           h("a", { class: "page-link", href: target.url, target: "_blank", rel: "noopener noreferrer", "data-focus": `${key}-link${i}` }, link.name),
         );
       }
-      const why = on ? t("links.no_address") : t("links.off");
+      const why = closed === null ? "" : t(closed);
       return h(
         "li",
         {},

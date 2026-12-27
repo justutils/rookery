@@ -65,3 +65,27 @@ test("a field without its privilege is closed", async ({ page }) => {
   await expect(card(page).getByLabel("RAM in MiB")).toBeEnabled();
   await expect(card(page)).toContainText("The token lacks VM.Config.Network");
 });
+
+test("a change that waits for a restart can be cancelled", async ({ page }) => {
+  await open(page);
+  await card(page).getByLabel("RAM in MiB").fill("1024");
+  await command(`accept_put 0 ${PATH} null`);
+  await command(`answer 0 ${PATH} ${JSON.stringify(config())}`);
+  await command('answer 0 /lxc/102/pending [{"key":"memory","value":512,"pending":1024}]');
+  await card(page).getByRole("button", { name: "Save" }).click();
+  await expect(card(page).getByText("after a restart")).toBeVisible();
+  const cancel = card(page).getByRole("button", { name: "Cancel the change: RAM in MiB" });
+  // It would lose what someone types.
+  await card(page).getByLabel("Tags").fill("other");
+  await expect(cancel).toBeDisabled();
+  await card(page).getByLabel("Tags").fill("web");
+  await expect(cancel).toBeEnabled();
+  await page.setViewportSize({ width: 360, height: 800 });
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  if (process.env.SHOTS) await card(page).screenshot({ path: `${process.env.SHOTS}/cancel.png` });
+  await command("answer 0 /lxc/102/pending []");
+  await cancel.click();
+  await expect(card(page).getByText("after a restart")).toHaveCount(0);
+  await expect(cancel).toHaveCount(0);
+  await expect(card(page).getByRole("button", { name: "Save" })).toBeEnabled();
+});

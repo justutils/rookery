@@ -23,6 +23,12 @@ thread_local! {
     pub static WAKE_PORT: std::cell::Cell<u16> = const { std::cell::Cell::new(9) };
 }
 
+thread_local! {
+    /// How often the servers of this test read their nodes.
+    pub static POLL: std::cell::Cell<Duration> =
+        const { std::cell::Cell::new(Duration::from_millis(20)) };
+}
+
 pub fn config(data_dir: &Path) -> Config {
     Config {
         listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
@@ -31,7 +37,7 @@ pub fn config(data_dir: &Path) -> Config {
         tls_key: None,
         wake_port: WAKE_PORT.with(|port| port.get()),
         timing: Timing {
-            poll: Duration::from_millis(20),
+            poll: POLL.with(|poll| poll.get()),
             slow: Duration::from_millis(50),
             updates: Duration::from_secs(3600),
             addresses: Duration::from_secs(3600),

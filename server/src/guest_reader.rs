@@ -1,10 +1,12 @@
 //! Reads the guests of a node and their addresses.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use futures_util::StreamExt;
 use futures_util::stream;
-use tokio::time::MissedTickBehavior;
+use tokio::sync::Notify;
+use tokio::time::{Interval, MissedTickBehavior};
 
 use crate::guest_store::needs_agent;
 use crate::guests::{AddressProblem, has_agent};
@@ -17,15 +19,23 @@ impl Poller {
         let mut ticks = self.ticks();
         let mut client = None;
         loop {
-            ticks.tick().await;
+            let returned = wait(&mut ticks, self.guests().returned(id)).await;
             if let Some(node) = self.online_node(id) {
                 if client.is_none() {
                     client = self.client(id).await;
                 }
-                if let Some(client) = &client
-                    && let Err(error) = self.read_list(id, client, &node).await
-                {
-                    tracing::debug!("server {id}: cannot read its guests: {error}");
+                if let Some(client) = &client {
+                    match self.read_list(id, client, &node).await {
+                        Err(error) => {
+                            tracing::debug!("server {id}: cannot read its guests: {error}");
+                        }
+                        Ok(()) if returned => {
+                            if let Some(listed) = self.guests().listed(id) {
+                                listed.notify_one();
+                            }
+                        }
+                        Ok(()) => {}
+                    }
                 }
             }
             self.guests().save_if_due(id, self.timing().save).await;
@@ -37,7 +47,7 @@ impl Poller {
         let mut ticks = self.ticks();
         let mut client = None;
         loop {
-            ticks.tick().await;
+            wait(&mut ticks, self.guests().listed(id)).await;
             let Some(node) = self.online_node(id) else {
                 continue;
             };
@@ -125,9 +135,23 @@ impl Poller {
             .set_networks(id, guest, &config, live, self.now(), retry);
     }
 
-    fn ticks(&self) -> tokio::time::Interval {
+    fn ticks(&self) -> Interval {
         let mut ticks = tokio::time::interval(self.timing().poll);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         ticks
+    }
+}
+
+/// Waits for the next tick or for the news, and says whether it was the news.
+async fn wait(ticks: &mut Interval, news: Option<Arc<Notify>>) -> bool {
+    let news = async {
+        match news {
+            Some(news) => news.notified().await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        _ = ticks.tick() => false,
+        () = news => true,
     }
 }

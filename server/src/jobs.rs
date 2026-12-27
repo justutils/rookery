@@ -27,6 +27,9 @@ const NODE_LIMIT: i64 = 300;
 const KEEP: i64 = 24 * 3600;
 /// A task is followed closely at first, then five times more slowly.
 const QUICK_LOOKS: u32 = 30;
+/// Seconds without an answer about a running action before Rookery gives up. A server can take
+/// some minutes to reboot.
+const MOST_SILENCE: i64 = 900;
 /// Answers in a row that do not know the task.
 const MOST_ERRORS: u32 = 3;
 
@@ -83,6 +86,10 @@ pub enum Reason {
     NoAnswer,
     TaskForgotten,
     GuestGone,
+    /// It was off, so nothing was sent.
+    NodeOff,
+    /// It went off during the action and did not come back.
+    NodeLost,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -550,14 +557,12 @@ async fn run(state: &AppState, id: i64, request: Option<Request>) -> Result<()> 
             kind: job.kind,
             vmid: job.vmid,
         };
-        let sent = match state.poller.online_node(job.node_id) {
-            Some(node) => {
-                let client = state.nodes.client(job.node_id).await?;
-                request.send(&client, &node, guest).await
-            }
-            None => Err(PveError::Unreachable("the server is not on".into())),
+        let Some(node) = state.poller.online_node(job.node_id) else {
+            let end = End(JobOutcome::Failed, Some(Reason::NodeOff), String::new());
+            return finish(state, id, end).await;
         };
-        let upid = match sent {
+        let client = state.nodes.client(job.node_id).await?;
+        let upid = match request.send(&client, &node, guest).await {
             Ok(upid) => upid,
             // Proxmox may have got it.
             Err(PveError::Unreachable(message)) => {
@@ -607,11 +612,15 @@ async fn follow(state: &AppState, node_id: i64, upid: &str) -> Result<End> {
     let every = state.config.timing.follow;
     let client = state.nodes.client(node_id).await?;
     let (mut looks, mut errors) = (0, 0);
+    let mut heard = state.clock.now();
     loop {
         // While the node is off there is nothing to ask. Its tasks are still there afterwards.
         if let Some(node) = state.poller.online_node(node_id) {
             match client.task_state(&node, upid).await {
-                Ok(TaskState::Running) => errors = 0,
+                Ok(TaskState::Running) => {
+                    errors = 0;
+                    heard = state.clock.now();
+                }
                 Ok(TaskState::Ended { outcome, message }) => {
                     let outcome = match outcome {
                         Outcome::Ok => JobOutcome::Ok,
@@ -629,6 +638,10 @@ async fn follow(state: &AppState, node_id: i64, upid: &str) -> Result<End> {
                     }
                 }
             }
+        }
+        if state.clock.now() - heard > MOST_SILENCE {
+            let reason = Some(Reason::NodeLost);
+            return Ok(End(JobOutcome::Unknown, reason, String::new()));
         }
         looks += 1;
         let slower = if looks < QUICK_LOOKS { 1 } else { 5 };

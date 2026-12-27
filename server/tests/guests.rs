@@ -168,6 +168,49 @@ async fn choices_survive_a_restart() {
 }
 
 #[tokio::test]
+async fn choices_survive_an_unknown_reading() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake).await;
+    wait(&server, id, 102, Value::is_object).await;
+    choose(&admin, id, 102, "always", json!(["dns"])).await;
+    // As another version could write it. The node is off, so nothing replaces it.
+    fake.stop();
+    wait(&server, id, 102, is("unknown")).await;
+    let connection = Connection::open(server.dir.path().join("rookery.db")).unwrap();
+    connection
+        .execute("UPDATE guests SET last = '{\"new\":1}'", [])
+        .unwrap();
+    drop(connection);
+    let mut fake = fake;
+    let server = server.restart().await;
+    fake.resume().await;
+    let found = wait(&server, id, 102, Value::is_object).await;
+    assert_eq!(
+        (&found["mode"], &found["labels"]),
+        (&json!("always"), &json!(["dns"]))
+    );
+    // And they are saved again.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    fake.stop();
+    let server = server.restart().await;
+    let found = wait(&server, id, 102, Value::is_object).await;
+    assert_eq!(found["mode"], "always");
+}
+
+#[tokio::test]
+async fn guests_come_at_once_with_their_node() {
+    support::POLL.set(Duration::from_secs(4));
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake).await;
+    let address = |guest: &Value| guest["networks"][0]["addresses"][0]["seen"].is_number();
+    let found = wait(&server, id, 102, address);
+    let quick = tokio::time::timeout(Duration::from_secs(2), found).await;
+    assert!(quick.is_ok(), "they came with the next reading");
+}
+
+#[tokio::test]
 async fn reused_id_starts_from_zero() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let admin = server.set_up().await;
@@ -407,4 +450,32 @@ async fn changed_elsewhere_is_refused() {
     found["digest"] = good;
     let (status, body) = admin.send(Method::PUT, &url, found).await;
     assert_eq!((status, body["error"]["code"].clone()), changed);
+}
+
+#[tokio::test]
+async fn waiting_change_can_be_cancelled() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake).await;
+    let (url, found) = configuration(&admin, &server, id).await;
+    fake.respond("PUT", CONFIG, 200, Value::Null);
+    let url = format!("{url}/revert");
+    let body = json!({ "digest": found["digest"], "field": "memory" });
+    let (status, answer) = admin.send(Method::POST, &url, body.clone()).await;
+    assert_eq!((status, &answer["digest"]), (200, &found["digest"]));
+    let expected = format!("revert=memory&digest={}", "0".repeat(40));
+    assert_eq!(saved(&fake), [expected]);
+    // This one waits for nothing.
+    let cores = json!({ "digest": found["digest"], "field": "cores" });
+    assert_eq!(admin.send(Method::POST, &url, cores).await.0, 200);
+    // Only the options that Rookery shows.
+    let other = json!({ "digest": found["digest"], "field": "net0" });
+    assert_eq!(admin.send(Method::POST, &url, other).await.0, 422);
+    let old = json!({ "digest": "1".repeat(40), "field": "memory" });
+    let (status, answer) = admin.send(Method::POST, &url, old).await;
+    assert_eq!(
+        (status, &answer["error"]["code"]),
+        (409, &json!("config_changed"))
+    );
+    assert_eq!(saved(&fake).len(), 1);
 }

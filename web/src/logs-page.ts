@@ -1,6 +1,6 @@
 import { ApiError, call, messageOf } from "./api.ts";
 import { choice, field, h } from "./dom.ts";
-import { moment, t } from "./i18n.ts";
+import { language, moment, t } from "./i18n.ts";
 import { privilegeHint } from "./privilege.ts";
 import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
@@ -99,7 +99,7 @@ export function logsPage(store: Store, query: string): Page {
     const page = await call<LogPage>("GET", `/nodes/${node.node.id}/journal?${wanted}`);
     next = wanted.has("since") ? null : page.before;
     say(
-      page.cut ? h("p", { class: "notice" }, t("logs.cut")) : null,
+      page.cut ? h("p", { class: "notice" }, t("logs.cut", { count: new Intl.NumberFormat(language).format(page.entries.length) })) : null,
       page.levels ? null : hint(t("log.no_levels")),
     );
     return page.entries.reverse().map((entry) => logRow(entry));

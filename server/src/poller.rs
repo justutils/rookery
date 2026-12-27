@@ -508,9 +508,8 @@ impl Poller {
     fn publish(&self, current: &Current) {
         let new = current.view();
         let uptime = new.uptime.unwrap_or_default();
-        self.shared
-            .guests
-            .set_node(new.node.id, current.is_online(), uptime);
+        let guests = &self.shared.guests;
+        let returned = guests.set_node(new.node.id, current.is_online(), uptime);
         let old = lock(&self.shared.views).insert(new.node.id, new.clone());
         // Uptime and last contact change at every poll. They are not news by themselves.
         let news = old.is_none_or(|old| {
@@ -522,6 +521,9 @@ impl Poller {
         });
         if news {
             self.shared.changes.send_modify(|count| *count += 1);
+        }
+        if returned && let Some(returned) = guests.returned(new.node.id) {
+            returned.notify_one();
         }
     }
 }

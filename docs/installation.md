@@ -115,7 +115,7 @@ Charts, tasks and logs are read only while someone looks at them. When a privile
 - **Addresses:** Rookery shows the MAC address of each card, and the IP addresses. A fixed address comes from the configuration. One given by DHCP is read inside a running container, or from the guest agent of a running VM. Install the agent and enable it in the options of the VM. Rookery reads the addresses every 5 minutes and when you open the page.
 - **Start on a node that is off:** in **Settings**, choose whether Rookery asks first, powers on the node by itself, or refuses. The node needs its MAC address in Rookery.
 - **Snapshots:** some storages cannot make them, and the page says so. Rolling back loses everything written after the snapshot.
-- **Configuration:** some changes wait for a restart of the guest, and the page names them.
+- **Configuration:** some changes wait for a restart of the guest. The page names them and can cancel them.
 - **Links:** save the web pages of a guest and open them from its page or from a widget. Rookery can look for one on the usual ports.
 - **Logs:** the whole list of tasks and the system log of each node, with filters.
 

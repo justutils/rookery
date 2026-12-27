@@ -75,6 +75,10 @@ pub fn router(state: AppState) -> Router {
             "/nodes/{id}/guests/{vmid}/config",
             get(config::get).put(config::save),
         )
+        .route(
+            "/nodes/{id}/guests/{vmid}/config/revert",
+            post(config::revert),
+        )
         .route("/jobs/{id}", delete(jobs::dismiss))
         .route("/nodes/{id}/task-list", get(logs::tasks))
         .route("/nodes/{id}/task-log", get(logs::task_text))

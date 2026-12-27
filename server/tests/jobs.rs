@@ -594,3 +594,46 @@ async fn bad_snapshot_name_is_refused() {
     assert_eq!(status, 422);
     assert!(server.state.jobs.snapshot().is_empty());
 }
+
+#[tokio::test]
+async fn node_that_never_returns_ends_the_action() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    guest(&fake, "running");
+    task(&fake, running());
+    let id = add(&server, &admin, &fake, None).await;
+    let started = act_well(&admin, id, "reboot").await;
+    wait(&server, started, step("running")).await;
+    off(&admin, &fake, id).await;
+    server.clock.advance(890);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(job(&server, started)["step"], "running");
+    server.clock.advance(20);
+    let found = wait(&server, started, step("done")).await;
+    assert_eq!(
+        (&found["outcome"], &found["reason"]),
+        (&json!("unknown"), &json!("node_lost"))
+    );
+}
+
+#[tokio::test]
+async fn action_that_was_not_sent_has_failed() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    guest(&fake, "running");
+    let id = add(&server, &admin, &fake, None).await;
+    // The list is slow, and meanwhile the node stops answering well.
+    let list = json!([{ "vmid": 102, "name": "guest-102", "status": "running", "uptime": 5 }]);
+    fake.respond_after(Duration::from_millis(500), "GET", LXC, 200, list);
+    let lose = async {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        fake.fail_all(401, "no");
+    };
+    let (started, ()) = tokio::join!(act_well(&admin, id, "shutdown"), lose);
+    let found = wait(&server, started, step("done")).await;
+    assert_eq!(
+        (&found["outcome"], &found["reason"]),
+        (&json!("failed"), &json!("node_off"))
+    );
+    assert!(sent(&fake).is_empty());
+}

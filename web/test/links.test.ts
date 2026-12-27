@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { addressOf } from "../src/links.ts";
+import { addressOf, whyClosed } from "../src/links.ts";
 import type { Network } from "../src/types.ts";
 
 const card = (inside: boolean, ...ips: string[]): Network => ({
@@ -31,4 +31,13 @@ test("only web addresses", () => {
   ]) {
     assert.deepEqual(of(bad), { problem: "invalid" }, bad);
   }
+});
+
+test("a closed link says why", () => {
+  const why = (address: string, on = true) => whyClosed(of(address, []), on);
+  assert.equal(why(":80"), "links.no_address");
+  assert.equal(why("host.example"), "links.invalid");
+  assert.equal(why("host.example", false), "links.invalid");
+  assert.equal(why(":80", false), "links.off");
+  assert.equal(why("http://host.example"), null);
 });

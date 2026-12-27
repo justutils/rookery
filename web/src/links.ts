@@ -2,6 +2,13 @@ import type { Link, Network } from "./types.ts";
 
 export type Target = { url: string } | { problem: "no_address" | "invalid" };
 
+/** Why a link cannot be opened now, or null. */
+export function whyClosed(target: Target, on: boolean) {
+  if ("problem" in target && target.problem === "invalid") return "links.invalid";
+  if (!on) return "links.off";
+  return "url" in target ? null : "links.no_address";
+}
+
 /** The complete address of a link. What it lacks comes from the guest. The server has the same rules. */
 export function addressOf(link: Link, networks: Network[]): Target {
   const { address } = link;
