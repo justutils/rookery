@@ -1,0 +1,107 @@
+# API tokens: design
+
+## Intent
+
+The administrator creates a token in Rookery, gives it permissions, and calls Rookery as if it were one Proxmox VE server. Rookery passes the request to the right node. Scripts then need one token and one address for all the nodes, and the tokens of the nodes stay inside Rookery.
+
+**Goals**
+- The same addresses, header and answers as Proxmox, for the calls that Rookery serves.
+- The same privilege names as Proxmox. Every privilege and call of Proxmox is known from the start, so later stages add calls without a new model.
+- A token can be limited to one node or one guest, can expire, and can be revoked at once.
+
+**Not goals**
+- The whole Proxmox API. Only listed calls pass.
+- Consoles, uploads, Proxmox logins and tickets.
+- Powering on a node. Proxmox has no such call for a node on its own.
+
+**It would be a failure if** a token could do more than it was given, or more than Rookery itself can do on the node.
+
+## Approaches
+
+| Approach | For | Against |
+| --- | --- | --- |
+| **A. One address, and the node's name chooses the node** (chosen) | Works like a Proxmox with several nodes. One address for everything | Two nodes can have the same VMID. A tool that searches by VMID alone finds two guests |
+| B. One address for each node | No VMID is ever double | Many addresses. Some tools accept only a host name and a port |
+| C. Only Rookery's own API | Simplest to build | Nothing written for Proxmox can use it |
+
+A does not prevent adding B later.
+
+## How it works
+
+### Tokens
+- The page **API tokens**, in the settings, lists them with name, permissions, expiry and last use.
+- The full name is `rookery@pve!NAME`. The secret is a random UUID, as in Proxmox. It is shown once, and Rookery stores only its hash.
+- Creating a token asks for the password of Rookery: an open page must not be enough to get access that lasts.
+- Expiry is optional. Revoking works from the next request.
+
+### Requests
+- `https://ROOKERY/api2/json/...` with `Authorization: PVEAPIToken=rookery@pve!NAME=SECRET`.
+- This header works only under `/api2`. The cookie of the pages never works there.
+- Wrong tokens slow down their sender. This count is apart from the one of the login, so a broken script never locks out the administrator.
+- Errors have the status and the shape of Proxmox: 401 for a wrong token, 403 for a missing privilege with its name, 501 for a call that is not served. A node that is off gives 503.
+
+### Two checks
+A request passes only if both allow it:
+1. The token of Rookery has the privilege, for that node or guest.
+2. The token of the node has it too. Proxmox checks this one.
+
+The form shows when the node's token lacks a privilege that is being given.
+
+### Permissions
+- Each permission is a set of privileges with a place: every node, one node, or one guest of one node.
+- A new token starts with `VM.Audit`, `Sys.Audit` and `Datastore.Audit` everywhere.
+- A permission for one guest ends when the guest is deleted, or when another guest takes its VMID. Proxmox does the same when it destroys a guest.
+- Lists show only what the token can read.
+- Parameters are listed too, and the others are refused. Each option of a configuration needs its own privilege, as in Proxmox.
+
+### Names of the nodes
+- The name in the address is the one that Proxmox gives to the node.
+- When two nodes have the same one, for example `pve`, Rookery asks for a different API name. Until then the API does not serve the second node.
+- Rookery changes the name in the answers and in the task IDs too, so an answer can be used in the next request.
+
+### Actions
+- Guest actions and snapshots go through the jobs of Rookery. The pages show them, two actions never cross, and a guest stopped by the API raises no alarm.
+- The answer is the task ID of Proxmox. A token can follow the tasks that it started, and all of them with `Sys.Audit`.
+- Every action is recorded with the name of the token: time, call, node, guest and result. The page shows the last 1,000.
+
+## Calls served at first
+
+| Call | Privilege |
+| --- | --- |
+| `GET /version`, `GET /nodes`, `GET /cluster/resources` | None. The lists hold what the token can read |
+| `GET /nodes/{node}/status`, `/rrddata`, `/tasks`, `/apt/update`, `/apt/versions` | `Sys.Audit` |
+| `GET /nodes/{node}/tasks/{upid}/status`, `/log` | `Sys.Audit`, or its own task |
+| `GET /nodes/{node}/journal` | `Sys.Syslog` |
+| `POST /nodes/{node}/status` | `Sys.PowerMgmt` |
+| `GET /nodes/{node}/storage` | `Datastore.Audit` |
+| `GET /nodes/{node}/lxc`, `/qemu` | `VM.Audit` |
+| `GET .../{vmid}/status/current`, `/config`, `/pending`, `/snapshot`, `/feature`, `/interfaces` (containers) | `VM.Audit` |
+| `GET .../qemu/{vmid}/agent/network-get-interfaces` | `VM.GuestAgent.Audit` |
+| `POST .../{vmid}/status/start`, `/shutdown`, `/stop`, `/reboot` | `VM.PowerMgmt` |
+| `POST .../{vmid}/snapshot`, `DELETE .../snapshot/{name}` | `VM.Snapshot` |
+| `POST .../snapshot/{name}/rollback` | `VM.Snapshot` or `VM.Snapshot.Rollback` |
+| `PUT .../{vmid}/config`: name, notes, tags, start at boot, cores, RAM, swap | `VM.Config.Options`, `.CPU`, `.Memory`, `.Network`, by option |
+
+`GET /version` gives the oldest version among the nodes, so a tool never expects more than all of them have.
+
+`GET /cluster/resources` can hold the same VMID twice, on two nodes. The guide says it.
+
+## Census of the privileges
+
+Source: `api-viewer/apidata.js` of `pve-docs` and `AccessControl.pm` of `pve-access-control` 9.2.6. They have 47 privileges and 716 calls. A script extracts them into a file of the repository. A test compares every served call with that file, so a wrong privilege does not pass. After a new version of Proxmox, running the script shows what changed.
+
+The form lists all 47. Those with no served call yet are visible and closed. They cannot be given in advance: a token created today must not gain power with an update.
+
+| Group | Used at first | Planned with stages 4 and 5 | Known, no plan |
+| --- | --- | --- | --- |
+| `VM` | `Audit`, `PowerMgmt`, `Snapshot`, `Snapshot.Rollback`, `Config.Options`, `Config.CPU`, `Config.Memory`, `Config.Network`, `GuestAgent.Audit` | `Allocate`, `Clone`, `Backup`, `Config.Disk`, `Config.CDROM`, `Config.HWType`, `Config.Cloudinit` | `Console`, `Migrate`, `Replicate`, `GuestAgent.Unrestricted`, `GuestAgent.FileRead`, `GuestAgent.FileWrite`, `GuestAgent.FileSystemMgmt` |
+| `Sys` | `Audit`, `PowerMgmt`, `Syslog` | | `Modify`, `Console`, `Incoming`, `AccessNetwork` |
+| `Datastore` | `Audit` | `AllocateSpace`, `AllocateTemplate` | `Allocate` |
+| `SDN` | | `Use` | `Audit`, `Allocate` |
+| `Pool` | | | `Audit`, `Allocate` |
+| `Mapping` | | | `Audit`, `Use`, `Modify` |
+| `User`, `Group`, `Realm`, `Permissions` | | | `User.Modify`, `Group.Allocate`, `Realm.Allocate`, `Realm.AllocateUser`, `Permissions.Modify` |
+
+## Left to the builder
+
+File layout, table layout, the format of the extracted file, and the look of the page within the present style.
