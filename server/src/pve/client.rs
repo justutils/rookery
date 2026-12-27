@@ -67,6 +67,8 @@ impl PveClient {
             .into_iter()
             .find(|entry| entry.kind == "node" && entry.local)
             .map(|entry| entry.name)
+            // The name becomes part of the address of later calls.
+            .filter(|name| crate::nodes::is_host_name(name))
             .ok_or_else(|| PveError::Invalid("the node does not say its name".to_owned()))
     }
 

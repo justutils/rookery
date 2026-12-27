@@ -3,8 +3,10 @@ pub mod auth;
 pub mod clock;
 pub mod config;
 pub mod db;
+pub mod nodes;
 pub mod pve;
 pub mod secrets;
+pub mod state;
 mod tls;
 
 use std::net::{SocketAddr, TcpListener};
@@ -19,6 +21,7 @@ use crate::auth::Auth;
 use crate::clock::{Clock, SystemClock};
 use crate::config::Config;
 use crate::db::Db;
+use crate::nodes::NodeStore;
 use crate::secrets::SecretBox;
 
 #[derive(Clone)]
@@ -26,6 +29,7 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub db: Db,
     pub secrets: SecretBox,
+    pub nodes: NodeStore,
     pub auth: Arc<Auth>,
     pub clock: Arc<dyn Clock>,
 }
@@ -64,6 +68,7 @@ impl AppState {
         let auth = Arc::new(Auth::load(&db).await?);
         Ok(AppState {
             config: Arc::new(config),
+            nodes: NodeStore::new(db.clone(), secrets.clone()),
             db,
             secrets,
             auth,

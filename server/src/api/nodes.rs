@@ -1,0 +1,282 @@
+//! Adding, editing and removing Proxmox servers.
+
+use std::net::Ipv4Addr;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{Admin, ApiError, Body};
+use crate::AppState;
+use crate::nodes::{
+    Node, SaveError, format_mac, parse_endpoint, parse_fingerprint, parse_mac, parse_token,
+};
+use crate::pve::{Endpoint, PveClient, Token, read_fingerprint};
+use crate::state::Mode;
+
+const OLDEST_VERSION: (u32, u32) = (9, 1);
+
+#[derive(Deserialize)]
+pub struct Probe {
+    host: String,
+}
+
+pub async fn probe(_: Admin, Body(body): Body<Probe>) -> Result<Json<Value>, ApiError> {
+    let endpoint = parse_endpoint(&body.host).map_err(invalid("invalid_host"))?;
+    let fingerprint = read_fingerprint(&endpoint).await?;
+    Ok(Json(json!({
+        "host": endpoint.host, "port": endpoint.port, "fingerprint": fingerprint,
+    })))
+}
+
+pub async fn list(_: Admin, State(state): State<AppState>) -> Result<Json<Vec<Node>>, ApiError> {
+    Ok(Json(state.nodes.list().await?))
+}
+
+#[derive(Deserialize)]
+pub struct NodeInput {
+    name: String,
+    host: String,
+    /// Present only when the administrator has just confirmed it.
+    fingerprint: Option<String>,
+    token_id: String,
+    token_secret: Option<String>,
+    mode: Mode,
+    mac: Option<String>,
+    broadcast: Option<Ipv4Addr>,
+    #[serde(default)]
+    hosts_panel: bool,
+}
+
+#[derive(Serialize)]
+pub struct Saved {
+    node: Node,
+    missing_privileges: Vec<Missing>,
+}
+
+#[derive(Serialize)]
+pub struct Missing {
+    path: String,
+    privilege: &'static str,
+}
+
+pub async fn create(
+    _: Admin,
+    State(state): State<AppState>,
+    Body(input): Body<NodeInput>,
+) -> Result<(StatusCode, Json<Saved>), ApiError> {
+    let endpoint = parse_endpoint(&input.host).map_err(invalid("invalid_host"))?;
+    let fingerprint = input.confirmed_fingerprint()?.ok_or_else(unconfirmed)?;
+    let token = input.token(None)?;
+    let fields = input.fields()?;
+    let checked = check(&endpoint, &fingerprint, &token).await?;
+    let node = Node {
+        id: 0,
+        name: fields.name,
+        host: endpoint.host,
+        port: endpoint.port,
+        pve_node: checked.pve_node,
+        fingerprint,
+        token_id: token.id,
+        mode: input.mode,
+        mac: fields.mac,
+        broadcast: input.broadcast,
+        hosts_panel: input.hosts_panel,
+    };
+    let node = state.nodes.insert(node, token.secret).await?;
+    tracing::info!("server {} added", node.id);
+    let saved = Saved {
+        node,
+        missing_privileges: checked.missing,
+    };
+    Ok((StatusCode::CREATED, Json(saved)))
+}
+
+pub async fn update(
+    _: Admin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Body(input): Body<NodeInput>,
+) -> Result<Json<Saved>, ApiError> {
+    let old = find(&state, id).await?;
+    let endpoint = parse_endpoint(&input.host).map_err(invalid("invalid_host"))?;
+    let confirmed = input.confirmed_fingerprint()?;
+    let moved = (&endpoint.host, endpoint.port) != (&old.host, old.port);
+    if moved && confirmed.is_none() {
+        return Err(unconfirmed());
+    }
+    let fingerprint = confirmed.unwrap_or_else(|| old.fingerprint.clone());
+    let new_secret = input.has_secret();
+    let saved_token = Token {
+        id: old.token_id.clone(),
+        secret: state.nodes.secret(id).await?,
+    };
+    let token = input.token(Some(saved_token))?;
+    let fields = input.fields()?;
+
+    // A node that is off can still be renamed: it is contacted only when needed.
+    let reconnect =
+        moved || new_secret || fingerprint != old.fingerprint || token.id != old.token_id;
+    let checked = if reconnect {
+        check(&endpoint, &fingerprint, &token).await?
+    } else {
+        Checked {
+            pve_node: old.pve_node,
+            missing: Vec::new(),
+        }
+    };
+    let node = Node {
+        id,
+        name: fields.name,
+        host: endpoint.host,
+        port: endpoint.port,
+        pve_node: checked.pve_node,
+        fingerprint,
+        token_id: token.id,
+        mode: input.mode,
+        mac: fields.mac,
+        broadcast: input.broadcast,
+        hosts_panel: input.hosts_panel,
+    };
+    let node = state
+        .nodes
+        .update(node, new_secret.then_some(token.secret))
+        .await?;
+    Ok(Json(Saved {
+        node,
+        missing_privileges: checked.missing,
+    }))
+}
+
+pub async fn remove(
+    _: Admin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    if !state.nodes.delete(id).await? {
+        return Err(anyhow::Error::from(SaveError::NotFound).into());
+    }
+    tracing::info!("server {id} removed");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn find(state: &AppState, id: i64) -> Result<Node, ApiError> {
+    let node = state.nodes.get(id).await?;
+    node.ok_or_else(|| anyhow::Error::from(SaveError::NotFound).into())
+}
+
+struct Fields {
+    name: String,
+    mac: Option<String>,
+}
+
+impl NodeInput {
+    fn confirmed_fingerprint(&self) -> Result<Option<String>, ApiError> {
+        let parsed = self.fingerprint.as_deref().map(parse_fingerprint);
+        parsed.transpose().map_err(invalid("invalid_fingerprint"))
+    }
+
+    /// Whether a new secret was typed, on its own or together with the ID.
+    fn has_secret(&self) -> bool {
+        let typed = self.token_secret.as_deref().unwrap_or_default();
+        !typed.trim().is_empty() || self.token_id.contains('=')
+    }
+
+    fn token(&self, saved: Option<Token>) -> Result<Token, ApiError> {
+        if let Some(saved) = saved
+            && !self.has_secret()
+            && self.token_id.trim() == saved.id
+        {
+            return Ok(saved);
+        }
+        let secret = self.token_secret.as_deref().unwrap_or_default();
+        let token = parse_token(&self.token_id, secret).map_err(invalid("invalid_token"))?;
+        if token.id.starts_with("root@pam!") {
+            return Err(refused(
+                "root_token",
+                "Rookery does not accept tokens of root@pam. Create a dedicated user",
+            ));
+        }
+        Ok(token)
+    }
+
+    fn fields(&self) -> Result<Fields, ApiError> {
+        let name = self.name.trim();
+        if name.is_empty() || name.chars().count() > 60 || name.chars().any(char::is_control) {
+            return Err(refused("invalid_name", "Use a name of 1 to 60 characters"));
+        }
+        let mac = self.mac.as_deref().filter(|mac| !mac.trim().is_empty());
+        let mac = mac
+            .map(parse_mac)
+            .transpose()
+            .map_err(invalid("invalid_mac"))?;
+        Ok(Fields {
+            name: name.to_owned(),
+            mac: mac.map(format_mac),
+        })
+    }
+}
+
+struct Checked {
+    pve_node: String,
+    missing: Vec<Missing>,
+}
+
+/// Connects to the node and makes sure Rookery can manage it.
+async fn check(endpoint: &Endpoint, fingerprint: &str, token: &Token) -> Result<Checked, ApiError> {
+    let client = PveClient::new(endpoint.clone(), fingerprint, token.clone())?;
+    let version = client.version().await?;
+    if !version.is_at_least(OLDEST_VERSION.0, OLDEST_VERSION.1) {
+        return Err(refused(
+            "unsupported_version",
+            format!(
+                "The node has Proxmox VE {}. Rookery needs {}.{} or newer",
+                version.version, OLDEST_VERSION.0, OLDEST_VERSION.1
+            ),
+        ));
+    }
+    let permissions = client.permissions().await?;
+    // Without it Proxmox does not say whether the node is in a cluster.
+    if !permissions.has("/", "Sys.Audit") {
+        return Err(refused(
+            "missing_audit",
+            "The token needs the Sys.Audit privilege on /",
+        ));
+    }
+    if let Some(cluster) = client.cluster_name().await? {
+        return Err(refused(
+            "cluster_member",
+            format!(
+                "The node belongs to the cluster {cluster}. Rookery manages only standalone nodes"
+            ),
+        ));
+    }
+    let pve_node = client.node_name().await?;
+    let missing = [
+        (format!("/nodes/{pve_node}"), "Sys.PowerMgmt"),
+        ("/vms".to_owned(), "VM.Audit"),
+    ]
+    .into_iter()
+    .filter(|(path, privilege)| !permissions.has(path, privilege))
+    .map(|(path, privilege)| Missing { path, privilege })
+    .collect();
+    Ok(Checked { pve_node, missing })
+}
+
+fn refused(code: &'static str, message: impl Into<String>) -> ApiError {
+    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, code, message)
+}
+
+fn invalid(code: &'static str) -> impl Fn(String) -> ApiError {
+    move |message| refused(code, message)
+}
+
+fn unconfirmed() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "fingerprint_required",
+        "Confirm the certificate of this address first",
+    )
+}

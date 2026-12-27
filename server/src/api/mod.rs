@@ -3,12 +3,13 @@
 mod assets;
 mod auth;
 mod error;
+mod nodes;
 
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
@@ -24,6 +25,9 @@ pub fn router(state: AppState) -> Router {
         .route("/setup", post(auth::setup))
         .route("/login", post(auth::login))
         .route("/logout", post(auth::logout))
+        .route("/nodes", get(nodes::list).post(nodes::create))
+        .route("/nodes/probe", post(nodes::probe))
+        .route("/nodes/{id}", put(nodes::update).delete(nodes::remove))
         .fallback(unknown)
         .layer(DefaultBodyLimit::max(64 * 1024));
     Router::new()

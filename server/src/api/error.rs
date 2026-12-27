@@ -6,6 +6,9 @@ use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
+use crate::nodes::SaveError;
+use crate::pve::PveError;
+
 /// Every API error reaches the browser as `{"error": {"code", "message"}}`.
 #[derive(Debug)]
 pub struct ApiError {
@@ -28,12 +31,38 @@ impl ApiError {
 
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> ApiError {
+        if let Some(error) = error.downcast_ref::<PveError>() {
+            return error.clone().into();
+        }
+        if let Some(error) = error.downcast_ref::<SaveError>() {
+            let (status, code) = match error {
+                SaveError::NameTaken => (StatusCode::CONFLICT, "name_taken"),
+                SaveError::AddressTaken => (StatusCode::CONFLICT, "address_taken"),
+                SaveError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+            };
+            return ApiError::new(status, code, error.to_string());
+        }
         tracing::error!("{error:#}");
         ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",
             "Internal error. The service log has the details",
         )
+    }
+}
+
+impl From<PveError> for ApiError {
+    fn from(error: PveError) -> ApiError {
+        let (status, code) = match error {
+            PveError::Unreachable(_) => (StatusCode::BAD_GATEWAY, "unreachable"),
+            PveError::FingerprintMismatch { .. } => (StatusCode::CONFLICT, "fingerprint_changed"),
+            // Not 401, which tells the browser to log in to Rookery.
+            PveError::Unauthorized => (StatusCode::BAD_GATEWAY, "token_refused"),
+            PveError::Forbidden(_) => (StatusCode::FORBIDDEN, "proxmox_forbidden"),
+            PveError::Api { .. } => (StatusCode::BAD_GATEWAY, "proxmox_error"),
+            PveError::Invalid(_) => (StatusCode::BAD_GATEWAY, "invalid_answer"),
+        };
+        ApiError::new(status, code, error.to_string())
     }
 }
 

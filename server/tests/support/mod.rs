@@ -179,3 +179,24 @@ pub fn cookie(response: &Response) -> String {
     let header = response.headers()["set-cookie"].to_str().unwrap();
     header.split(';').next().unwrap().to_owned()
 }
+
+/// What the form sends to add `fake`.
+pub fn node_input(fake: &fake_pve::FakePve) -> Value {
+    let endpoint = fake.endpoint();
+    json!({
+        "name": "Node A",
+        "host": format!("{}:{}", endpoint.host, endpoint.port),
+        "fingerprint": fake.fingerprint(),
+        "token_id": "user@pve!panel",
+        "token_secret": fake_pve::SECRET,
+        "mode": "on_demand",
+        "mac": "02-00-00-00-00-01",
+        "broadcast": null,
+        "hosts_panel": false,
+    })
+}
+
+/// The configuration of a node in a list.
+pub fn node_of(entry: &Value) -> &Value {
+    entry.get("node").unwrap_or(entry)
+}
