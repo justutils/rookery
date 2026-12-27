@@ -156,8 +156,10 @@ One list, filtered by node, type, status, name and tag. Guests of a stopped node
 Each row shows the MAC and IP addresses of the guest, one line per network card. Both can be searched and copied.
 
 - **MAC:** read from the configuration, so it is there even when the guest is off.
-- **Container IP:** read from the running container. When it is off, a fixed address from its configuration is shown. With DHCP, the last address seen is shown in grey with its time.
-- **VM IP:** needs the QEMU guest agent running in the VM and the `VM.GuestAgent.Audit` privilege. Without the agent, the row says "IP unknown: guest agent not running". The last address seen stays in grey when the VM is off.
+- **Fixed IP:** an address written in the Proxmox configuration is always shown, even when the guest is off. This covers containers, and VMs set up with cloud-init.
+- **Variable IP:** shown when it can be read from the running guest. When the guest is off, the last address seen stays in grey with its time. If none was ever seen, the row says "IP unknown".
+- **How it is read:** directly for containers. A VM needs the QEMU guest agent running in it and the `VM.GuestAgent.Audit` privilege, otherwise the row says why the address is unknown.
+- **Limit:** an address set only inside a VM is unknown to Proxmox, so it counts as variable.
 - Loopback and link-local addresses are hidden. So are interfaces created inside the guest, for example by Docker, unless the user expands the row.
 
 First version:
