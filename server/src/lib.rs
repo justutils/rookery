@@ -1,0 +1,66 @@
+pub mod api;
+pub mod config;
+pub mod db;
+pub mod secrets;
+mod tls;
+
+use std::net::{SocketAddr, TcpListener};
+use std::os::unix::fs::DirBuilderExt;
+use std::sync::Arc;
+
+use anyhow::{Context, Result, bail};
+use axum_server::tls_rustls::RustlsConfig;
+
+use crate::config::Config;
+use crate::db::Db;
+use crate::secrets::SecretBox;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub config: Arc<Config>,
+    pub db: Db,
+    pub secrets: SecretBox,
+}
+
+impl AppState {
+    pub async fn open(config: Config) -> Result<AppState> {
+        let dir = &config.data_dir;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .with_context(|| format!("cannot create {}", dir.display()))?;
+
+        let key_path = dir.join("rookery.key");
+        let key_exists = key_path
+            .try_exists()
+            .with_context(|| format!("cannot read {}", key_path.display()))?;
+        let db_path = dir.join("rookery.db");
+        // A new key could not open the stored secrets, and would hide the real problem.
+        if !key_exists && db_path.exists() {
+            bail!(
+                "{} is missing, but {} exists. Restore the key file from a backup",
+                key_path.display(),
+                db_path.display()
+            );
+        }
+        let secrets = SecretBox::load_or_create(&key_path)?;
+        let db = Db::open(&db_path)?;
+        Ok(AppState {
+            config: Arc::new(config),
+            db,
+            secrets,
+        })
+    }
+}
+
+/// Answers HTTPS requests on `listener` until the task is dropped.
+pub async fn serve(state: AppState, listener: TcpListener) -> Result<()> {
+    listener.set_nonblocking(true)?;
+    let tls = RustlsConfig::from_config(tls::server_config(&state).await?);
+    let app = api::router(state).into_make_service_with_connect_info::<SocketAddr>();
+    axum_server::from_tcp_rustls(listener, tls)?
+        .serve(app)
+        .await?;
+    Ok(())
+}
