@@ -33,6 +33,15 @@ CREATE TABLE updates (
   node_id INTEGER PRIMARY KEY REFERENCES nodes (id) ON DELETE CASCADE,
   data TEXT NOT NULL);
 ",
+    "
+CREATE TABLE guests (
+  node_id INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE, vmid INTEGER NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'on_demand' CHECK (mode IN ('always','on_demand')),
+  stopped_by_user INTEGER NOT NULL DEFAULT 0,
+  labels TEXT NOT NULL DEFAULT '[]', links TEXT NOT NULL DEFAULT '[]',
+  last TEXT NOT NULL,
+  PRIMARY KEY (node_id, vmid));
+",
 ];
 
 #[derive(Clone)]

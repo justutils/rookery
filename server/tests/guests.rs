@@ -1,0 +1,320 @@
+mod support;
+
+use std::time::Duration;
+
+use reqwest::Method;
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use support::fake_pve::FakePve;
+use support::{Admin, TestServer, node_input};
+
+const LXC: &str = "/nodes/node-a/lxc";
+const CONFIG: &str = "/nodes/node-a/lxc/102/config";
+
+async fn add(admin: &Admin<'_>, fake: &FakePve) -> i64 {
+    let (status, body) = admin
+        .send(Method::POST, "/api/nodes", node_input(fake))
+        .await;
+    assert_eq!(status, 201, "{body}");
+    body["node"]["id"].as_i64().unwrap()
+}
+
+fn guest(server: &TestServer, id: i64, vmid: u32) -> Value {
+    let all = json!(server.state.guests.snapshot());
+    let nodes = all.as_array().unwrap().iter();
+    let mut guests = nodes
+        .filter(|node| node["node_id"] == id)
+        .flat_map(|node| node["guests"].as_array().unwrap());
+    let found = guests.find(|guest| guest["status"]["vmid"] == vmid);
+    found.cloned().unwrap_or_default()
+}
+
+async fn wait(server: &TestServer, id: i64, vmid: u32, wanted: impl Fn(&Value) -> bool) -> Value {
+    let mut last = Value::Null;
+    for _ in 0..500 {
+        last = guest(server, id, vmid);
+        if wanted(&last) {
+            return last;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("still {last}");
+}
+
+fn is(state: &'static str) -> impl Fn(&Value) -> bool {
+    move |guest| guest["state"] == state
+}
+
+fn container(vmid: u32, name: &str, status: &str) -> Value {
+    json!([{ "vmid": vmid, "name": name, "status": status, "uptime": 5 }])
+}
+
+async fn choose(admin: &Admin<'_>, id: i64, vmid: u32, mode: &str, labels: Value) {
+    let path = format!("/api/nodes/{id}/guests/{vmid}");
+    let body = json!({ "mode": mode, "labels": labels });
+    let (status, body) = admin.send(Method::PUT, &path, body).await;
+    assert_eq!(status, 200, "{body}");
+}
+
+#[tokio::test]
+async fn guests_have_state_and_addresses() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let mut events = admin.events().await;
+    let id = add(&admin, &fake).await;
+    let found = wait(&server, id, 102, |guest| {
+        guest["networks"][0]["addresses"][0]["seen"].is_number()
+    });
+    let found = found.await;
+    assert_eq!(
+        (&found["state"], &found["mode"]),
+        (&json!("running"), &json!("on_demand"))
+    );
+    assert_eq!(found["networks"][0]["mac"], "02:00:00:00:01:02");
+    let address = &found["networks"][0]["addresses"][0];
+    assert_eq!(address["ip"], "192.0.2.20");
+    assert_eq!(address["fixed"], true);
+    assert_eq!(guest(&server, id, 900)["status"]["template"], true);
+    let event = events.next_of("guests").await.unwrap();
+    assert_eq!(event["node_id"], id);
+}
+
+#[tokio::test]
+async fn node_off_raises_no_guest_alarm() {
+    let (server, mut fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake).await;
+    wait(&server, id, 102, is("running")).await;
+    choose(&admin, id, 102, "always", json!([])).await;
+    fake.stop();
+    wait(&server, id, 102, is("unknown")).await;
+    fake.respond("GET", LXC, 200, container(102, "guest-102", "stopped"));
+    fake.resume().await;
+    wait(&server, id, 102, is("alarm")).await;
+}
+
+#[tokio::test]
+async fn guests_that_start_with_the_node_are_no_alarm() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    fake.respond("GET", "/nodes/node-a/status", 200, json!({ "uptime": 60 }));
+    fake.respond("GET", LXC, 200, container(102, "guest-102", "stopped"));
+    let id = add(&admin, &fake).await;
+    wait(&server, id, 102, is("stopped")).await;
+    choose(&admin, id, 102, "always", json!([])).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(guest(&server, id, 102)["state"], "stopped");
+    fake.respond("GET", "/nodes/node-a/status", 200, json!({ "uptime": 600 }));
+    wait(&server, id, 102, is("alarm")).await;
+}
+
+#[tokio::test]
+async fn backup_that_stops_a_guest_is_no_alarm() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let mut list = container(102, "guest-102", "stopped");
+    list[0]["lock"] = json!("backup");
+    fake.respond("GET", LXC, 200, list);
+    let id = add(&admin, &fake).await;
+    wait(&server, id, 102, is("stopped")).await;
+    choose(&admin, id, 102, "always", json!([])).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(guest(&server, id, 102)["state"], "stopped");
+}
+
+#[tokio::test]
+async fn choices_survive_a_restart() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake).await;
+    wait(&server, id, 102, |guest| {
+        guest["networks"][0]["addresses"][0]["seen"].is_number()
+    })
+    .await;
+    choose(&admin, id, 102, "always", json!(["dns", "dhcp", "dns"])).await;
+    fake.stop();
+    wait(&server, id, 102, is("unknown")).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let server = server.restart().await;
+    let found = wait(&server, id, 102, is("unknown")).await;
+    assert_eq!(found["mode"], "always");
+    assert_eq!(found["labels"], json!(["dns", "dhcp"]));
+    assert_eq!(found["networks"][0]["addresses"][0]["ip"], "192.0.2.20");
+    assert_eq!(server.state.guests.snapshot()[0].at, Some(1_800_000_000));
+}
+
+#[tokio::test]
+async fn reused_id_starts_from_zero() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake).await;
+    wait(&server, id, 102, |guest| guest["networks"][0].is_object()).await;
+    choose(&admin, id, 102, "always", json!(["dns"])).await;
+    // It is deleted: it leaves the page.
+    fake.respond("GET", LXC, 200, json!([]));
+    wait(&server, id, 102, Value::is_null).await;
+    let config = json!({ "net0": "name=eth0,hwaddr=02:00:00:00:00:99,ip=dhcp" });
+    fake.respond("GET", CONFIG, 200, config);
+    fake.respond("GET", LXC, 200, container(102, "another", "running"));
+    let found = wait(&server, id, 102, Value::is_object).await;
+    assert_eq!(found["mode"], "on_demand");
+    assert_eq!(found["labels"], json!([]));
+}
+
+#[tokio::test]
+async fn renamed_guest_keeps_its_choices() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake).await;
+    wait(&server, id, 102, |guest| guest["networks"][0].is_object()).await;
+    choose(&admin, id, 102, "always", json!([])).await;
+    fake.respond("GET", LXC, 200, container(102, "renamed", "running"));
+    let renamed = |guest: &Value| guest["status"]["name"] == "renamed";
+    let found = wait(&server, id, 102, renamed).await;
+    assert_eq!(found["mode"], "always");
+}
+
+#[tokio::test]
+async fn lost_privilege_keeps_the_choices() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake).await;
+    wait(&server, id, 102, is("running")).await;
+    choose(&admin, id, 102, "always", json!([])).await;
+    // Proxmox leaves out what the token cannot see, with no error.
+    fake.respond("GET", LXC, 200, json!([]));
+    wait(&server, id, 102, Value::is_null).await;
+    fake.respond("GET", LXC, 200, container(102, "guest-102", "running"));
+    let found = wait(&server, id, 102, Value::is_object).await;
+    assert_eq!(found["mode"], "always");
+    // A list that fails changes nothing.
+    fake.respond("GET", LXC, 500, json!("no"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(guest(&server, id, 102)["state"], "running");
+}
+
+#[tokio::test]
+async fn addresses_are_read_two_at_a_time() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let slow = Duration::from_millis(300);
+    let ids = 201..=206;
+    let list: Vec<_> = ids
+        .clone()
+        .map(|vmid| json!({ "vmid": vmid, "name": "x", "status": "running", "uptime": 9 }))
+        .collect();
+    for vmid in ids {
+        let path = format!("{LXC}/{vmid}");
+        fake.respond("GET", &format!("{path}/config"), 200, json!({}));
+        fake.respond_after(slow, "GET", &format!("{path}/interfaces"), 200, json!([]));
+    }
+    fake.respond("GET", LXC, 200, json!(list));
+    fake.respond("GET", "/nodes/node-a/qemu", 200, json!([]));
+    let id = add(&admin, &fake).await;
+    wait(&server, id, 201, Value::is_object).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let asked = fake.requests();
+    let asked = asked.iter().filter(|one| one.path.ends_with("/interfaces"));
+    assert_eq!(asked.count(), 2);
+}
+
+#[tokio::test]
+async fn hanging_agent_does_not_stop_the_list() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let agent = "/nodes/node-a/qemu/101/agent/network-get-interfaces";
+    fake.respond_after(Duration::from_secs(20), "GET", agent, 200, json!({}));
+    let id = add(&admin, &fake).await;
+    wait(&server, id, 102, is("running")).await;
+    fake.respond("GET", LXC, 200, container(102, "guest-102", "stopped"));
+    wait(&server, id, 102, is("stopped")).await;
+}
+
+#[tokio::test]
+async fn missing_addresses_have_a_reason() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let agent = "/nodes/node-a/qemu/101/agent/network-get-interfaces";
+    let config = "/nodes/node-a/qemu/101/config";
+    let card = "virtio=02:00:00:00:01:01";
+    let id = add(&admin, &fake).await;
+    let path = format!("/api/nodes/{id}/guests/101");
+    wait(&server, id, 101, is("running")).await;
+    // A card that was never seen before each time, so no old address is left.
+    for (number, (agent_on, status, wanted)) in [
+        ("0", 200, "no_agent"),
+        ("1", 500, "agent_silent"),
+        ("1", 403, "missing_privilege"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let net0 = card.replace("01:01", &format!("0{number}:77"));
+        let answer = json!({ "agent": agent_on, "net0": net0 });
+        fake.respond("GET", config, 200, answer);
+        fake.respond("GET", agent, status, json!("no"));
+        // Opening the page reads the addresses at once.
+        let (code, found) = admin.get(&path).await;
+        assert_eq!(code, 200);
+        assert_eq!(found["address_problem"], wanted);
+        assert_eq!(found["networks"][0]["mac"], net0.replace("virtio=", ""));
+    }
+}
+
+#[tokio::test]
+async fn unknown_guest_is_not_found() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake).await;
+    wait(&server, id, 102, Value::is_object).await;
+    for path in [
+        format!("/api/nodes/{id}/guests/999"),
+        "/api/nodes/99/guests/102".to_owned(),
+    ] {
+        let (status, body) = admin.get(&path).await;
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (404, &json!("guest_not_found"))
+        );
+        let body = json!({ "mode": "always", "labels": [] });
+        assert_eq!(admin.send(Method::PUT, &path, body).await.0, 404);
+    }
+}
+
+#[tokio::test]
+async fn old_readings_still_load() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake).await;
+    wait(&server, id, 102, Value::is_object).await;
+    fake.stop();
+    wait(&server, id, 102, is("unknown")).await;
+    let path = server.dir.path().join("rookery.db");
+    let old = json!({
+        "at": 5, "cpu": 0.5, "cores": 4, "memory_used": 1, "memory_total": 2,
+        "root_used": 1, "root_total": 2,
+        "slow": {
+            "storages_at": 5, "guests_at": 5, "net_at": 5, "storages": [],
+            "guests": [{ "vmid": 1, "name": "x", "kind": "vm", "running": true }],
+            "net_in": 1.0, "net_out": 2.0,
+        },
+    });
+    // Back to what stage 2 wrote.
+    let connection = Connection::open(path).unwrap();
+    connection.execute_batch("DROP TABLE guests;").unwrap();
+    connection
+        .execute("UPDATE readings SET data = ?1", [old.to_string()])
+        .unwrap();
+    connection.pragma_update(None, "user_version", 3).unwrap();
+    drop(connection);
+    let server = server.restart().await;
+    let mut readings = Vec::new();
+    for _ in 0..200 {
+        readings = server.state.poller.readings();
+        if !readings.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(readings[0].2.as_ref().unwrap().at, 5);
+}

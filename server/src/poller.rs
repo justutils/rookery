@@ -12,6 +12,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::clock::Clock;
 use crate::config::Timing;
+use crate::guest_store::Guests;
 use crate::nodes::{Node, NodeStore};
 use crate::pve::{Missing, NodeStatus, PveClient, PveError, missing_privileges};
 use crate::readings::Readings;
@@ -38,6 +39,7 @@ pub struct Poller {
 
 struct Shared {
     store: NodeStore,
+    guests: Guests,
     clock: Arc<dyn Clock>,
     timing: Timing,
     watched: Mutex<HashMap<i64, Watched>>,
@@ -55,8 +57,8 @@ struct Watched {
     tasks: Tasks,
 }
 
-/// The poll and the slower readings of one node.
-struct Tasks([AbortHandle; 2]);
+/// The poll, the slower readings, the guests and their addresses.
+struct Tasks([AbortHandle; 4]);
 
 impl Tasks {
     fn abort(&self) {
@@ -99,10 +101,11 @@ impl Current {
 }
 
 impl Poller {
-    pub fn new(store: NodeStore, clock: Arc<dyn Clock>, timing: Timing) -> Poller {
+    pub fn new(store: NodeStore, guests: Guests, clock: Arc<dyn Clock>, timing: Timing) -> Poller {
         Poller {
             shared: Arc::new(Shared {
                 store,
+                guests,
                 clock,
                 timing,
                 watched: Mutex::default(),
@@ -170,6 +173,7 @@ impl Poller {
             current.readings = None;
             self.save_readings(current).await;
             self.publish_readings(current);
+            self.shared.guests.hide_all(current.node.id);
             self.set_updates(current, None).await;
         }
         self.apply(current, Event::ModeChanged(mode)).await;
@@ -191,6 +195,7 @@ impl Poller {
             returns: 0,
             removed: false,
         };
+        self.shared.guests.load(id).await?;
         self.publish(&current);
         self.publish_readings(&current);
         if let Some(updates) = self.shared.store.saved_updates(id).await? {
@@ -213,6 +218,7 @@ impl Poller {
         watched.current.lock().await.removed = true;
         lock(&self.shared.views).remove(&id);
         lock(&self.shared.readings).remove(&id);
+        self.shared.guests.remove(id);
         self.publish_updates(id, None);
         self.shared.changes.send_modify(|count| *count += 1);
     }
@@ -263,6 +269,8 @@ impl Poller {
         Tasks([
             tokio::spawn(poll).abort_handle(),
             tokio::spawn(read).abort_handle(),
+            tokio::spawn(self.clone().read_guests_forever(id)).abort_handle(),
+            tokio::spawn(self.clone().read_addresses_forever(id)).abort_handle(),
         ])
     }
 
@@ -347,7 +355,26 @@ impl Poller {
         }
     }
 
-    async fn client(&self, id: i64) -> Option<PveClient> {
+    pub(crate) fn guests(&self) -> &Guests {
+        &self.shared.guests
+    }
+
+    pub(crate) fn timing(&self) -> &Timing {
+        &self.shared.timing
+    }
+
+    pub(crate) fn now(&self) -> i64 {
+        self.shared.clock.now()
+    }
+
+    /// The name that Proxmox gives to a node, if the node is on.
+    pub(crate) fn online_node(&self, id: i64) -> Option<String> {
+        let views = lock(&self.shared.views);
+        let view = views.get(&id)?;
+        matches!(view.view, View::Online { .. }).then(|| view.node.pve_node.clone())
+    }
+
+    pub(crate) async fn client(&self, id: i64) -> Option<PveClient> {
         let client = self.shared.store.client(id).await;
         client
             .inspect_err(|error| tracing::error!("server {id}: {error:#}"))
@@ -480,6 +507,10 @@ impl Poller {
 
     fn publish(&self, current: &Current) {
         let new = current.view();
+        let uptime = new.uptime.unwrap_or_default();
+        self.shared
+            .guests
+            .set_node(new.node.id, current.is_online(), uptime);
         let old = lock(&self.shared.views).insert(new.node.id, new.clone());
         // Uptime and last contact change at every poll. They are not news by themselves.
         let news = old.is_none_or(|old| {

@@ -23,6 +23,8 @@ pub async fn events(
     let mut readings = state.poller.subscribe_readings();
     let mut dashboard = state.dashboard.subscribe();
     let mut updates = state.poller.subscribe_updates();
+    let mut guests = state.guests.subscribe();
+    guests.mark_changed();
     nodes.mark_changed();
     updates.mark_changed();
     dashboard.mark_changed();
@@ -37,7 +39,9 @@ pub async fn events(
         readings,
         dashboard,
         updates,
+        guests,
         sent: HashMap::new(),
+        sent_guests: HashMap::new(),
         checks,
         waiting: VecDeque::new(),
     };
@@ -54,8 +58,11 @@ struct Page {
     readings: watch::Receiver<u64>,
     dashboard: watch::Receiver<u64>,
     updates: watch::Receiver<u64>,
+    guests: watch::Receiver<u64>,
     /// The number of the last readings sent, for each node.
     sent: HashMap<i64, u64>,
+    /// The same for the guests.
+    sent_guests: HashMap<i64, u64>,
     checks: Interval,
     waiting: VecDeque<Event>,
 }
@@ -80,6 +87,18 @@ impl Page {
                         if self.sent.insert(node_id, number) != Some(number) {
                             let readings = readings.as_deref();
                             self.send("readings", json!({ "node_id": node_id, "readings": readings }))?;
+                        }
+                    }
+                }
+                result = self.guests.changed() => {
+                    result.ok()?;
+                    let numbers = self.state.guests.numbers();
+                    self.sent_guests.retain(|id, _| numbers.iter().any(|(other, _)| other == id));
+                    for (node_id, number) in numbers {
+                        if self.sent_guests.insert(node_id, number) != Some(number)
+                            && let Some(guests) = self.state.guests.of_node(node_id)
+                        {
+                            self.send("guests", guests)?;
                         }
                     }
                 }

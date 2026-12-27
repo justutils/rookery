@@ -5,6 +5,7 @@ mod auth;
 mod dashboard;
 mod error;
 mod events;
+mod guests;
 mod nodes;
 mod power;
 mod reads;
@@ -39,6 +40,10 @@ pub fn router(state: AppState) -> Router {
         .route("/nodes/{id}/history", get(reads::history))
         .route("/nodes/{id}/tasks", get(reads::tasks))
         .route("/nodes/{id}/log", get(reads::log))
+        .route(
+            "/nodes/{id}/guests/{vmid}",
+            get(guests::get).put(guests::choose),
+        )
         .route("/nodes/{id}/start", post(power::start))
         .route("/nodes/{id}/shutdown", post(power::shutdown))
         .route("/nodes/{id}/shutdown-preview", get(power::preview))

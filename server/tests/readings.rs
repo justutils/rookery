@@ -3,7 +3,6 @@ mod support;
 use std::time::Duration;
 
 use reqwest::Method;
-use rookery::pve::GuestKind;
 use rookery::readings::Readings;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -59,7 +58,6 @@ async fn readings_follow_the_poll() {
     assert_eq!(found["root_used"], 20_000_000_000_i64);
     let slow = &found["slow"];
     assert_eq!(slow["storages"][1]["name"], "local-lvm");
-    assert_eq!(slow["guests"][1]["name"], "guest-102");
     assert_eq!(slow["net_in"], 1559.5);
     // The next poll brings the new value.
     let status = json!({ "uptime": 9, "cpu": 0.75, "cpuinfo": { "cpus": 4 } });
@@ -107,8 +105,7 @@ async fn last_values_survive_a_restart() {
     }
     let after = after.unwrap();
     assert_eq!(after, before);
-    let slow = after.slow.unwrap();
-    assert_eq!(slow.guests.unwrap()[1].kind, GuestKind::Container);
+    assert_eq!(after.slow.unwrap().storages.unwrap()[1].name, "local-lvm");
 }
 
 #[tokio::test]
@@ -119,15 +116,12 @@ async fn failed_storage_keeps_the_old_value() {
     let mut events = admin.events().await;
     readings(&mut events, id, has_slow).await;
     fake.respond("GET", STORAGE, 500, json!("no disk"));
-    fake.respond("GET", "/nodes/node-a/qemu", 200, json!([]));
     server.clock.advance(100);
-    let guests = |found: &Value| found["slow"]["guests"].as_array().unwrap().len();
-    let found = readings(&mut events, id, |found| guests(found) == 2).await;
+    let later = |found: &Value| found["slow"]["net_at"].as_i64() > Some(1_800_000_000);
+    let found = readings(&mut events, id, later).await;
     assert_eq!(found["slow"]["storages"].as_array().unwrap().len(), 2);
     // What still answers is not made to look old.
     assert_eq!(found["slow"]["storages_at"], 1_800_000_000_i64);
-    assert!(found["slow"]["guests_at"].as_i64().unwrap() > 1_800_000_000);
-    assert!(found["slow"]["net_at"].as_i64().unwrap() > 1_800_000_000);
 }
 
 #[tokio::test]
@@ -139,7 +133,7 @@ async fn storage_that_was_never_read_is_unknown() {
     let mut events = admin.events().await;
     let found = readings(&mut events, id, has_slow).await;
     assert_eq!(found["slow"]["storages"], Value::Null);
-    assert!(found["slow"]["guests"].is_array());
+    assert_eq!(found["slow"]["net_in"], 1559.5);
 }
 
 #[tokio::test]
@@ -251,7 +245,7 @@ async fn migrates_a_stage_1_database() {
     // Back to what stage 1 wrote.
     let connection = Connection::open(path).unwrap();
     connection
-        .execute_batch("DROP TABLE readings; DROP TABLE updates;")
+        .execute_batch("DROP TABLE readings; DROP TABLE updates; DROP TABLE guests;")
         .unwrap();
     connection.pragma_update(None, "user_version", 1).unwrap();
     drop(connection);

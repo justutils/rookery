@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use crate::dashboard::DashboardError;
+use crate::guest_store::GuestNotFound;
 use crate::nodes::SaveError;
 use crate::power::PowerError;
 use crate::pve::PveError;
@@ -38,6 +39,9 @@ impl From<anyhow::Error> for ApiError {
         }
         if let Some(error) = error.downcast_ref::<PowerError>() {
             return error.into();
+        }
+        if error.is::<GuestNotFound>() {
+            return GuestNotFound.into();
         }
         if let Some(error) = error.downcast_ref::<DashboardError>() {
             return error.into();

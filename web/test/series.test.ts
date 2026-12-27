@@ -38,7 +38,7 @@ test("total waits for the first values of a node", () => {
 });
 
 test("network total leaves out servers without values", () => {
-  const slow = { storages_at: null, guests_at: null, storages: null, guests: null };
+  const slow = { storages_at: null, storages: null };
   const nodes = [
     node(true, { slow: { ...slow, net_at: 0, net_in: 5, net_out: 2 } }),
     node(true, { slow: { ...slow, net_at: null, net_in: null, net_out: null } }),

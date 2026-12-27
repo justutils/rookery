@@ -139,7 +139,7 @@ test("guests that the token cannot see are not missing", async ({ page }) => {
   await expect(guests.getByText('--privs "VM.Audit"')).toBeVisible();
   await expect(guests.getByText("No VMs or containers")).toHaveCount(0);
   await page.getByRole("link", { name: "Servers" }).click();
-  await expect(page.getByText('--privs "Sys.PowerMgmt VM.Audit"')).toBeVisible();
+  await expect(page.getByText('--privs "Sys.PowerMgmt VM.Audit VM.')).toBeVisible();
 });
 
 test("the chart comes as soon as the only server is on", async ({ page }) => {

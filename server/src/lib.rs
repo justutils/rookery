@@ -5,6 +5,9 @@ pub mod clock;
 pub mod config;
 pub mod dashboard;
 pub mod db;
+pub mod guest_reader;
+pub mod guest_store;
+pub mod guests;
 pub mod nodes;
 pub mod poller;
 pub mod power;
@@ -29,6 +32,7 @@ use crate::clock::{Clock, SystemClock};
 use crate::config::Config;
 use crate::dashboard::DashboardStore;
 use crate::db::Db;
+use crate::guest_store::Guests;
 use crate::nodes::NodeStore;
 use crate::poller::Poller;
 use crate::secrets::SecretBox;
@@ -39,6 +43,7 @@ pub struct AppState {
     pub db: Db,
     pub secrets: SecretBox,
     pub nodes: NodeStore,
+    pub guests: Guests,
     pub poller: Poller,
     pub auth: Arc<Auth>,
     pub clock: Arc<dyn Clock>,
@@ -79,10 +84,13 @@ impl AppState {
         let db = Db::open(&db_path)?;
         let auth = Arc::new(Auth::load(&db).await?);
         let nodes = NodeStore::new(db.clone(), secrets.clone());
-        let poller = Poller::new(nodes.clone(), clock.clone(), config.timing.clone());
+        let guests = Guests::new(db.clone());
+        let timing = config.timing.clone();
+        let poller = Poller::new(nodes.clone(), guests.clone(), clock.clone(), timing);
         Ok(AppState {
             config: Arc::new(config),
             nodes,
+            guests,
             poller,
             secrets,
             auth,

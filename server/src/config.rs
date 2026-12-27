@@ -25,10 +25,12 @@ pub struct Config {
 #[derive(Clone, Debug)]
 pub struct Timing {
     pub poll: Duration,
-    /// How often storage, guests, network and permissions are read.
+    /// How often storage, network and permissions are read.
     pub slow: Duration,
     /// How often the pending updates are read.
     pub updates: Duration,
+    /// How often the addresses of the guests are read.
+    pub addresses: Duration,
     /// How often the last values are written while a node is on.
     pub save: Duration,
     /// How often an open page is checked and kept connected.
@@ -41,6 +43,7 @@ impl Default for Timing {
             poll: Duration::from_secs(10),
             slow: Duration::from_secs(60),
             updates: Duration::from_secs(3600),
+            addresses: Duration::from_secs(300),
             save: Duration::from_secs(600),
             keep_alive: Duration::from_secs(20),
         }

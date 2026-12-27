@@ -1,10 +1,11 @@
-import type { Dashboard, NodeView, Readings, UpdateSummary } from "./types.ts";
+import type { Dashboard, NodeGuests, NodeView, Readings, UpdateSummary } from "./types.ts";
 
 /** What the server says, shared by the open page and its widgets. */
 export interface Store {
   /** Null until the server says which ones there are. */
   nodes: NodeView[] | null;
   readings: Map<number, Readings>;
+  guests: Map<number, NodeGuests>;
   updates: UpdateSummary[];
   dashboard: Dashboard | null;
   connected: boolean;
@@ -28,6 +29,7 @@ export function createStore(): StoreFeed {
   const store: Store = {
     nodes: null,
     readings: new Map(),
+    guests: new Map(),
     updates: [],
     dashboard: null,
     connected: true,
@@ -51,6 +53,11 @@ export function createStore(): StoreFeed {
       const { node_id, readings } = data as { node_id: number; readings: Readings | null };
       if (readings) store.readings.set(node_id, readings);
       else store.readings.delete(node_id);
+      changed();
+    },
+    guests: (data: unknown) => {
+      const guests = data as NodeGuests;
+      store.guests.set(guests.node_id, guests);
       changed();
     },
     updates: (data: unknown) => {

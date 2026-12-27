@@ -7,15 +7,16 @@ import { groups } from "./groups.ts";
 import type { WidgetView } from "./scope.ts";
 
 export function guestsWidget(widget: Widget, store: Store): WidgetView {
-  return groups(widget, store, (view, readings) => {
-    const slow = readings?.slow;
-    if (!slow?.guests) return { at: undefined, content: [h("p", { class: "hint" }, t("metric.none"))] };
-    const at = slow.guests_at;
-    if (slow.guests.length === 0) {
+  return groups(widget, store, (view) => {
+    const node = store.guests.get(view.node.id);
+    if (!node || node.at === null) return { at: undefined, content: [h("p", { class: "hint" }, t("metric.none"))] };
+    const at = node.at;
+    const guests = node.guests.map((guest) => guest.status).filter((guest) => !guest.template);
+    if (guests.length === 0) {
       // Without the privilege Proxmox leaves them out and gives no error.
       return { at, content: [privilegeHint(view, "VM.Audit") ?? h("p", { class: "hint" }, t("guests.none"))] };
     }
-    const items = [...slow.guests].sort((a, b) => a.vmid - b.vmid).map((guest) =>
+    const items = guests.map((guest) =>
       h(
         "li",
         {},

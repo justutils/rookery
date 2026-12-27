@@ -244,6 +244,7 @@ export const en = {
   "error.csrf": "The page is out of date. Reload it.",
   "error.internal": "Internal error. The service log has the details.",
   "error.not_found": "This server does not exist any more.",
+  "error.guest_not_found": "This VM or container does not exist any more.",
   "error.invalid_host": "The address is not valid.",
   "error.invalid_token": "The token is not valid. The ID looks like user@realm!name, and a new ID needs its secret.",
   "error.root_token": "Rookery does not accept tokens of root@pam. Create a dedicated user.",

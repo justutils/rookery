@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::nodes::NodeStore;
-use crate::pve::{GuestStatus, NodeStatus, PveClient, Range, Storage};
+use crate::pve::{NodeStatus, PveClient, Range, Storage};
 
 const TABLE: &str = "readings";
 
@@ -28,10 +28,8 @@ pub struct Readings {
 pub struct Slow {
     /// When each part was last read.
     pub storages_at: Option<i64>,
-    pub guests_at: Option<i64>,
     pub net_at: Option<i64>,
     pub storages: Option<Vec<Storage>>,
-    pub guests: Option<Vec<GuestStatus>>,
     /// Bytes per second.
     pub net_in: Option<f64>,
     pub net_out: Option<f64>,
@@ -55,22 +53,14 @@ impl Readings {
 impl Slow {
     /// Reads everything again. What fails keeps its old value, and its time does not move.
     pub async fn refresh(self, client: &PveClient, node: &str, now: i64) -> Slow {
-        let (storages, guests, history) = tokio::join!(
-            client.storages(node),
-            client.guests(node),
-            client.history(node, Range::Hour),
-        );
+        let (storages, history) =
+            tokio::join!(client.storages(node), client.history(node, Range::Hour),);
         let at = |read: bool, old: Option<i64>| if read { Some(now) } else { old };
         let storages_at = at(storages.is_ok(), self.storages_at);
-        let guests_at = at(guests.is_ok(), self.guests_at);
         let net_at = at(history.is_ok(), self.net_at);
-        for error in [
-            storages.as_ref().err(),
-            guests.as_ref().err(),
-            history.as_ref().err(),
-        ]
-        .into_iter()
-        .flatten()
+        for error in [storages.as_ref().err(), history.as_ref().err()]
+            .into_iter()
+            .flatten()
         {
             tracing::debug!("{node}: {error}");
         }
@@ -84,13 +74,8 @@ impl Slow {
         };
         Slow {
             storages_at,
-            guests_at,
             net_at,
             storages: storages.ok().or(self.storages),
-            guests: guests
-                .ok()
-                .map(|guests| guests.into_iter().filter(|guest| !guest.template).collect())
-                .or(self.guests),
             net_in,
             net_out,
         }

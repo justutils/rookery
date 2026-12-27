@@ -246,6 +246,7 @@ export const it: Record<Key, string> = {
   "error.csrf": "La pagina non è aggiornata. Ricaricala.",
   "error.internal": "Errore interno. I dettagli sono nel log del servizio.",
   "error.not_found": "Questo server non esiste più.",
+  "error.guest_not_found": "Questa VM o questo container non esiste più.",
   "error.invalid_host": "L'indirizzo non è valido.",
   "error.invalid_token": "Il token non è valido. L'ID è del tipo utente@realm!nome, e un ID nuovo richiede il suo segreto.",
   "error.root_token": "Rookery non accetta token di root@pam. Crea un utente dedicato.",

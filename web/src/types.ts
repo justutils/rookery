@@ -49,6 +49,58 @@ export interface Storage {
 
 export interface GuestStatus extends Guest {
   running: boolean;
+  template: boolean;
+  uptime: number;
+  /** From 0 to 1, over its cores. */
+  cpu: number;
+  cores: number;
+  memory_used: number;
+  memory_total: number;
+  tags: string[];
+  /** What Proxmox is doing to it, for example "backup". */
+  lock: string | null;
+}
+
+export type GuestState = "running" | "stopped" | "stopped_by_user" | "alarm" | "unknown";
+export type Label = "dns" | "dhcp";
+
+export interface Link {
+  name: string;
+  address: string;
+}
+
+export interface Network {
+  name: string;
+  mac: string | null;
+  addresses: Address[];
+  /** It exists only inside the guest, such as the bridge of Docker. */
+  inside: boolean;
+}
+
+export interface Address {
+  ip: string;
+  /** It is written in the configuration. */
+  fixed: boolean;
+  /** When the guest last had it. Null if nobody saw it yet. */
+  seen: number | null;
+}
+
+export interface GuestView {
+  status: GuestStatus;
+  state: GuestState;
+  mode: Mode;
+  labels: Label[];
+  links: Link[];
+  networks: Network[];
+  /** Why no address is known. */
+  address_problem: "no_agent" | "agent_silent" | "missing_privilege" | "never_seen" | null;
+}
+
+export interface NodeGuests {
+  node_id: number;
+  /** Null if the list was never read. */
+  at: number | null;
+  guests: GuestView[];
 }
 
 /** The last values of a node. What is null was never read. */
@@ -63,10 +115,8 @@ export interface Readings {
   root_total: number;
   slow: {
     storages_at: number | null;
-    guests_at: number | null;
     net_at: number | null;
     storages: Storage[] | null;
-    guests: GuestStatus[] | null;
     net_in: number | null;
     net_out: number | null;
   } | null;
