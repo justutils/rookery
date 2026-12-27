@@ -4,7 +4,11 @@ export interface Live {
   close: () => void;
 }
 
-/** Follows the list of nodes. The browser reconnects by itself, except after a refusal. */
+/** The server sends something at least every 20 seconds. */
+const SILENCE = 45_000;
+const RETRY = 5_000;
+
+/** Follows the list of nodes, and reconnects after errors, refusals and silence. */
 export function follow(
   onNodes: (nodes: NodeView[]) => void,
   onConnection: (connected: boolean) => void,
@@ -12,19 +16,35 @@ export function follow(
 ): Live {
   let source: EventSource;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
 
+  // A connection can die without an error, for example when a VPN drops.
+  const heard = () => {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => {
+      onConnection(false);
+      source.close();
+      open();
+    }, SILENCE);
+  };
   const open = () => {
-    source = new EventSource("/api/events");
-    source.addEventListener("nodes", (event) => {
+    heard();
+    const current = new EventSource("/api/events");
+    source = current;
+    current.addEventListener("nodes", (event) => {
+      heard();
       onConnection(true);
       onNodes(JSON.parse((event as MessageEvent<string>).data) as NodeView[]);
     });
-    source.addEventListener("error", async () => {
+    current.addEventListener("ping", heard);
+    current.addEventListener("error", async () => {
       onConnection(false);
-      if (source.readyState !== EventSource.CLOSED) return;
+      // Otherwise the browser reconnects by itself.
+      if (current.readyState !== EventSource.CLOSED) return;
+      clearTimeout(watchdog);
       await onRefused().catch(() => {});
-      if (!closed) retry = setTimeout(open, 5000);
+      if (!closed) retry = setTimeout(open, RETRY);
     });
   };
   open();
@@ -32,6 +52,7 @@ export function follow(
     close: () => {
       closed = true;
       clearTimeout(retry);
+      clearTimeout(watchdog);
       source.close();
     },
   };

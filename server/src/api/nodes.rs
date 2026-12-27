@@ -111,6 +111,13 @@ pub async fn update(
     }
     let fingerprint = confirmed.unwrap_or_else(|| old.fingerprint.clone());
     let new_secret = input.has_secret();
+    if moved && !new_secret {
+        // Otherwise an open session could send the saved secret to any address.
+        return Err(refused(
+            "secret_required",
+            "Enter the token secret again to use another address",
+        ));
+    }
     let saved_token = Token {
         id: old.token_id.clone(),
         secret: state.nodes.secret(id).await?,

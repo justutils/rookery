@@ -165,6 +165,16 @@ async fn events_send_the_list_first_and_every_change() {
 }
 
 #[tokio::test]
+async fn quiet_events_have_pings_that_the_page_can_see() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let mut events = admin.events().await;
+    events.next().await.unwrap();
+    let next = tokio::time::timeout(Duration::from_secs(3), events.next_name());
+    assert_eq!(next.await.unwrap().unwrap(), "ping");
+}
+
+#[tokio::test]
 async fn events_stop_after_logout() {
     let server = TestServer::start().await;
     let admin = server.set_up().await;

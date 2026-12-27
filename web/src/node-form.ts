@@ -73,10 +73,18 @@ function details(
   const secret = h("input", {
     type: "password", autocomplete: "off", required: node === null,
   });
+  // Proxmox shows the ID and the secret apart, but scripts often keep "ID=SECRET".
+  tokenId.addEventListener("change", () => {
+    const [id, value] = tokenId.value.split("=", 2);
+    if (!value) return;
+    tokenId.value = id!.trim();
+    secret.value = value.trim();
+  });
   const mac = text(node?.mac ?? "", { placeholder: "02:00:00:00:00:01" });
   const broadcast = text(node?.broadcast ?? "", { placeholder: "192.0.2.255", inputmode: "decimal" });
   const hostsPanel = h("input", { type: "checkbox", checked: node?.hosts_panel });
 
+  const saved = node ? addressOf(node) : null;
   const certificate = h("div");
   let probe = found;
   const showCertificate = () => {
@@ -100,6 +108,8 @@ function details(
   host.addEventListener("input", () => {
     probe = null;
     showCertificate();
+    // The server refuses to send the saved secret to another address.
+    secret.required = host.value.trim() !== saved;
   });
 
   const mode: Mode = node?.mode ?? "on_demand";
@@ -108,7 +118,6 @@ function details(
       t(`form.mode_${value}`),
       h("input", { type: "radio", name: "mode", value, checked: mode === value }),
     );
-  const saved = node ? addressOf(node) : null;
 
   const { form, fail } = taskForm(
     [

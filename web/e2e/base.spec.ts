@@ -158,6 +158,81 @@ test("a lost connection is shown", async ({ page }) => {
   await expect(page.getByText("Connection to Rookery lost")).toBeVisible();
 });
 
+test("a connection that dies silently is shown", async ({ page }) => {
+  await page.clock.install();
+  await setUp(page);
+  await add(page, 0, "node-a");
+  server.kill("SIGSTOP");
+  await page.clock.runFor(50_000);
+  await expect(page.getByText("Connection to Rookery lost")).toBeVisible();
+  server.kill("SIGCONT");
+  await page.clock.runFor(1000);
+  await expect(page.getByText("Connection to Rookery lost")).toBeHidden();
+});
+
+test("a whole token can be pasted as its ID", async ({ page }) => {
+  await setUp(page);
+  await page.getByRole("button", { name: "Add server" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Address").fill(info.nodes[0]!.host);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await dialog.getByLabel("The fingerprint is the same").check();
+  await dialog.getByLabel("Name").fill("node-a");
+  await dialog.getByLabel("Token ID").fill(`user@pve!panel=${info.token_secret}`);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(card(page, "node-a").getByText("on", { exact: true })).toBeVisible();
+});
+
+test("another address needs the secret again", async ({ page }) => {
+  await setUp(page);
+  await add(page, 0, "node-a");
+  await card(page, "node-a").getByRole("button", { name: "Edit" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Address", { exact: true }).fill(info.nodes[1]!.host);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByLabel("Token secret")).toBeFocused();
+  await dialog.getByLabel("Token secret").fill(info.token_secret);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.getByLabel("The fingerprint is the same").check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(card(page, "node-a").getByText(info.nodes[1]!.host)).toBeVisible();
+});
+
+test("the keyboard keeps its place", async ({ page }) => {
+  await setUp(page);
+  await add(page, 0, "node-a");
+  await expect(card(page, "node-a").getByText("on", { exact: true })).toBeVisible();
+  await card(page, "node-a").getByRole("button", { name: "Edit" }).press("Enter");
+  await page.getByLabel("Name").fill("node-b");
+  await page.getByLabel("Name").press("Enter");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(card(page, "node-b").getByRole("button", { name: "Edit" })).toBeFocused();
+
+  await card(page, "node-b").getByRole("button", { name: "Shut down" }).press("Enter");
+  const confirm = page.getByRole("dialog").getByRole("button", { name: "Shut down" });
+  await expect(confirm).toBeEnabled();
+  await confirm.press("Enter");
+  await expect(card(page, "node-b").getByText("stopping")).toBeVisible();
+  await expect(card(page, "node-b")).toBeFocused();
+});
+
+test("shutdown waits for the list of guests", async ({ page }) => {
+  await setUp(page);
+  await add(page, 0, "node-a");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/shutdown-preview", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await card(page, "node-a").getByRole("button", { name: "Shut down" }).click();
+  const confirm = page.getByRole("dialog").getByRole("button", { name: "Shut down" });
+  await expect(confirm).toBeDisabled();
+  release();
+  await expect(page.getByText("guest-101")).toBeVisible();
+  await expect(confirm).toBeEnabled();
+});
+
 test("works on a phone", async ({ browser }) => {
   const context = await browser.newContext({
     ignoreHTTPSErrors: true, locale: "it-IT", viewport: { width: 360, height: 740 },

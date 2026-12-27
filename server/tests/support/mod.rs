@@ -252,15 +252,31 @@ pub struct Events {
 }
 
 impl Events {
-    /// The data of the next event, or nothing when the server ends the stream.
+    /// The next list of nodes, or nothing when the server ends the stream.
     pub async fn next(&mut self) -> Option<Value> {
         loop {
+            let (name, data) = self.read().await?;
+            if name == "nodes" {
+                return Some(data);
+            }
+        }
+    }
+
+    pub async fn next_name(&mut self) -> Option<String> {
+        Some(self.read().await?.0)
+    }
+
+    /// Like a browser, it skips the events without a name or without data.
+    async fn read(&mut self) -> Option<(String, Value)> {
+        loop {
             if let Some((event, rest)) = self.text.split_once("\n\n") {
-                let data = event.lines().find_map(|line| line.strip_prefix("data: "));
-                let data = data.map(|data| serde_json::from_str(data).unwrap());
+                let field = |name| event.lines().find_map(|line| line.strip_prefix(name));
+                let found = field("event: ").zip(field("data: "));
+                let found = found
+                    .map(|(name, data)| (name.to_owned(), serde_json::from_str(data).unwrap()));
                 self.text = rest.to_owned();
-                if data.is_some() {
-                    return data;
+                if found.is_some() {
+                    return found;
                 }
             } else {
                 let part = self.response.chunk().await.unwrap()?;

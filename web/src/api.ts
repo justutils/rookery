@@ -39,7 +39,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   }
   if (response.status === 401) onLoggedOut();
   const key = `error.${error.code}`;
-  throw new ApiError(error.code, isKey(key) ? t(key) : error.message);
+  throw new ApiError(error.code, isKey(key) ? t(key, { message: error.message }) : error.message);
 }
 
 export function messageOf(error: unknown): string {

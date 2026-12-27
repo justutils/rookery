@@ -166,7 +166,12 @@ impl NodeState {
                 self.stopped_by_user = false;
                 self.clear_alerts();
             }
-            Event::Dismissed => self.clear_alerts(),
+            Event::Dismissed => {
+                if self.warning.is_some() {
+                    self.transition = None;
+                }
+                self.clear_alerts();
+            }
             Event::ModeChanged(mode) => self.mode = mode,
         }
         self.check_limit(now);
@@ -175,9 +180,10 @@ impl NodeState {
     pub fn view(&self) -> View {
         match self.transition {
             Some((Transition::Starting, _)) => return View::Starting,
-            Some((Transition::Stopping, _)) => return View::Stopping,
+            // After the limit the stop is a warning, but it can still happen.
+            Some((Transition::Stopping, _)) if self.warning.is_none() => return View::Stopping,
             Some((Transition::Rebooting, _)) => return View::Rebooting,
-            None => {}
+            _ => {}
         }
         match &self.reach {
             Reach::Up => View::Online {
@@ -201,10 +207,13 @@ impl NodeState {
         self.start_failed = false;
         self.reboot_failed = false;
         self.stopped_by_user = false;
-        self.transition = self.transition.filter(|(transition, since)| {
+        if let Some((transition, since)) = self.transition {
             let restarted = i64::try_from(uptime).is_ok_and(|uptime| uptime < now - since);
-            *transition != Transition::Starting && !restarted
-        });
+            if transition == Transition::Starting || restarted {
+                self.transition = None;
+                self.warning = None;
+            }
+        }
     }
 
     fn failed(&mut self) {
@@ -231,9 +240,11 @@ impl NodeState {
         let answering = self.failures == 0 && self.reach == Reach::Up;
         match transition {
             Transition::Stopping if self.failures > 0 || self.reach == Reach::Unknown => return,
-            Transition::Stopping | Transition::Rebooting if answering => {
+            Transition::Stopping if answering => {
                 self.warning = Some(Warning::StillRunning);
+                return;
             }
+            Transition::Rebooting if answering => self.warning = Some(Warning::StillRunning),
             Transition::Starting => self.start_failed = true,
             Transition::Rebooting => self.reboot_failed = true,
             Transition::Stopping => {}
@@ -397,7 +408,27 @@ mod tests {
         assert_eq!(node.after(299, OK), View::Stopping);
         assert_eq!(node.after(1, OK), STILL_RUNNING);
         assert_eq!(node.after(10, OK), STILL_RUNNING);
+        // The guests can take longer than that to stop.
+        assert_eq!(node.fail(2), STILL_RUNNING);
+        assert_eq!(node.fail(1), View::StoppedByUser);
+    }
+
+    #[test]
+    fn dismissing_the_warning_forgets_the_stop() {
+        let mut node = Node::online(Mode::Always);
+        node.request(Transition::Stopping);
+        node.after(300, OK);
+        assert_eq!(node.after(0, Event::Dismissed), ONLINE);
+        assert_eq!(node.after(10, OK), ONLINE);
         assert_eq!(node.fail(3), error(ErrorReason::Unreachable));
+    }
+
+    #[test]
+    fn late_restart_clears_the_warning() {
+        let mut node = Node::online(Mode::Always);
+        node.request(Transition::Stopping);
+        assert_eq!(node.after(300, OK), STILL_RUNNING);
+        assert_eq!(node.after(60, Event::ProbeOk { uptime: 5 }), ONLINE);
     }
 
     #[test]

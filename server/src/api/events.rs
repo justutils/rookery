@@ -33,7 +33,8 @@ pub async fn events(
                     if !auth::is_open(&state.db, token.clone(), now).await.ok()? {
                         return None;
                     }
-                    Event::default().comment("")
+                    // The page notices a dead connection when these stop. It cannot see comments.
+                    Event::default().event("ping").data("{}")
                 }
             };
             Some((Ok(event), (state, changes, token)))

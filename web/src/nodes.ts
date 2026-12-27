@@ -1,6 +1,6 @@
 import { call, messageOf } from "./api.ts";
 import { h } from "./dom.ts";
-import { cancelButton, openDialog, taskForm } from "./form.ts";
+import { cancelButton, openDialog, restoreFocus, taskForm } from "./form.ts";
 import { duration, moment, t } from "./i18n.ts";
 import { addNode, addressOf, editNode } from "./node-form.ts";
 import { confirmPower } from "./power-dialog.ts";
@@ -24,7 +24,7 @@ export function nodesPage(logout: () => void): NodesPage {
   const offline = h("p", { class: "offline", role: "status", hidden: true }, t("app.offline"));
   const list = h("div", { class: "cards" });
   const cards = new Map<number, Card>();
-  const add = () => h("button", { class: "primary", onclick: addNode }, t("nodes.add"));
+  const add = () => h("button", { class: "primary", "data-focus": "add", onclick: addNode }, t("nodes.add"));
 
   const show = (nodes: NodeView[]) => {
     const focused = document.activeElement?.getAttribute("data-focus");
@@ -41,6 +41,7 @@ export function nodesPage(logout: () => void): NodesPage {
       list.replaceChildren(
         h("div", { class: "empty" }, h("h2", {}, t("nodes.empty")), h("p", {}, t("nodes.empty_hint")), add()),
       );
+      if (focused) restoreFocus(focused);
       return;
     }
     const wanted = nodes.map(({ node }) => cards.get(node.id)!.element);
@@ -48,9 +49,7 @@ export function nodesPage(logout: () => void): NodesPage {
       list.replaceChildren(...wanted);
     }
     // A rebuilt card must not take the keyboard away from who is using it.
-    if (focused && document.activeElement === document.body) {
-      list.querySelector<HTMLElement>(`[data-focus="${focused}"]`)?.focus();
-    }
+    if (focused) restoreFocus(focused);
   };
 
   setInterval(() => {
@@ -133,7 +132,7 @@ function card(view: NodeView, startedAt: number | null): HTMLElement {
 
   return h(
     "article",
-    { class: `card ${tone}`, "aria-label": node.name },
+    { class: `card ${tone}`, "aria-label": node.name, "data-focus": `${node.id}-card`, tabindex: -1 },
     h(
       "div",
       { class: "head" },

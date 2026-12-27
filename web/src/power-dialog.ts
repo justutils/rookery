@@ -10,15 +10,8 @@ export function confirmPower(node: PveNode, action: "shutdown" | "reboot"): void
   });
   openDialog(title, (close) => {
     const guests = h("div", { "aria-live": "polite" }, h("p", {}, t("app.working")));
-    call<ShutdownPreview>("GET", `/nodes/${node.id}/shutdown-preview`).then(
-      (preview) => guests.replaceChildren(...guestList(preview)),
-      (error) => {
-        const message = t("power.failed", { message: messageOf(error) });
-        guests.replaceChildren(h("p", { class: "notice" }, message));
-      },
-    );
     const panel = t(action === "reboot" ? "power.panel_reboot" : "power.panel_shutdown");
-    const { form } = taskForm(
+    const { form, button } = taskForm(
       [guests, ...(node.hosts_panel ? [h("p", { class: "notice" }, panel)] : [])],
       t(action === "reboot" ? "nodes.reboot" : "nodes.shutdown"),
       async () => {
@@ -28,6 +21,17 @@ export function confirmPower(node: PveNode, action: "shutdown" | "reboot"): void
       [cancelButton(close)],
       "danger",
     );
+    // Nobody should confirm before reading what will stop.
+    button.disabled = true;
+    void call<ShutdownPreview>("GET", `/nodes/${node.id}/shutdown-preview`).then(
+      (preview) => guests.replaceChildren(...guestList(preview)),
+      (error) => {
+        const message = t("power.failed", { message: messageOf(error) });
+        guests.replaceChildren(h("p", { class: "notice" }, message));
+      },
+    ).finally(() => {
+      button.disabled = false;
+    });
     return [form];
   });
 }

@@ -6,6 +6,7 @@ export interface Submit {
   /** Shows an error above the buttons, or clears it. */
   fail: (message: string | null) => void;
   form: HTMLFormElement;
+  button: HTMLButtonElement;
 }
 
 /** A form that runs one task at a time and shows its error. */
@@ -45,16 +46,33 @@ export function taskForm(
     alert,
     h("div", { class: "buttons" }, ...extra, button),
   );
-  return { fail, form };
+  return { fail, form, button };
 }
 
 /** Opens a dialog. It removes itself from the page when it closes. */
 export function openDialog(title: string, build: (close: () => void) => HTMLElement[]): void {
+  const opener = document.activeElement?.getAttribute("data-focus");
   const heading = h("h2", { id: "dialog-title" }, title);
-  const dialog = h("dialog", { "aria-labelledby": "dialog-title", onclose: () => dialog.remove() });
+  const dialog = h("dialog", { "aria-labelledby": "dialog-title", onclose: closed });
+  function closed() {
+    dialog.remove();
+    if (opener) restoreFocus(opener);
+  }
   dialog.append(heading, ...build(() => dialog.close()));
   document.body.append(dialog);
   dialog.showModal();
+}
+
+/**
+ * Gives the keyboard back its place when the focused control was replaced.
+ * Keys look like "3-edit". Without that control, its card takes the focus.
+ */
+export function restoreFocus(key: string): void {
+  if (document.activeElement && document.activeElement !== document.body) return;
+  for (const candidate of [key, `${key.split("-")[0]}-card`, "add"]) {
+    const element = document.querySelector<HTMLElement>(`[data-focus="${candidate}"]`);
+    if (element) return element.focus();
+  }
 }
 
 export function cancelButton(close: () => void, label = t("app.cancel")): HTMLElement {

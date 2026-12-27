@@ -117,5 +117,5 @@ pveum role delete Rookery
 | --- | --- |
 | The service does not start and the log shows `status=226/NAMESPACE` | Nesting is not enabled in the container |
 | A node cannot be added because it is in a cluster | Rookery manages only independent nodes |
-| "The token lacks a permission" | The fifth command of step 4 is missing: the token needs the role too |
+| "The token needs the Sys.Audit privilege on /" | The fifth command of step 4 is missing: the token needs the role too |
 | A node does not power on | See step 6. Check also that the container is on the node's network |

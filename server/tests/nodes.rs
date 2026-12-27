@@ -186,7 +186,15 @@ async fn new_host_needs_new_fingerprint() {
     );
     assert!(new.requests().is_empty());
 
-    // The saved secret goes on working with the new address.
+    // The saved secret never goes to another address.
+    let (status, body) = admin.send(Method::PUT, &url, input.clone()).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (422, &json!("secret_required"))
+    );
+    assert!(new.requests().is_empty());
+
+    input["token_secret"] = json!(SECRET);
     let (status, body) = admin.send(Method::PUT, &url, input).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(
