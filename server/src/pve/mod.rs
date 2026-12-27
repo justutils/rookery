@@ -1,0 +1,53 @@
+//! The part of the Proxmox VE API that Rookery uses.
+
+mod client;
+mod fingerprint;
+mod types;
+
+pub use client::{NodeCommand, PveClient};
+pub use fingerprint::read_fingerprint;
+pub use types::{Guest, GuestKind, NodeStatus, Permissions, Version};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    pub host: String,
+    pub port: u16,
+}
+
+impl Endpoint {
+    fn url(&self) -> String {
+        if self.host.contains(':') {
+            format!("https://[{}]:{}", self.host, self.port)
+        } else {
+            format!("https://{}:{}", self.host, self.port)
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Token {
+    pub id: String,
+    pub secret: String,
+}
+
+impl std::fmt::Debug for Token {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Token({}, ***)", self.id)
+    }
+}
+
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum PveError {
+    #[error("The node does not answer: {0}")]
+    Unreachable(String),
+    #[error("The certificate of the node changed. Its fingerprint is now {found}")]
+    FingerprintMismatch { found: String },
+    #[error("Proxmox does not accept the token")]
+    Unauthorized,
+    #[error("{0}")]
+    Forbidden(String),
+    #[error("Proxmox answered {status}: {message}")]
+    Api { status: u16, message: String },
+    #[error("Unexpected answer from the node: {0}")]
+    Invalid(String),
+}

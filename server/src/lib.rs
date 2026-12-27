@@ -3,6 +3,7 @@ pub mod auth;
 pub mod clock;
 pub mod config;
 pub mod db;
+pub mod pve;
 pub mod secrets;
 mod tls;
 

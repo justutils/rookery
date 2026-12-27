@@ -1,0 +1,17 @@
+{
+    "/": {
+        "Sys.Audit": 1,
+        "Sys.PowerMgmt": 1,
+        "VM.Audit": 1
+    },
+    "/nodes": {
+        "Sys.Audit": 1,
+        "Sys.PowerMgmt": 1,
+        "VM.Audit": 1
+    },
+    "/vms": {
+        "Sys.Audit": 1,
+        "Sys.PowerMgmt": 1,
+        "VM.Audit": 1
+    }
+}

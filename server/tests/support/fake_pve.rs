@@ -1,0 +1,234 @@
+//! A small server that answers like the API of a Proxmox VE node.
+
+use std::collections::HashMap;
+use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Bytes, to_bytes};
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum_server::Handle;
+use axum_server::tls_rustls::RustlsConfig;
+use hyper::ext::ReasonPhrase;
+use rookery::pve::{Endpoint, Token};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+pub const SECRET: &str = "11111111-2222-3333-4444-555555555555";
+
+#[derive(Clone, Debug)]
+pub struct Recorded {
+    pub method: String,
+    pub path: String,
+    pub authorization: String,
+    pub body: String,
+}
+
+struct Answer {
+    status: u16,
+    /// The data, or the reason when `status` is an error.
+    data: Value,
+    delay: Duration,
+}
+
+#[derive(Default)]
+struct Shared {
+    answers: HashMap<(String, String), Answer>,
+    requests: Vec<Recorded>,
+}
+
+pub struct FakePve {
+    address: SocketAddr,
+    certificate: (Vec<u8>, Vec<u8>),
+    shared: Arc<Mutex<Shared>>,
+    handle: Handle<SocketAddr>,
+}
+
+impl FakePve {
+    /// A standalone node called node-a, with version 9.1 and every permission.
+    pub async fn start() -> FakePve {
+        Self::start_on(0).await
+    }
+
+    pub async fn start_on(port: u16) -> FakePve {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+        let mut fake = FakePve {
+            address: listener.local_addr().unwrap(),
+            certificate: new_certificate(),
+            shared: Arc::default(),
+            handle: Handle::new(),
+        };
+        for (path, text) in [
+            ("/version", include_str!("../fixtures/pve/version.json")),
+            (
+                "/cluster/status",
+                include_str!("../fixtures/pve/cluster-status.json"),
+            ),
+            (
+                "/access/permissions",
+                include_str!("../fixtures/pve/permissions.json"),
+            ),
+            (
+                "/nodes/node-a/status",
+                include_str!("../fixtures/pve/node-status.json"),
+            ),
+            (
+                "/nodes/node-a/qemu",
+                include_str!("../fixtures/pve/qemu.json"),
+            ),
+            (
+                "/nodes/node-a/lxc",
+                include_str!("../fixtures/pve/lxc.json"),
+            ),
+        ] {
+            fake.respond("GET", path, 200, serde_json::from_str(text).unwrap());
+        }
+        fake.respond("POST", "/nodes/node-a/status", 200, Value::Null);
+        fake.listen(listener).await;
+        fake
+    }
+
+    async fn listen(&mut self, listener: TcpListener) {
+        listener.set_nonblocking(true).unwrap();
+        let (cert, key) = self.certificate.clone();
+        let tls = RustlsConfig::from_der(vec![cert], key).await.unwrap();
+        let app = Router::new()
+            .fallback(answer)
+            .with_state(self.shared.clone());
+        self.handle = Handle::new();
+        let server = axum_server::from_tcp_rustls(listener, tls)
+            .unwrap()
+            .handle(self.handle.clone());
+        tokio::spawn(async move { server.serve(app.into_make_service()).await });
+    }
+
+    pub fn endpoint(&self) -> Endpoint {
+        Endpoint {
+            host: self.address.ip().to_string(),
+            port: self.address.port(),
+        }
+    }
+
+    pub fn fingerprint(&self) -> String {
+        let digest = hex::encode_upper(Sha256::digest(&self.certificate.0));
+        let pairs: Vec<_> = digest
+            .as_bytes()
+            .chunks(2)
+            .map(|pair| str::from_utf8(pair).unwrap())
+            .collect();
+        pairs.join(":")
+    }
+
+    pub fn token() -> Token {
+        Token {
+            id: "user@pve!panel".to_owned(),
+            secret: SECRET.to_owned(),
+        }
+    }
+
+    pub fn respond(&self, method: &str, path: &str, status: u16, data: Value) {
+        self.respond_after(Duration::ZERO, method, path, status, data);
+    }
+
+    pub fn respond_after(
+        &self,
+        delay: Duration,
+        method: &str,
+        path: &str,
+        status: u16,
+        data: Value,
+    ) {
+        let key = (method.to_owned(), path.to_owned());
+        let answer = Answer {
+            status,
+            data,
+            delay,
+        };
+        self.shared.lock().unwrap().answers.insert(key, answer);
+    }
+
+    /// Makes every known GET fail with `status`.
+    pub fn fail_all(&self, status: u16, reason: &str) {
+        for ((method, _), answer) in &mut self.shared.lock().unwrap().answers {
+            if method == "GET" {
+                answer.status = status;
+                answer.data = json!(reason);
+            }
+        }
+    }
+
+    pub fn requests(&self) -> Vec<Recorded> {
+        self.shared.lock().unwrap().requests.clone()
+    }
+
+    pub fn forget_requests(&self) {
+        self.shared.lock().unwrap().requests.clear();
+    }
+
+    /// Closes the port, as when the node is powered off.
+    pub fn stop(&self) {
+        self.handle.shutdown();
+    }
+
+    /// Opens the same port again, with the same certificate and answers.
+    pub async fn resume(&mut self) {
+        for _ in 0..100 {
+            if let Ok(listener) = TcpListener::bind(self.address) {
+                return self.listen(listener).await;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the port is still in use");
+    }
+
+    pub fn change_certificate(&mut self) {
+        self.certificate = new_certificate();
+    }
+}
+
+fn new_certificate() -> (Vec<u8>, Vec<u8>) {
+    let new = rcgen::generate_simple_self_signed(vec!["node-a".to_owned()]).unwrap();
+    (new.cert.der().to_vec(), new.signing_key.serialize_der())
+}
+
+async fn answer(State(shared): State<Arc<Mutex<Shared>>>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let body: Bytes = to_bytes(body, usize::MAX).await.unwrap();
+    let method = parts.method.to_string();
+    let path = parts.uri.path().strip_prefix("/api2/json").unwrap_or("?");
+    let found = {
+        let mut shared = shared.lock().unwrap();
+        shared.requests.push(Recorded {
+            method: method.clone(),
+            path: path.to_owned(),
+            authorization: parts
+                .headers
+                .get("authorization")
+                .map(|value| value.to_str().unwrap().to_owned())
+                .unwrap_or_default(),
+            body: String::from_utf8(body.to_vec()).unwrap(),
+        });
+        shared
+            .answers
+            .get(&(method, path.to_owned()))
+            .map(|answer| (answer.status, answer.data.clone(), answer.delay))
+    };
+    let Some((status, data, delay)) = found else {
+        return StatusCode::NOT_IMPLEMENTED.into_response();
+    };
+    tokio::time::sleep(delay).await;
+    let status_code = StatusCode::from_u16(status).unwrap();
+    if status == 200 {
+        return axum::Json(json!({ "data": data })).into_response();
+    }
+    // Proxmox puts the reason in the status line, not in the body.
+    let reason = data.as_str().unwrap_or("error").to_owned();
+    let mut response = (status_code, axum::Json(json!({ "data": null }))).into_response();
+    response
+        .extensions_mut()
+        .insert(ReasonPhrase::try_from(reason).unwrap());
+    response
+}

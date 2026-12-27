@@ -1,0 +1,12 @@
+[
+    {
+        "type": "node",
+        "id": "node/node-a",
+        "name": "node-a",
+        "ip": "192.0.2.10",
+        "local": 1,
+        "online": 1,
+        "nodeid": 0,
+        "level": ""
+    }
+]

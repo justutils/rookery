@@ -1,0 +1,19 @@
+[
+    {
+        "vmid": 101,
+        "name": "guest-101",
+        "status": "running",
+        "uptime": 500
+    },
+    {
+        "vmid": 103,
+        "name": "guest-103",
+        "status": "stopped"
+    },
+    {
+        "vmid": 900,
+        "name": "guest-900",
+        "status": "running",
+        "template": 1
+    }
+]

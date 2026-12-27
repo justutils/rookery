@@ -1,0 +1,14 @@
+[
+    {
+        "vmid": "102",
+        "name": "guest-102",
+        "status": "running",
+        "type": "lxc"
+    },
+    {
+        "vmid": 104,
+        "name": "guest-104",
+        "status": "stopped",
+        "type": "lxc"
+    }
+]

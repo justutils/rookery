@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod fake_pve;
+
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::Path;
 use std::sync::Arc;

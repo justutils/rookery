@@ -1,0 +1,15 @@
+{
+    "uptime": 1036800,
+    "pveversion": "pve-manager/9.1.2/redacted",
+    "loadavg": [
+        "0.10",
+        "0.20",
+        "0.30"
+    ],
+    "cpu": 0.05,
+    "memory": {
+        "total": 8000000000,
+        "used": 2100000000,
+        "free": 5900000000
+    }
+}
