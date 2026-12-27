@@ -91,7 +91,7 @@ The first page shows every node until you change it. Choose **Edit** to add, mov
 
 Charts, tasks and logs are read only while someone looks at them. When a privilege is missing, the widget names it and shows the command to add it.
 
-- **A node that is off** keeps its last values, in grey and with their time. Rookery saves them every 10 minutes and when it stops.
+- **A node that is off** keeps its last values, in grey and with their time. Rookery saves them every 10 minutes, and as soon as the node stops answering.
 - **Totals** add up only the nodes that are on.
 - **Log levels** need Proxmox VE 9.2.4 or newer. Older nodes show all their messages.
 - **Updates** are those that Proxmox found at its last daily check. Rookery does not start a check and installs nothing. Proxmox does not tell which updates are for security, so Rookery does not either. For their security notes, see the node's **Updates** page in Proxmox and the [Debian security tracker](https://security-tracker.debian.org/).
