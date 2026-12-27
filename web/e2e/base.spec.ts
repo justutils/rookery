@@ -233,6 +233,48 @@ test("shutdown waits for the list of guests", async ({ page }) => {
   await expect(confirm).toBeEnabled();
 });
 
+test("many tabs do not block each other", async ({ page, context }) => {
+  await setUp(page);
+  for (let i = 0; i < 7; i++) {
+    const tab = await context.newPage();
+    await tab.goto(info.url);
+    await expect(tab.getByText("No servers yet")).toBeVisible();
+  }
+  await add(page, 0, "node-a");
+  await expect(card(page, "node-a").getByText("on", { exact: true })).toBeVisible();
+});
+
+test("a failed logout is shown", async ({ page }) => {
+  await setUp(page);
+  await page.route("**/api/logout", (route) => route.abort());
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "You are still logged in" })).toBeVisible();
+  await page.unroute("**/api/logout");
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page.getByRole("heading", { name: "Log in" })).toBeVisible();
+});
+
+test("only a visible page keeps the session", async ({ page }) => {
+  await page.clock.install();
+  await setUp(page);
+  let checks = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/session")) checks++;
+  });
+  const show = (state: string) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", { value, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, state);
+  await show("hidden");
+  await page.clock.fastForward(2 * 3_600_000);
+  expect(checks).toBe(0);
+  await show("visible");
+  await expect.poll(() => checks).toBe(1);
+  await page.clock.fastForward(3_600_000);
+  await expect.poll(() => checks).toBeGreaterThan(1);
+});
+
 test("works on a phone", async ({ browser }) => {
   const context = await browser.newContext({
     ignoreHTTPSErrors: true, locale: "it-IT", viewport: { width: 360, height: 740 },

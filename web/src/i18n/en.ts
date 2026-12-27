@@ -1,5 +1,6 @@
 export const en = {
   "app.logout": "Log out",
+  "app.logout_failed": "You are still logged in. {message}",
   "app.offline": "Connection to Rookery lost. The data below may be old. Reconnecting…",
   "app.password": "Password",
   "app.cancel": "Cancel",

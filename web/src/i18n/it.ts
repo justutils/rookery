@@ -2,6 +2,7 @@ import type { Key } from "./en.ts";
 
 export const it: Record<Key, string> = {
   "app.logout": "Esci",
+  "app.logout_failed": "Sei ancora collegato. {message}",
   "app.offline": "Connessione a Rookery persa. I dati qui sotto possono essere vecchi. Riconnessione…",
   "app.password": "Password",
   "app.cancel": "Annulla",

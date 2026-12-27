@@ -96,6 +96,7 @@ main { max-width: 72rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
   border: 1px dashed var(--soft); border-radius: 12px;
 }
 
+main > .alert { margin-bottom: 1rem; }
 .door { max-width: 27rem; padding-top: min(18vh, 9rem); display: grid; gap: 1rem; }
 form, dialog > div { display: grid; gap: 1.1rem; }
 .field { display: grid; gap: 0.3rem; }

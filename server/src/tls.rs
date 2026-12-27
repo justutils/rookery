@@ -25,7 +25,8 @@ pub async fn server_config(state: &AppState) -> Result<Arc<ServerConfig>> {
         .with_no_client_auth()
         .with_single_cert(chain, key)
         .context("the HTTPS certificate cannot be used")?;
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    // With HTTP/1.1 alone, six open tabs use every connection that a browser allows.
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(Arc::new(config))
 }
 

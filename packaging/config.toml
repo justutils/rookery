@@ -4,9 +4,6 @@
 # Address and port of the console.
 listen = "0.0.0.0:8443"
 
-# The database, the encryption key and the generated certificate.
-data_dir = "/var/lib/rookery"
-
 # Your own certificate, in place of the generated one. Set both or neither.
 # The user "rookery" must be able to read the files.
 # tls_cert = "/etc/rookery/cert.pem"

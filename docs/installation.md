@@ -85,6 +85,30 @@ The file is `/etc/rookery/config.toml`. It sets the address, the port and your o
 systemctl restart rookery
 ```
 
+### Another data folder
+
+Rookery keeps its data in `/var/lib/rookery`, and the service cannot write anywhere else. To use another folder, for example `/srv/rookery`:
+
+1. Stop the service and copy the data:
+
+   ```sh
+   systemctl stop rookery
+   install -d -o rookery -g rookery -m 700 /srv/rookery
+   cp -a /var/lib/rookery/. /srv/rookery/
+   ```
+
+2. Add `data_dir = "/srv/rookery"` to `/etc/rookery/config.toml`.
+3. Run `systemctl edit rookery` and add:
+
+   ```ini
+   [Service]
+   ReadWritePaths=/srv/rookery
+   ```
+
+4. Run `systemctl start rookery`.
+
+Folders under `/home` and `/root` do not work. `apt purge` does not delete this folder.
+
 ### Update
 
 Install the new package as in step 2. Configuration and data stay.

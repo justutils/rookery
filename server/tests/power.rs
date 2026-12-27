@@ -237,3 +237,20 @@ async fn unknown_node_is_not_found() {
     }
     assert_eq!(admin.get("/api/nodes/7/shutdown-preview").await.0, 404);
 }
+
+#[tokio::test]
+async fn a_closed_page_does_not_lose_the_shutdown() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake, |_| ()).await;
+    let slow = Duration::from_millis(300);
+    fake.respond_after(slow, "POST", STATUS, 200, Value::Null);
+
+    let request = admin
+        .request(Method::POST, &format!("/api/nodes/{id}/shutdown"))
+        .send();
+    let answer = tokio::time::timeout(Duration::from_millis(100), request).await;
+    assert!(answer.is_err(), "the page left before the answer");
+
+    admin.wait_for(id, |entry| state(entry) == "stopping").await;
+}

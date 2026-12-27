@@ -26,15 +26,25 @@ async function start(): Promise<void> {
   if (!session.authenticated) return enter(loginPage(start));
   setCsrf(session.csrf!);
   const page = nodesPage(async () => {
-    await call("POST", "/logout").catch(() => {});
-    await start();
+    await call("POST", "/logout");
+    enter(loginPage(start));
   });
   enter(page.element);
-  live = follow(page.show, page.setConnected, async () => {
-    const current = await call<Session>("GET", "/session");
-    if (!current.authenticated) await start();
-  });
+  live = follow(page.show, page.setConnected, renewSession);
 }
+
+/** Asking for the session also renews it. */
+async function renewSession(): Promise<void> {
+  const session = await call<Session>("GET", "/session");
+  if (!session.authenticated) await start();
+}
+
+// A page on a wall display stays logged in. A forgotten tab in the background does not.
+function renewIfVisible(): void {
+  if (live && document.visibilityState === "visible") renewSession().catch(() => {});
+}
+setInterval(renewIfVisible, 3_600_000);
+document.addEventListener("visibilitychange", renewIfVisible);
 
 document.documentElement.lang = language;
 whenLoggedOut(() => enter(loginPage(start)));

@@ -56,6 +56,21 @@ health || fail "the service does not answer after an upgrade"
 
 inside systemctl show rookery -p MemoryCurrent
 
+# The guide's steps for another data folder.
+inside sh -ec '
+    systemctl stop rookery
+    install -d -o rookery -g rookery -m 700 /srv/rookery
+    cp -a /var/lib/rookery/. /srv/rookery/
+    echo "data_dir = \"/srv/rookery\"" >> /etc/rookery/config.toml
+    mkdir -p /etc/systemd/system/rookery.service.d
+    printf "[Service]\nReadWritePaths=/srv/rookery\n" > /etc/systemd/system/rookery.service.d/override.conf
+    systemctl daemon-reload
+    rm /var/lib/rookery/rookery.db
+    systemctl start rookery'
+health || fail "the service does not answer with another data folder"
+inside test ! -e /var/lib/rookery/rookery.db || fail "the service ignores the other data folder"
+inside cp -a /srv/rookery/rookery.db /var/lib/rookery/
+
 inside dpkg -r rookery >/dev/null
 inside test -f /var/lib/rookery/rookery.db || fail "removing the package deleted the data"
 inside dpkg -P rookery >/dev/null

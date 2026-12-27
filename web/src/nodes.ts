@@ -20,8 +20,18 @@ interface Card {
   startedAt: number | null;
 }
 
-export function nodesPage(logout: () => void): NodesPage {
+export function nodesPage(logout: () => Promise<void>): NodesPage {
   const offline = h("p", { class: "offline", role: "status", hidden: true }, t("app.offline"));
+  const failure = h("p", { class: "alert", role: "alert", hidden: true });
+  const tryLogout = async () => {
+    failure.hidden = true;
+    try {
+      await logout();
+    } catch (error) {
+      failure.textContent = t("app.logout_failed", { message: messageOf(error) });
+      failure.hidden = false;
+    }
+  };
   const list = h("div", { class: "cards" });
   const cards = new Map<number, Card>();
   const add = () => h("button", { class: "primary", "data-focus": "add", onclick: addNode }, t("nodes.add"));
@@ -66,10 +76,10 @@ export function nodesPage(logout: () => void): NodesPage {
       "header",
       { class: "bar" },
       h("span", { class: "brand" }, h("img", { src: "/rookery.svg", alt: "", width: 28, height: 28 }), "Rookery"),
-      h("button", { class: "quiet", onclick: logout }, t("app.logout")),
+      h("button", { class: "quiet", onclick: tryLogout }, t("app.logout")),
     ),
     offline,
-    h("main", {}, h("div", { class: "title" }, h("h1", {}, t("nodes.title")), add()), list),
+    h("main", {}, failure, h("div", { class: "title" }, h("h1", {}, t("nodes.title")), add()), list),
   );
   return {
     element,

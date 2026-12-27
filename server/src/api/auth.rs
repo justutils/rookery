@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use axum::Json;
 use axum::extract::{ConnectInfo, FromRequestParts, State};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,7 +32,7 @@ impl FromRequestParts<AppState> for Admin {
                 ApiError::new(StatusCode::UNAUTHORIZED, "login_required", "Log in first")
             })?;
         if parts.method != Method::GET && parts.method != Method::HEAD {
-            same_origin(&parts.headers)?;
+            same_origin(&parts.uri, &parts.headers)?;
             let csrf = parts.headers.get("x-csrf-token");
             if csrf.is_none_or(|value| value.as_bytes() != session.csrf.as_bytes()) {
                 return Err(ApiError::new(
@@ -68,10 +68,11 @@ pub struct Setup {
 pub async fn setup(
     State(state): State<AppState>,
     ConnectInfo(client): ConnectInfo<SocketAddr>,
+    uri: Uri,
     headers: HeaderMap,
     Body(body): Body<Setup>,
 ) -> Result<Response, ApiError> {
-    same_origin(&headers)?;
+    same_origin(&uri, &headers)?;
     let already_done = || {
         ApiError::new(
             StatusCode::CONFLICT,
@@ -117,10 +118,11 @@ pub struct Login {
 pub async fn login(
     State(state): State<AppState>,
     ConnectInfo(client): ConnectInfo<SocketAddr>,
+    uri: Uri,
     headers: HeaderMap,
     Body(body): Body<Login>,
 ) -> Result<Response, ApiError> {
-    same_origin(&headers)?;
+    same_origin(&uri, &headers)?;
     begin_attempt(&state, client)?;
     if !state.auth.is_password(&state.db, body.password).await? {
         tracing::warn!("failed login from {}", client.ip());
@@ -170,10 +172,12 @@ async fn current_session(
     }
 }
 
-fn same_origin(headers: &HeaderMap) -> Result<(), ApiError> {
+fn same_origin(uri: &Uri, headers: &HeaderMap) -> Result<(), ApiError> {
     let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
     let origin = text(header::ORIGIN).and_then(|origin| origin.strip_prefix("https://"));
-    if origin.is_some() && origin == text(header::HOST) {
+    // HTTP/2 sends the host as part of the address, HTTP/1.1 in a header.
+    let host = uri.authority().map(|host| host.as_str());
+    if origin.is_some() && origin == host.or_else(|| text(header::HOST)) {
         return Ok(());
     }
     Err(ApiError::new(

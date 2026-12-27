@@ -22,6 +22,36 @@ async fn serves_https() {
 }
 
 #[tokio::test]
+async fn both_http_versions_check_the_origin() {
+    use reqwest::Version;
+
+    let server = TestServer::start().await;
+    let old = reqwest::Client::builder()
+        .no_proxy()
+        .http1_only()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+    for (client, version) in [(&server.http, Version::HTTP_2), (&old, Version::HTTP_11)] {
+        for (origin, code) in [
+            (server.origin(), "wrong_code"),
+            ("https://evil.example".to_owned(), "wrong_origin"),
+        ] {
+            let response = client
+                .post(server.url("/api/setup"))
+                .header("origin", origin)
+                .json(&serde_json::json!({ "code": "x", "password": support::PASSWORD }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.version(), version);
+            let body: serde_json::Value = response.json().await.unwrap();
+            assert_eq!(body["error"]["code"], code, "{version:?}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn unknown_api_path_is_not_the_page() {
     let server = TestServer::start().await;
     let response = server.get("/api/nothing").await;

@@ -15,24 +15,33 @@ use crate::state::Event;
 type Accepted = Result<(StatusCode, Json<NodeView>), ApiError>;
 
 pub async fn start(_: Admin, State(state): State<AppState>, Path(id): Path<i64>) -> Accepted {
-    let acting = act(&state, id).await?;
-    let view = power::start(&state, acting).await?;
-    tracing::info!("server {id}: power-on requested");
-    accepted(view)
+    to_the_end(async move {
+        let acting = act(&state, id).await?;
+        let view = power::start(&state, acting).await?;
+        tracing::info!("server {id}: power-on requested");
+        accepted(view)
+    })
+    .await
 }
 
 pub async fn shutdown(_: Admin, State(state): State<AppState>, Path(id): Path<i64>) -> Accepted {
-    let acting = act(&state, id).await?;
-    let view = power::stop(&state, acting, NodeCommand::Shutdown).await?;
-    tracing::info!("server {id}: shutdown requested");
-    accepted(view)
+    to_the_end(async move {
+        let acting = act(&state, id).await?;
+        let view = power::stop(&state, acting, NodeCommand::Shutdown).await?;
+        tracing::info!("server {id}: shutdown requested");
+        accepted(view)
+    })
+    .await
 }
 
 pub async fn reboot(_: Admin, State(state): State<AppState>, Path(id): Path<i64>) -> Accepted {
-    let acting = act(&state, id).await?;
-    let view = power::stop(&state, acting, NodeCommand::Reboot).await?;
-    tracing::info!("server {id}: reboot requested");
-    accepted(view)
+    to_the_end(async move {
+        let acting = act(&state, id).await?;
+        let view = power::stop(&state, acting, NodeCommand::Reboot).await?;
+        tracing::info!("server {id}: reboot requested");
+        accepted(view)
+    })
+    .await
 }
 
 pub async fn dismiss(_: Admin, State(state): State<AppState>, Path(id): Path<i64>) -> Accepted {
@@ -66,6 +75,12 @@ pub async fn preview(
         running,
         hosts_panel: node.hosts_panel,
     }))
+}
+
+/// Goes on when the page closes. Otherwise Proxmox could obey a command that Rookery forgot.
+async fn to_the_end(action: impl Future<Output = Accepted> + Send + 'static) -> Accepted {
+    let result = tokio::spawn(action).await;
+    result.map_err(|error| anyhow::Error::from(error).context("a power action stopped"))?
 }
 
 async fn act(state: &AppState, id: i64) -> Result<Acting, ApiError> {
