@@ -1,0 +1,308 @@
+# Rookery: design
+
+Date: 2026-12-23. Status: approved on 2026-12-27.
+
+## Why
+
+Rookery is for people who manage several independent Proxmox VE nodes that are not joined in a cluster: in an office, a lab, different sites or at home. Some nodes are always on, others are powered on only when needed. A cluster is often a poor fit there: with few nodes, the ones that are off cost the cluster its quorum.
+
+Proxmox Datacenter Manager 1.2 connects separate servers, but it does not create VMs and containers. Its widgets cannot be bound to a single node. A server that is off on purpose shows as unreachable.
+
+People need one place to see and manage everything, including nodes that are not always on. The project is open source.
+
+## Goals
+
+1. Manage N Proxmox servers: add, edit and remove them from the console.
+2. A dashboard of widgets. Each widget covers one node or all of them.
+3. Decide per server whether being off is an error.
+4. Power servers on and off.
+5. Create and manage VMs and containers.
+6. Read logs.
+7. See and install updates for nodes, VMs and containers.
+8. Stay light.
+
+## Non-goals
+
+- Proxmox clusters, Ceph, SDN, firewall, storage management, Proxmox users. A link opens the node's own interface for those.
+- Proxmox Backup Server.
+- Several users with different permissions. There is one administrator.
+- Configuration inside guests, apart from updates. That stays with tools such as Ansible.
+- Backups, for now.
+- External notifications. In the first version, errors show only in the console.
+
+## What would make it fail
+
+- Becoming a copy of the Proxmox interface.
+- Reporting a server that is off on purpose as broken.
+- Showing old data as if it were current.
+- Letting a token leave the server.
+
+## Constraints
+
+- Runs in an unprivileged Debian LXC container on an always-on server, which may have few resources.
+- Memory target: under 64 MB idle with two nodes connected. Measured from the cgroup, not with `free`.
+- Used on a local network or VPN. Never exposed to the internet.
+- Minimum supported version: Proxmox VE 9.1.
+- The repository is public. No real IP addresses, server names, MAC addresses or tokens in code, examples or tests.
+- All documentation is in English. The interface is in English and Italian.
+
+## Approaches considered
+
+| Approach | For | Against |
+|---|---|---|
+| **Rust server, TypeScript interface** | One executable, low memory, same languages as Forktail | Slow builds |
+| Go server, TypeScript interface | One executable, fast builds | One more language to maintain, slightly more memory |
+| Desktop app | No server to install | No phone access, no monitoring while the computer is off |
+| Fork of Proxmox Datacenter Manager | Console, snapshots and migration already there | About 130,000 lines, a Rust browser interface, no guest creation, every release to merge |
+
+**Chosen:** our own version, with a Rust server and a TypeScript interface.
+
+Proxmox Datacenter Manager stays a reference for the console, certificate fingerprints and migration between nodes. Any copied code credits its origin. Proxmox's `pve-api-types` library does not cover guest creation and is not on crates.io, so Rookery has a small client with only the calls it uses.
+
+License: AGPL-3.0-or-later.
+
+## Structure
+
+```
+browser  <->  Rookery  <->  API of each Proxmox node, port 8006
+                 |
+              SQLite
+```
+
+- One executable with the web pages embedded.
+- The browser talks only to Rookery. Tokens never reach the browser.
+- Each node has its own poller. A slow or stopped node does not delay the others.
+- The browser receives updates in real time.
+
+## Proxmox servers
+
+Each server stores: display name, address, port, certificate fingerprint, API token, mode, and the MAC and broadcast addresses used to wake it.
+
+**Add.** Rookery reads the certificate fingerprint and shows it. The user confirms it. Rookery then tests the token, lists missing permissions and saves.
+
+**Edit.** Changing the address or fingerprint needs a new confirmation of the fingerprint.
+
+**Remove.** Asks for confirmation. Removes the server and its widgets from Rookery. Changes nothing on Proxmox and reminds the user to revoke the token.
+
+If an address belongs to a cluster, Rookery refuses it and says why. Only standalone nodes are supported.
+
+### Status
+
+| Mode | Reachable | Unreachable |
+|---|---|---|
+| Always on | Green, "on" | Red, "error" |
+| On demand | Green, "on" | Grey, "off" |
+
+- One poll every 10 seconds. After 3 failed polls in a row the node counts as unreachable.
+- If the node answers but the token or certificate is not valid, it is always an error, in both modes.
+- An always-on server that was shut down from Rookery turns grey and reads "stopped by you". The normal rule returns as soon as it answers again. This intent is saved, so it survives a restart of Rookery.
+- While a requested power-on or shutdown is running, the status is "starting" or "stopping".
+- Power-on: if the node does not answer within 5 minutes it is an error, in both modes. The error clears on a retry, with a "dismiss" button, or by itself when the node answers. Shutdown: same limit, with a warning if the node still answers.
+
+### Power on and off
+
+- **Power on:** Rookery sends a Wake-on-LAN packet. The Proxmox API does this only between nodes of the same cluster, so it does not help here. The Rookery container must be on the same local network as the servers. This is the only supported method: no smart plugs or IPMI. Without a MAC address the power-on button is not shown.
+- **Shutdown and reboot:** through the node's API, after confirmation. The confirmation lists the running VMs and containers.
+- **The server that hosts Rookery:** the configuration says which node it is. The confirmation warns that Rookery will stop too and will not be able to power anything back on.
+
+## Dashboard
+
+- One dashboard with a free grid. Widgets can be added, moved, resized in width and height, renamed and removed.
+- The layout is stored on the server and is the same on every device. On phones, widgets stack in one column in the same order.
+- Each widget has a scope: **one node** or **all**. With "all", the user picks a total or one value per node.
+
+| Widget | Content |
+|---|---|
+| Node status | Status, uptime, power buttons |
+| CPU | Current value and chart |
+| RAM | Current value and chart |
+| Disk | Used space per storage |
+| Network | Traffic in and out |
+| VMs and containers | List with status and quick actions |
+| Updates | Pending packages and required reboots, per node and per guest |
+| Recent tasks | Latest tasks, with failures highlighted |
+
+Charts use the history Proxmox already keeps. Rookery stores no metrics of its own.
+
+**Totals** add up only the nodes that are on, and say so: "1 of 2 nodes". Total CPU is weighted by core count.
+
+**Stopped node.** The widget turns grey and reads "off". Below it, the last value stays in small text with its time. That value is stored in the database, so it survives a restart of Rookery.
+
+```
++-- RAM: node-a --------+  +-- RAM: node-b --------+
+|  2.1 / 8.0 GB         |  |  off                  |
+|  ▁▂▂▃▂▂▃▃▂            |  |  last: 31 GB, 22:14   |
++-----------------------+  +-----------------------+
+```
+
+## VMs and containers
+
+One list, filtered by node, type, status, name and tag. Guests of a stopped node stay visible in grey.
+
+First version:
+
+- **Power:** start, clean shutdown, forced stop, reboot.
+- **Start on a stopped node:** Rookery powers the node on, waits for its API, then starts the guest. It shows every step. The same 5-minute limit applies. Before starting, it checks that the guest has not already started by itself.
+- **Console:** a terminal for containers, a graphical console for VMs. Rookery relays the connection.
+- **Configuration:** name, CPU, RAM, swap, start at boot, notes, tags. Disks: add and grow. Network: bridge, VLAN, container address. If a change applies only after a restart, Rookery says so.
+- **Snapshots:** create, roll back, delete.
+- **Deletion:** only when the guest is stopped. The user retypes its name.
+- **Network services:** "DNS" and "DHCP" labels, set by hand. From stage 5 they are also detected.
+- **Create a container:** from a template already on the node. Name, a suggested and editable ID, password or SSH key, storage, disk, CPU, RAM, network, start at boot, nesting.
+- **Create a VM:** from an ISO already on the node, or by cloning an existing template. Name, ID, operating system, storage, disk, CPU, RAM, network, BIOS or UEFI. If the template uses cloud-init, the user also sets user name, SSH key and IP address. They are needed for the first login.
+- **Windows VMs:** guided creation is not in the first version. It needs a TPM and a second ISO with drivers. Existing Windows VMs are managed like any other.
+
+Downloading templates and ISOs stays in the Proxmox interface.
+
+### Privileged containers
+
+They are created from Rookery, using the node's Proxmox password at creation time.
+
+1. The normal form has a "privileged" option, off by default, with an explanation of the risk.
+2. Before creating, Rookery shows a summary and asks for the `root@pam` password of **that** node. If the node uses a second factor, it also asks for the one-time code.
+3. Rookery logs in to Proxmox with it, as the Proxmox interface would, and gets a ticket.
+4. It creates the container and attaches the chosen devices with that ticket. Then it drops the ticket from memory.
+
+Rules:
+
+- Password and ticket exist only in memory. Never in the database, logs or displayed errors.
+- A ticket serves that one creation. Every new privileged container asks for the password again.
+- The node's token keeps minimal permissions, without `Sys.Modify`.
+- After 3 wrong passwords there is a growing delay, counted per node.
+- Attaching devices, for example `/dev/dri`, uses the same confirmation, also on an existing container. So do container features other than nesting.
+- Host folders are not supported. The Proxmox interface does not offer them either.
+- The second factor supports one-time codes. Hardware keys and WebAuthn are not supported: use Proxmox in that case.
+- If the container is created but attaching a device fails, Rookery says so and leaves the container stopped.
+
+Remaining risk: someone who already controls Rookery could read the password while it is typed. A powerful stored token would be exposed all the time.
+
+## Logs
+
+- **Tasks:** a list per node and per guest, with the full text and live updates.
+- **System:** the node's journal, filtered by service and time range.
+- Logs inside guests are not covered. Read them from the console.
+- Logs cannot be read while the node is off. Rookery says so.
+
+## Updates
+
+Nothing updates by itself. Rookery informs, the user decides.
+
+For each machine: number of packages, how many are security updates, a list with current and new versions, whether a reboot is needed, and the time of the last check. Data older than 48 hours is marked as old. If the machine is off, the last data stays in grey.
+
+### Nodes
+
+- **Read:** `GET /nodes/{node}/apt/update`, which needs only `Sys.Audit`. It shows the last list the node downloaded by itself.
+- **Install:** Proxmox reserves this for `root@pam`. It uses the same password confirmation as privileged containers, with the same rules. The Proxmox upgrade terminal opens and the user follows it.
+- Before starting, Rookery lists the running guests. The node never reboots automatically.
+
+### VMs and containers
+
+The Proxmox API does not know the packages inside guests, and it has no command to run programs in containers. Rookery therefore uses a small agent script inside the guest, the same for VMs and containers.
+
+- **Install the agent:** Rookery shows a command to paste into the guest's console, with a single-use code valid for 15 minutes.
+- **Communication:** the agent always contacts Rookery, over HTTPS, and checks the fingerprint of its certificate. No open port on the guest.
+- **Identity:** each guest has its own revocable key. It can only report its own data and read its own requests.
+- **What it can do:** two actions, the same for every source. Report updates and install them. It accepts no commands or parameters from Rookery.
+- **Frequency:** a full check every 6 hours, pending requests every minute.
+- **Installing updates:** off by default. It is enabled on the guest when the agent is installed. Rookery alone cannot enable it.
+- **Snapshot before updating:** offered and on by default when the storage allows it. If it fails, the update does not start. Rookery never deletes these snapshots by itself, but it shows them.
+- **Result:** full text and the real outcome. If the guest does not answer within 30 minutes, the outcome is "unknown", not "succeeded".
+- **Changed configuration files:** the existing version is kept and reported.
+- **Supported systems:** Debian and Ubuntu. Others show "not supported", not "up to date". For systems that update themselves, such as Home Assistant OS, the user can save a link on the guest.
+- **Stated limit:** only what a source checks is visible. Rookery lists the active sources of each guest.
+- Without the agent, a guest shows "not checked".
+
+Rejected: SSH access from Rookery. It would give Rookery root on every guest. The VM guest agent does not cover containers.
+
+### Update sources
+
+A guest can have several things to update: system packages and some separately installed applications. Each one is a **source**. Rookery treats them all alike: same row, same button, same snapshot, same outcome.
+
+A source is a small program in the guest with four commands:
+
+| Command | What it does |
+|---|---|
+| `detect` | Says whether the source is present in the guest |
+| `check` | Lists name, installed version, available version, and whether it is a security update |
+| `update` | Installs the updates |
+| `verify` | Checks that everything works after the update |
+
+A source also declares its name and whether `update` is available, so a source can be read-only.
+
+Sources in the first version:
+
+| Source | `detect` | `check` | `update` | `verify` |
+|---|---|---|---|---|
+| `apt` | Debian or Ubuntu system | Pending packages | Package upgrade | No half-installed packages |
+| `pihole` | `pihole` command and `/etc/pihole/versions` exist | The versions file, which Pi-hole refreshes daily | `pihole -up` | Versions read again and equal to the expected ones |
+
+Common rules:
+
+- The outcome is positive only if `verify` succeeds. The exit code of `update` is not enough.
+- If `verify` fails, Rookery highlights it and offers to roll back the snapshot. The rollback is not automatic.
+- Rookery can request only sources the guest has declared, by name. It never sends code or parameters.
+- A guest updates one source at a time.
+- The agent and Rookery talk by IP address, so they work even when DNS is down.
+- Pi-hole in Docker and development builds are read-only.
+
+**Custom sources.** Users can add one by placing a program in `/etc/rookery/sources.d/` inside the guest. It must belong to root. Rookery cannot install it.
+
+### Network services
+
+Some guests provide DNS or DHCP to the whole network. Stopping or updating them has effects beyond the guest, whatever program they use.
+
+- **Detection:** the agent checks whether the guest listens on port 53 (DNS) or UDP 67 (DHCP). It ignores loopback addresses, which serve only the guest itself.
+- **By hand:** the user can set or remove "DNS" and "DHCP" on any guest. This covers guests without the agent. The manual choice wins.
+- **Warning:** "This guest provides DNS to the network. The network may not work during this operation." It appears for updates, shutdown, reboot and snapshot rollback, and when shutting down the node that hosts the guest.
+- **Check:** after an update the agent verifies that the service found before is listening again and, for DNS, that it answers. Otherwise the outcome is negative even if the source is fine.
+
+## Tasks and errors
+
+- Proxmox runs actions asynchronously. Rookery follows each one to the end and shows the real outcome, not only that the request was sent.
+- Every error shows the original Proxmox message.
+- Rookery never repeats an action that changes something by itself.
+- After a restart, Rookery resumes following running tasks.
+- If a configuration was changed elsewhere in the meantime, saving is refused and the page must be reloaded.
+
+## Security
+
+- **Login:** one administrator password, set on first start with a code printed in the service log. Argon2id hash, limited attempts, session in an HttpOnly cookie.
+- **HTTPS:** always on. Rookery creates its own certificate on first start. Another one can be configured.
+- **Proxmox tokens:** a dedicated user and token per node, with separated privileges. Never a `root@pam` token. The `root@pam` password is used only for privileged containers, devices and node updates, and is not stored. The guide lists the commands and permissions.
+- **Stored tokens:** encrypted in the database, with the key in a separate file readable only by the service. This protects a copy of the database alone, not full access to the container.
+- **Node certificates:** checked against the saved fingerprint. If it changes, the node is in error until the user confirms.
+- **Browser requests:** CSRF protection, and origin checks on real-time connections too.
+
+## Distribution
+
+- A Linux x86-64 executable and a Debian package with a systemd service, published as GitHub releases.
+- One data file and one key file. A backup is those two files.
+
+## Verification
+
+- Automated tests of the client against a fake Proxmox server, with recorded responses stripped of personal data.
+- Sample responses are collected at the start of stage 1. A read-only script, run by the maintainer on a node, saves them and strips personal data. The maintainer checks them before publishing.
+- **First technical check:** open a console with only a token. The Proxmox guide says it is not possible, while recent code and Proxmox Datacenter Manager suggest it is. If it fails, console access needs a new decision.
+- Version 9.1 is documented as "untested" until someone tries it on a real node.
+- Tests of the status rules, the totals and the start on a stopped node.
+- A final trial on real nodes with test guests: power on, shutdown, creation and deletion.
+- Wake-on-LAN is tried on a real, fully powered-off server before stage 1 ends.
+
+## Stages
+
+1. **Base:** login, server management, status, power on and off.
+2. **Dashboard:** grid, widgets, last value of stopped nodes, read-only node updates.
+3. **Management:** list, actions, start on a stopped node, logs, snapshots, console.
+4. **Creation:** disk and network changes, creation and deletion, privileged containers.
+5. **Updates:** installation on nodes, agent for VMs and containers, `apt` and `pihole` sources, DNS and DHCP detection.
+
+Together the five stages are the first version. Each one is usable on its own.
+
+**Second version:** moving VMs and containers between nodes without a cluster. Until then, use a manual export and restore.
+
+## Left to the builder
+
+- Rust and interface libraries. Prefer few dependencies, and no interface framework.
+- A library or own code for the grid.
+- Database schema and internal API.
+- Visual design, to be shown to the maintainer before stage 2.
