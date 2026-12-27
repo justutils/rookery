@@ -1,21 +1,25 @@
+use std::collections::BTreeMap;
 use std::error::Error;
+use std::fmt::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
 use hyper::ext::ReasonPhrase;
 use reqwest::header::{AUTHORIZATION, HeaderValue};
-use reqwest::{Client, RequestBuilder, Response, redirect};
+use reqwest::{Client, Method, RequestBuilder, Response, redirect};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::fingerprint::Pin;
 use super::types::{
-    self, ClusterEntry, GuestEntry, JournalRecord, StorageEntry, TaskEntry, VersionEntry,
+    self, AgentAnswer, ClusterEntry, FeatureEntry, GuestEntry, InterfaceEntry, JournalRecord,
+    LineEntry, PendingEntry, SnapshotEntry, StorageEntry, TaskEntry, TaskStatusEntry, VersionEntry,
 };
 use super::{
-    Endpoint, Guest, GuestKind, GuestStatus, Level, LogEntry, NodeStatus, Package, Permissions,
-    PveError, Range, Sample, Storage, Task, Token, Version,
+    Endpoint, Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Interface, Level, LogEntry,
+    NodeStatus, Package, Permissions, PveError, Range, Sample, Snapshot, Storage, Task, TaskState,
+    Token, Version,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -34,6 +38,16 @@ pub struct PveClient {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeCommand {
     Shutdown,
+    Reboot,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GuestCommand {
+    Start,
+    /// Asks the guest to turn off by itself.
+    Shutdown,
+    /// Turns it off at once.
+    Stop,
     Reboot,
 }
 
@@ -90,7 +104,7 @@ impl PveClient {
     /// The running VMs and containers, sorted by ID.
     pub async fn running_guests(&self, node: &str) -> Result<Vec<Guest>, PveError> {
         let guests = self.guests(node).await?.into_iter();
-        let running = guests.filter(|guest| guest.running);
+        let running = guests.filter(|guest| guest.running && !guest.template);
         Ok(running
             .map(|guest| Guest {
                 vmid: guest.vmid,
@@ -100,13 +114,12 @@ impl PveClient {
             .collect())
     }
 
-    /// The VMs and containers without the templates, sorted by ID.
+    /// The VMs and containers, sorted by ID. The ones that the token cannot see are left out.
     pub async fn guests(&self, node: &str) -> Result<Vec<GuestStatus>, PveError> {
         let mut guests = Vec::new();
         for (path, kind) in [("qemu", GuestKind::Vm), ("lxc", GuestKind::Container)] {
             let entries: Vec<GuestEntry> = self.get_slow(&format!("/nodes/{node}/{path}")).await?;
-            let entries = entries.into_iter().filter(|entry| !entry.template);
-            guests.extend(entries.map(|entry| entry.into_status(kind)));
+            guests.extend(entries.into_iter().map(|entry| entry.into_status(kind)));
         }
         guests.sort_by_key(|guest| guest.vmid);
         Ok(guests)
@@ -200,6 +213,168 @@ impl PveClient {
         Ok(())
     }
 
+    /// Answers with the ID of the Proxmox task that does it.
+    pub async fn guest_command(
+        &self,
+        node: &str,
+        guest: GuestId,
+        command: GuestCommand,
+    ) -> Result<String, PveError> {
+        let (name, form): (_, &[_]) = match command {
+            GuestCommand::Start => ("start", &[]),
+            GuestCommand::Shutdown => ("shutdown", &[]),
+            // Otherwise it waits for a shutdown that may never end.
+            GuestCommand::Stop => ("stop", &[("overrule-shutdown", "1")]),
+            GuestCommand::Reboot => ("reboot", &[]),
+        };
+        let path = format!("{}/status/{name}", guest_path(node, guest));
+        self.change(Method::POST, &path, form).await
+    }
+
+    pub async fn guest_config(&self, node: &str, guest: GuestId) -> Result<GuestConfig, PveError> {
+        let path = format!("{}/config", guest_path(node, guest));
+        let options: BTreeMap<String, Value> = self.get(&path).await?;
+        Ok(types::into_config(options))
+    }
+
+    /// Proxmox refuses it when the configuration no longer has this digest.
+    pub async fn save_guest_config(
+        &self,
+        node: &str,
+        guest: GuestId,
+        changes: &[(String, String)],
+        delete: &[String],
+        digest: &str,
+    ) -> Result<(), PveError> {
+        let path = format!("{}/config", guest_path(node, guest));
+        let delete = delete.join(",");
+        let mut form: Vec<_> = changes
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        if !delete.is_empty() {
+            form.push(("delete", &delete));
+        }
+        form.push(("digest", digest));
+        self.change::<Value>(Method::PUT, &path, &form).await?;
+        Ok(())
+    }
+
+    /// The options whose new value waits for a restart of the guest.
+    pub async fn pending(&self, node: &str, guest: GuestId) -> Result<Vec<String>, PveError> {
+        let path = format!("{}/pending", guest_path(node, guest));
+        let entries: Vec<PendingEntry> = self.get(&path).await?;
+        let waiting = entries.into_iter().filter(PendingEntry::is_waiting);
+        Ok(waiting.map(|entry| entry.key).collect())
+    }
+
+    /// The network cards seen from inside. A VM needs the guest agent.
+    pub async fn interfaces(&self, node: &str, guest: GuestId) -> Result<Vec<Interface>, PveError> {
+        let base = guest_path(node, guest);
+        let entries: Option<Vec<InterfaceEntry>> = match guest.kind {
+            GuestKind::Container => self.get_slow(&format!("{base}/interfaces")).await?,
+            GuestKind::Vm => {
+                let path = format!("{base}/agent/network-get-interfaces");
+                self.get_slow::<AgentAnswer<_>>(&path).await?.result
+            }
+        };
+        let entries = entries.unwrap_or_default().into_iter();
+        Ok(entries.map(Interface::from).collect())
+    }
+
+    /// The newest first.
+    pub async fn snapshots(&self, node: &str, guest: GuestId) -> Result<Vec<Snapshot>, PveError> {
+        let path = format!("{}/snapshot", guest_path(node, guest));
+        let entries: Vec<SnapshotEntry> = self.get_slow(&path).await?;
+        let mut snapshots: Vec<_> = entries
+            .into_iter()
+            // It stands for the present state.
+            .filter(|entry| entry.name != "current")
+            .map(Snapshot::from)
+            .collect();
+        snapshots.sort_by_key(|snapshot| std::cmp::Reverse(snapshot.time));
+        Ok(snapshots)
+    }
+
+    /// Whether the storage of the guest has snapshots.
+    pub async fn can_snapshot(&self, node: &str, guest: GuestId) -> Result<bool, PveError> {
+        let path = format!("{}/feature?feature=snapshot", guest_path(node, guest));
+        let entry: FeatureEntry = self.get_slow(&path).await?;
+        Ok(entry.has_feature)
+    }
+
+    pub async fn create_snapshot(
+        &self,
+        node: &str,
+        guest: GuestId,
+        name: &str,
+        description: &str,
+        memory: bool,
+    ) -> Result<String, PveError> {
+        check_snapshot_name(name)?;
+        let path = format!("{}/snapshot", guest_path(node, guest));
+        let mut form = vec![("snapname", name), ("description", description)];
+        if memory {
+            form.push(("vmstate", "1"));
+        }
+        self.change(Method::POST, &path, &form).await
+    }
+
+    pub async fn roll_back(
+        &self,
+        node: &str,
+        guest: GuestId,
+        name: &str,
+        start: bool,
+    ) -> Result<String, PveError> {
+        check_snapshot_name(name)?;
+        let path = format!("{}/snapshot/{name}/rollback", guest_path(node, guest));
+        let start = if start { "1" } else { "0" };
+        self.change(Method::POST, &path, &[("start", start)]).await
+    }
+
+    pub async fn delete_snapshot(
+        &self,
+        node: &str,
+        guest: GuestId,
+        name: &str,
+    ) -> Result<String, PveError> {
+        check_snapshot_name(name)?;
+        let path = format!("{}/snapshot/{name}", guest_path(node, guest));
+        self.change(Method::DELETE, &path, &[]).await
+    }
+
+    pub async fn task_state(&self, node: &str, upid: &str) -> Result<TaskState, PveError> {
+        let upid = task_path(upid)?;
+        let path = format!("/nodes/{node}/tasks/{upid}/status");
+        Ok(self.get::<TaskStatusEntry>(&path).await?.into())
+    }
+
+    /// `limit` lines of what a task wrote, after the first `start`.
+    pub async fn task_log(
+        &self,
+        node: &str,
+        upid: &str,
+        start: u32,
+        limit: u32,
+    ) -> Result<Vec<String>, PveError> {
+        let upid = task_path(upid)?;
+        let path = format!("/nodes/{node}/tasks/{upid}/log?start={start}&limit={limit}");
+        let lines: Vec<LineEntry> = self.get_slow(&path).await?;
+        Ok(lines.into_iter().map(|line| line.t).collect())
+    }
+
+    async fn change<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        form: &[(&str, &str)],
+    ) -> Result<T, PveError> {
+        let request = self.http.request(method, format!("{}{path}", self.base));
+        let response = self.send(request.timeout(SLOW_TIMEOUT).form(form)).await?;
+        read_data(path, response).await
+    }
+
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, PveError> {
         self.get_within(path, TIMEOUT).await
     }
@@ -215,13 +390,7 @@ impl PveClient {
     ) -> Result<T, PveError> {
         let request = self.http.get(format!("{}{path}", self.base));
         let response = self.send(request.timeout(limit)).await?;
-        let text = response
-            .bytes()
-            .await
-            .map_err(|error| PveError::Unreachable(describe(&error)))?;
-        let envelope: Envelope<T> = serde_json::from_slice(&text)
-            .map_err(|error| PveError::Invalid(format!("{path}: {error}")))?;
-        Ok(envelope.data)
+        read_data(path, response).await
     }
 
     async fn send(&self, request: RequestBuilder) -> Result<Response, PveError> {
@@ -246,6 +415,58 @@ impl PveClient {
             status => PveError::Api { status, message },
         })
     }
+}
+
+async fn read_data<T: DeserializeOwned>(path: &str, response: Response) -> Result<T, PveError> {
+    let text = response
+        .bytes()
+        .await
+        .map_err(|error| PveError::Unreachable(describe(&error)))?;
+    let envelope: Envelope<T> = serde_json::from_slice(&text)
+        .map_err(|error| PveError::Invalid(format!("{path}: {error}")))?;
+    Ok(envelope.data)
+}
+
+fn guest_path(node: &str, guest: GuestId) -> String {
+    let kind = match guest.kind {
+        GuestKind::Vm => "qemu",
+        GuestKind::Container => "lxc",
+    };
+    format!("/nodes/{node}/{kind}/{}", guest.vmid)
+}
+
+/// The names that Proxmox accepts, without "current", which it uses for the present state.
+pub fn is_snapshot_name(name: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    (2..=40).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.chars().all(plain)
+        && name != "current"
+}
+
+fn check_snapshot_name(name: &str) -> Result<(), PveError> {
+    if is_snapshot_name(name) {
+        Ok(())
+    } else {
+        Err(PveError::Invalid("this snapshot name is not valid".into()))
+    }
+}
+
+/// The ID of a task, safe inside an address.
+fn task_path(upid: &str) -> Result<String, PveError> {
+    let refused = |c: char| matches!(c, '/' | '\\' | '?' | '#' | '%') || !c.is_ascii_graphic();
+    if !upid.starts_with("UPID:") || upid.len() > 300 || upid.contains(refused) {
+        return Err(PveError::Invalid("this task ID is not valid".into()));
+    }
+    let mut path = String::new();
+    for c in upid.chars() {
+        if c.is_ascii_alphanumeric() || ":@!._-".contains(c) {
+            path.push(c);
+        } else {
+            let _ = write!(path, "%{:02X}", c as u32);
+        }
+    }
+    Ok(path)
 }
 
 /// Proxmox puts the reason in the status line, and details about parameters in the body.

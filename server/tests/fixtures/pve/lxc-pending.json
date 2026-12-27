@@ -1,0 +1,20 @@
+[
+    {
+        "key": "cores",
+        "value": 2
+    },
+    {
+        "key": "memory",
+        "value": 512,
+        "pending": 1024
+    },
+    {
+        "key": "swap",
+        "value": 512,
+        "delete": 1
+    },
+    {
+        "key": "digest",
+        "value": "0000000000000000000000000000000000000000"
+    }
+]

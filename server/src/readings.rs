@@ -87,7 +87,10 @@ impl Slow {
             guests_at,
             net_at,
             storages: storages.ok().or(self.storages),
-            guests: guests.ok().or(self.guests),
+            guests: guests
+                .ok()
+                .map(|guests| guests.into_iter().filter(|guest| !guest.template).collect())
+                .or(self.guests),
             net_in,
             net_out,
         }

@@ -159,6 +159,128 @@ sub clean_packages {
     ];
 }
 
+my (%macs, %addresses);
+
+sub fake_mac {
+    my ($mac) = @_;
+    return $mac if $mac eq '00:00:00:00:00:00';
+    my $next = sprintf('02:00:00:00:00:%02X', 1 + keys %macs);
+    return $macs{ uc $mac } //= $next;
+}
+
+sub fake_address {
+    my ($address) = @_;
+    return $address if $address =~ /^127\./ || $address eq '::1';
+    return 'fe80::1' if $address =~ /^fe[89ab]/i;
+    my $next = 21 + keys %addresses;
+    return $addresses{$address} //= $address =~ /:/ ? "2001:db8::$next" : "192.0.2.$next";
+}
+
+# Network cards: "name=eth0,bridge=vmbr0,hwaddr=02:...". Unknown parts are left out.
+sub clean_card {
+    my ($text) = @_;
+    my @clean;
+    for my $part (split /,/, $text) {
+        my ($key, $value) = split /=/, $part, 2;
+        next if !defined $value;
+        if ($value =~ /^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}$/) {
+            $value = fake_mac($value);
+            $key = 'virtio' if $key !~ /^(?:hwaddr|virtio|e1000|e1000e|vmxnet3|rtl8139)$/;
+        } elsif ($key =~ /^(?:ip6?|gw6?)$/) {
+            my ($address, $size) = $value =~ m{^([0-9A-Fa-f.:]*[.:][0-9A-Fa-f.:]*)(/\d+)?$};
+            if (defined $address) {
+                $value = fake_address($address) . ($size // '');
+            } elsif ($value !~ /^(?:dhcp|manual|auto)$/) {
+                next;
+            }
+        } elsif ($key eq 'bridge') {
+            $value = 'vmbr0';
+        } elsif ($key eq 'name') {
+            $value = 'eth0' if $value !~ /^eth\d+$/;
+        } elsif ($key eq 'type') {
+            $value = 'veth';
+        } else {
+            next;
+        }
+        push @clean, "$key=$value";
+    }
+    return join(',', @clean);
+}
+
+my %harmless = map { $_ => 1 } qw(
+    arch ostype cores memory swap onboot unprivileged sockets vcpus cpulimit cpuunits balloon template
+    protection
+);
+
+sub clean_option {
+    my ($key, $value) = @_;
+    return clean($key, $value) if ref $value || !defined $value;
+    return clean_card($value) if $key =~ /^(?:net|ipconfig)\d+$/;
+    return $value if $harmless{$key} && $value =~ /^[\w.-]+$/;
+    return $value if $key eq 'vga' && $value =~ /^(?:serial\d|std|qxl|virtio|none)$/;
+    return $value if $key eq 'agent' && $value =~ /^(?:enabled=)?[01]$/;
+    return 'redacted';
+}
+
+sub clean_config {
+    my ($config) = @_;
+    return { map { $_ => clean_option($_, $config->{$_}) } sort keys %$config };
+}
+
+sub clean_pending {
+    my ($entries) = @_;
+    my @clean;
+    for my $entry (@$entries) {
+        my %new = (key => $entry->{key});
+        $new{$_} = clean_option($entry->{key}, $entry->{$_}) for grep { exists $entry->{$_} } qw(value pending);
+        $new{delete} = $entry->{delete} if exists $entry->{delete};
+        push @clean, \%new;
+    }
+    return \@clean;
+}
+
+sub clean_interfaces {
+    my ($interfaces) = @_;
+    my ($count, @clean) = (0);
+    for my $interface (@$interfaces) {
+        my %new = (name => $interface->{name});
+        $count++;
+        $new{name} = "card-$count" if $new{name} !~ /^(?:lo|eth\d+|docker\d+)$/;
+        my $mac = $interface->{'hardware-address'};
+        $new{'hardware-address'} = fake_mac($mac) if defined $mac;
+        my @addresses;
+        for my $address (@{ $interface->{'ip-addresses'} // [] }) {
+            push @addresses, {
+                'ip-address' => fake_address($address->{'ip-address'}),
+                'ip-address-type' => $address->{'ip-address-type'} =~ /6/ ? 'inet6' : 'inet',
+                'prefix' => $address->{prefix},
+            };
+        }
+        $new{'ip-addresses'} = \@addresses if $interface->{'ip-addresses'};
+        push @clean, \%new;
+    }
+    return \@clean;
+}
+
+sub clean_snapshots {
+    my ($snapshots) = @_;
+    my %names = (current => 'current');
+    my $count = 0;
+    $names{ $_->{name} } //= 'snapshot-' . ++$count for @$snapshots;
+    my $clean = clean('', $snapshots);
+    for my $i (0 .. $#$snapshots) {
+        my ($snapshot, $new) = ($snapshots->[$i], $clean->[$i]);
+        $new->{name} = $names{ $snapshot->{name} };
+        $new->{parent} = $names{ $snapshot->{parent} } // 'redacted' if defined $snapshot->{parent};
+    }
+    return $clean;
+}
+
+sub clean_task_log {
+    my ($lines) = @_;
+    return [map { { n => $_->{n}, t => $_->{t} eq 'TASK OK' ? 'TASK OK' : "line $_->{n}" } } @$lines];
+}
+
 my $cluster = fetch('/cluster/status');
 my ($local) = map { $_->{name} } grep { $_->{type} eq 'node' && $_->{local} } @$cluster;
 die "Cannot find the name of this node.\n" if !defined $local;
@@ -181,6 +303,49 @@ my %files = (
     'apt-update' => clean_packages(fetch("/nodes/$local/apt/update")),
     'apt-versions' => clean_packages(fetch("/nodes/$local/apt/versions")),
 );
+# Some answers exist only on some nodes, so a failure leaves out one file.
+sub optional {
+    my ($name, $reason, $read) = @_;
+    my $data = eval { $read->() };
+    if (defined $data) {
+        $files{$name} = $data;
+    } else {
+        print "Left out $name: $reason.\n";
+    }
+}
+
+for my $kind (qw(lxc qemu)) {
+    my @guests = grep { !$_->{template} } @{ fetch("/nodes/$local/$kind") };
+    my ($guest) = ((grep { $_->{status} eq 'running' } @guests), @guests);
+    if (!$guest) {
+        print "Left out the samples of $kind: this node has none.\n";
+        next;
+    }
+    my $base = "/nodes/$local/$kind/$guest->{vmid}";
+    optional("$kind-config", 'it cannot be read', sub { clean_config(fetch("$base/config")) });
+    optional("$kind-pending", 'it cannot be read', sub { clean_pending(fetch("$base/pending")) });
+    optional("$kind-snapshots", 'it cannot be read', sub { clean_snapshots(fetch("$base/snapshot")) });
+    if ($kind eq 'lxc') {
+        optional('lxc-interfaces', 'it needs a running container',
+            sub { clean_interfaces(fetch("$base/interfaces")) });
+    } else {
+        optional('agent-interfaces', 'it needs a running VM with the guest agent',
+            sub { +{ result => clean_interfaces(fetch("$base/agent/network-get-interfaces")->{result}) } });
+    }
+}
+
+my ($task) = grep { ($_->{status} // '') eq 'OK' }
+    @{ fetch("/nodes/$local/tasks", '--source', 'all', '--limit', '20') };
+if ($task) {
+    my $base = "/nodes/$local/tasks/$task->{upid}";
+    optional('task-status', 'it cannot be read', sub {
+        my $status = fetch("$base/status");
+        my ($clean) = @{ clean_tasks([{ %$status, status => 'OK' }]) };
+        return { %$clean, status => 'stopped', exitstatus => 'OK' };
+    });
+    optional('task-log', 'it cannot be read', sub { clean_task_log(fetch("$base/log")) });
+}
+
 my $records = eval { fetch("/nodes/$local/journal", '--lastentries', '20', '--structured', '1') };
 if ($records) {
     $files{'journal-structured'} = clean_records($records);

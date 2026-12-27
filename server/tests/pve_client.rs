@@ -3,8 +3,8 @@ mod support;
 use std::time::{Duration, Instant};
 
 use rookery::pve::{
-    GuestKind, Level, NodeCommand, Outcome, Permissions, PveClient, PveError, Range,
-    read_fingerprint,
+    GuestCommand, GuestId, GuestKind, Level, NodeCommand, Outcome, Permissions, PveClient,
+    PveError, Range, TaskState, read_fingerprint,
 };
 use serde_json::json;
 use support::fake_pve::{FakePve, SECRET};
@@ -217,7 +217,13 @@ async fn guests_include_the_stopped_ones() {
         .collect();
     assert_eq!(
         found,
-        [(101, true), (102, true), (103, false), (104, false)]
+        [
+            (101, true),
+            (102, true),
+            (103, false),
+            (104, false),
+            (900, true)
+        ]
     );
 }
 
@@ -361,4 +367,189 @@ async fn newer_kernel_is_waiting() {
         let found = client.waiting_kernel("node-a").await.unwrap();
         assert_eq!(found.as_deref(), wanted);
     }
+}
+
+const CONTAINER: GuestId = GuestId {
+    kind: GuestKind::Container,
+    vmid: 102,
+};
+const VM: GuestId = GuestId {
+    kind: GuestKind::Vm,
+    vmid: 101,
+};
+
+/// The last request that changes something: method, path and body.
+fn last_change(fake: &FakePve) -> (String, String, String) {
+    let requests = fake.requests();
+    let last = requests
+        .iter()
+        .rev()
+        .find(|request| request.method != "GET");
+    let last = last.expect("nothing was sent").clone();
+    (last.method, last.path, last.body)
+}
+
+#[tokio::test]
+async fn guests_have_their_details() {
+    let fake = FakePve::start().await;
+    let guests = client(&fake).guests("node-a").await.unwrap();
+    let ids: Vec<_> = guests.iter().map(|guest| guest.vmid).collect();
+    assert_eq!(ids, [101, 102, 103, 104, 900]);
+    assert_eq!((guests[0].cores, guests[0].uptime), (4.0, 500));
+    assert_eq!(guests[1].tags, ["tag-1", "tag-2"]);
+    assert_eq!(guests[1].memory_total, 536_870_912);
+    assert!(guests[4].template);
+}
+
+#[tokio::test]
+async fn power_commands_give_the_task() {
+    let fake = FakePve::start().await;
+    let client = client(&fake);
+    for (command, name, body) in [
+        (GuestCommand::Start, "start", ""),
+        (GuestCommand::Shutdown, "shutdown", ""),
+        (GuestCommand::Stop, "stop", "overrule-shutdown=1"),
+        (GuestCommand::Reboot, "reboot", ""),
+    ] {
+        let path = format!("/nodes/node-a/lxc/102/status/{name}");
+        fake.respond("POST", &path, 200, json!("UPID:x"));
+        let task = client.guest_command("node-a", CONTAINER, command).await;
+        assert_eq!(task.unwrap(), "UPID:x");
+        assert_eq!(last_change(&fake), ("POST".into(), path, body.into()));
+    }
+}
+
+#[tokio::test]
+async fn reads_and_changes_the_configuration() {
+    let fake = FakePve::start().await;
+    let client = client(&fake);
+    let config = client.guest_config("node-a", CONTAINER).await.unwrap();
+    assert_eq!(config.digest, "0".repeat(40));
+    assert_eq!(config.values["memory"], "512");
+    assert_eq!(config.values["hostname"], "guest-102");
+    assert_eq!(
+        client.pending("node-a", CONTAINER).await.unwrap(),
+        ["memory", "swap"]
+    );
+    let path = "/nodes/node-a/lxc/102/config";
+    fake.respond("PUT", path, 200, json!(null));
+    let changes = [("memory".to_owned(), "1024".to_owned())];
+    client
+        .save_guest_config("node-a", CONTAINER, &changes, &["cores".to_owned()], "abc")
+        .await
+        .unwrap();
+    let body = "memory=1024&delete=cores&digest=abc";
+    assert_eq!(last_change(&fake), ("PUT".into(), path.into(), body.into()));
+}
+
+#[tokio::test]
+async fn reads_the_addresses() {
+    let fake = FakePve::start().await;
+    let client = client(&fake);
+    let cards = client.interfaces("node-a", CONTAINER).await.unwrap();
+    assert_eq!(cards[1].name, "eth0");
+    assert_eq!(cards[1].mac, "02:00:00:00:01:02");
+    assert_eq!(cards[1].addresses[0].to_string(), "192.0.2.20");
+    let cards = client.interfaces("node-a", VM).await.unwrap();
+    assert_eq!(cards[1].addresses[0].to_string(), "192.0.2.21");
+    // A card without a MAC address or without addresses is not an error.
+    assert_eq!((cards[3].mac.as_str(), cards[3].addresses.len()), ("", 0));
+}
+
+#[tokio::test]
+async fn snapshots_leave_out_current() {
+    let fake = FakePve::start().await;
+    let client = client(&fake);
+    let snapshots = client.snapshots("node-a", CONTAINER).await.unwrap();
+    let names: Vec<_> = snapshots.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, ["snapshot-2", "snapshot-1"]);
+    assert_eq!(snapshots[0].time, Some(1_799_995_000));
+    assert!(client.snapshots("node-a", VM).await.unwrap()[0].memory);
+    assert!(client.can_snapshot("node-a", VM).await.unwrap());
+}
+
+#[tokio::test]
+async fn changes_the_snapshots() {
+    let fake = FakePve::start().await;
+    let client = client(&fake);
+    let base = "/nodes/node-a/qemu/101/snapshot";
+    let task = json!("UPID:x");
+    fake.respond("POST", base, 200, task.clone());
+    fake.respond(
+        "POST",
+        &format!("{base}/before/rollback"),
+        200,
+        task.clone(),
+    );
+    fake.respond("DELETE", &format!("{base}/before"), 200, task);
+    let create = client.create_snapshot("node-a", VM, "before", "a text", true);
+    create.await.unwrap();
+    let body = "snapname=before&description=a+text&vmstate=1";
+    assert_eq!(last_change(&fake).2, body);
+    client
+        .roll_back("node-a", VM, "before", true)
+        .await
+        .unwrap();
+    assert_eq!(last_change(&fake).2, "start=1");
+    client
+        .delete_snapshot("node-a", VM, "before")
+        .await
+        .unwrap();
+    assert_eq!(last_change(&fake).0, "DELETE");
+}
+
+#[tokio::test]
+async fn unsafe_snapshot_name_is_not_sent() {
+    let fake = FakePve::start().await;
+    let client = client(&fake);
+    for name in ["../x", "", "a", "1st", "a b", "current", &"a".repeat(41)] {
+        let refused = client.delete_snapshot("node-a", VM, name).await;
+        assert!(matches!(refused, Err(PveError::Invalid(_))), "{name}");
+        assert!(client.roll_back("node-a", VM, name, false).await.is_err());
+        let created = client.create_snapshot("node-a", VM, name, "", false).await;
+        assert!(created.is_err());
+    }
+    assert!(fake.requests().is_empty());
+}
+
+#[tokio::test]
+async fn follows_a_task() {
+    let fake = FakePve::start().await;
+    let client = client(&fake);
+    let upid = "UPID:node-a:0000000A:00000001:6B49D200:vzstart:102:user@pve!panel:";
+    let path = format!("/nodes/node-a/tasks/{upid}/status");
+    fake.respond("GET", &path, 200, json!({ "status": "running" }));
+    let state = client.task_state("node-a", upid).await.unwrap();
+    assert!(matches!(state, TaskState::Running));
+    for (text, wanted) in [
+        ("OK", Outcome::Ok),
+        ("WARNINGS: 2", Outcome::Warning),
+        ("command failed", Outcome::Failed),
+    ] {
+        let answer = json!({ "status": "stopped", "exitstatus": text });
+        fake.respond("GET", &path, 200, answer);
+        match client.task_state("node-a", upid).await.unwrap() {
+            TaskState::Ended { outcome, message } => {
+                assert_eq!((outcome, message.as_str()), (wanted, text));
+            }
+            TaskState::Running => panic!("still running"),
+        }
+    }
+    let log = format!("/nodes/node-a/tasks/{upid}/log");
+    let lines = json!([{ "n": 6, "t": "line" }]);
+    fake.respond("GET", &log, 200, lines);
+    let lines = client.task_log("node-a", upid, 5, 50).await.unwrap();
+    assert_eq!(lines, ["line"]);
+    assert_eq!(fake.requests().last().unwrap().query, "start=5&limit=50");
+}
+
+#[tokio::test]
+async fn unsafe_task_id_is_not_sent() {
+    let fake = FakePve::start().await;
+    let client = client(&fake);
+    for upid in ["", "x", "UPID:../../access", "UPID:a?b", "UPID:a#b"] {
+        assert!(client.task_state("node-a", upid).await.is_err(), "{upid}");
+        assert!(client.task_log("node-a", upid, 0, 1).await.is_err());
+    }
+    assert!(fake.requests().is_empty());
 }

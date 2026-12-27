@@ -224,7 +224,9 @@ async fn missing_privileges_go_away_when_fixed() {
     let admin = server.set_up().await;
     let id = add(&admin, &fake, "A").await;
     let permissions = |privileges: Value| json!({ "/": privileges });
-    let all = json!({ "Sys.Audit": 1, "Sys.PowerMgmt": 1, "Sys.Syslog": 1, "VM.Audit": 1 });
+    let fixture = include_str!("fixtures/pve/permissions.json");
+    let mut all = serde_json::from_str::<Value>(fixture).unwrap()["/"].clone();
+    all.as_object_mut().unwrap().remove("Datastore.Audit");
     fake.respond("GET", "/access/permissions", 200, permissions(all.clone()));
     let entry = admin
         .wait_for(id, |entry| entry["missing_privileges"] != json!([]))
@@ -233,7 +235,6 @@ async fn missing_privileges_go_away_when_fixed() {
         entry["missing_privileges"],
         json!([{ "path": "/storage", "privilege": "Datastore.Audit" }])
     );
-    let mut all = all;
     all["Datastore.Audit"] = json!(1);
     fake.respond("GET", "/access/permissions", 200, permissions(all));
     admin

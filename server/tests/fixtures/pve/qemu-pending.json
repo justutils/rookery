@@ -1,0 +1,10 @@
+[
+    {
+        "key": "memory",
+        "value": "2048"
+    },
+    {
+        "key": "cores",
+        "value": 4
+    }
+]

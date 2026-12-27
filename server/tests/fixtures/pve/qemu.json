@@ -3,7 +3,11 @@
         "vmid": 101,
         "name": "guest-101",
         "status": "running",
-        "uptime": 500
+        "uptime": 500,
+        "cpu": 0.1,
+        "cpus": 4,
+        "mem": 1000000000,
+        "maxmem": 2147483648
     },
     {
         "vmid": 103,

@@ -4,27 +4,59 @@
         "Sys.Audit": 1,
         "Sys.PowerMgmt": 1,
         "Sys.Syslog": 1,
-        "VM.Audit": 1
+        "VM.Audit": 1,
+        "VM.Config.CPU": 1,
+        "VM.Config.Memory": 1,
+        "VM.Config.Network": 1,
+        "VM.Config.Options": 1,
+        "VM.Console": 1,
+        "VM.GuestAgent.Audit": 1,
+        "VM.PowerMgmt": 1,
+        "VM.Snapshot": 1
     },
     "/nodes": {
         "Datastore.Audit": 1,
         "Sys.Audit": 1,
         "Sys.PowerMgmt": 1,
         "Sys.Syslog": 1,
-        "VM.Audit": 1
+        "VM.Audit": 1,
+        "VM.Config.CPU": 1,
+        "VM.Config.Memory": 1,
+        "VM.Config.Network": 1,
+        "VM.Config.Options": 1,
+        "VM.Console": 1,
+        "VM.GuestAgent.Audit": 1,
+        "VM.PowerMgmt": 1,
+        "VM.Snapshot": 1
     },
     "/storage": {
         "Datastore.Audit": 1,
         "Sys.Audit": 1,
         "Sys.PowerMgmt": 1,
         "Sys.Syslog": 1,
-        "VM.Audit": 1
+        "VM.Audit": 1,
+        "VM.Config.CPU": 1,
+        "VM.Config.Memory": 1,
+        "VM.Config.Network": 1,
+        "VM.Config.Options": 1,
+        "VM.Console": 1,
+        "VM.GuestAgent.Audit": 1,
+        "VM.PowerMgmt": 1,
+        "VM.Snapshot": 1
     },
     "/vms": {
         "Datastore.Audit": 1,
         "Sys.Audit": 1,
         "Sys.PowerMgmt": 1,
         "Sys.Syslog": 1,
-        "VM.Audit": 1
+        "VM.Audit": 1,
+        "VM.Config.CPU": 1,
+        "VM.Config.Memory": 1,
+        "VM.Config.Network": 1,
+        "VM.Config.Options": 1,
+        "VM.Console": 1,
+        "VM.GuestAgent.Audit": 1,
+        "VM.PowerMgmt": 1,
+        "VM.Snapshot": 1
     }
 }

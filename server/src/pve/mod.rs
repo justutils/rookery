@@ -4,11 +4,11 @@ mod client;
 mod fingerprint;
 mod types;
 
-pub use client::{NodeCommand, PveClient};
+pub use client::{GuestCommand, NodeCommand, PveClient, is_snapshot_name};
 pub use fingerprint::read_fingerprint;
 pub use types::{
-    Guest, GuestKind, GuestStatus, Level, LogEntry, NodeStatus, Outcome, Package, Permissions,
-    Range, Sample, Storage, Task, Version,
+    Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Interface, Level, LogEntry, NodeStatus,
+    Outcome, Package, Permissions, Range, Sample, Snapshot, Storage, Task, TaskState, Version,
 };
 
 /// The first version whose journal has levels.
@@ -28,6 +28,14 @@ pub fn missing_privileges(permissions: &Permissions, pve_node: &str) -> Vec<Miss
         (node.as_str(), "Sys.Syslog"),
         ("/vms", "VM.Audit"),
         ("/storage", "Datastore.Audit"),
+        ("/vms", "VM.PowerMgmt"),
+        ("/vms", "VM.Console"),
+        ("/vms", "VM.Snapshot"),
+        ("/vms", "VM.GuestAgent.Audit"),
+        ("/vms", "VM.Config.Options"),
+        ("/vms", "VM.Config.CPU"),
+        ("/vms", "VM.Config.Memory"),
+        ("/vms", "VM.Config.Network"),
     ]
     .into_iter()
     .filter(|(path, privilege)| !permissions.has(path, privilege))

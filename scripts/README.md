@@ -12,7 +12,7 @@ Copy the file to the node and run it there as root:
 perl record-fixtures.pl
 ```
 
-It writes 14 files to `./fixtures`, or 13 before Proxmox VE 9.2.4. Log messages, task errors, users and storage names are replaced. Read them before you share them. To record the permissions of a token instead of those of root, pass its ID:
+It writes up to 24 files to `./fixtures`. Some answers need Proxmox VE 9.2.4, a running container or a running VM with the guest agent, and the script says which ones are missing. Log messages, notes, tags, snapshot names, task errors, users and storage names are replaced. Read them before you share them. To record the permissions of a token instead of those of root, pass its ID:
 
 ```bash
 perl record-fixtures.pl 'rookery@pve!panel'

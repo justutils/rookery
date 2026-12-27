@@ -1,0 +1,13 @@
+{
+    "agent": "1",
+    "boot": "order=scsi0",
+    "cores": 4,
+    "digest": "1111111111111111111111111111111111111111",
+    "ipconfig0": "ip=dhcp",
+    "memory": "2048",
+    "name": "guest-101",
+    "net0": "virtio=02:00:00:00:01:01,bridge=vmbr0",
+    "onboot": 1,
+    "scsi0": "local-lvm:vm-101-disk-0,size=32G",
+    "sockets": 1
+}

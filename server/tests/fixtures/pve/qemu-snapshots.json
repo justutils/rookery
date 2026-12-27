@@ -1,0 +1,15 @@
+[
+    {
+        "name": "snapshot-1",
+        "description": "redacted",
+        "snaptime": 1799990000,
+        "vmstate": 1
+    },
+    {
+        "name": "current",
+        "description": "You are here!",
+        "digest": "1111111111111111111111111111111111111111",
+        "parent": "snapshot-1",
+        "running": 1
+    }
+]

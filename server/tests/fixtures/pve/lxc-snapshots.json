@@ -1,0 +1,20 @@
+[
+    {
+        "name": "snapshot-1",
+        "description": "redacted",
+        "snaptime": 1799990000
+    },
+    {
+        "name": "snapshot-2",
+        "description": "",
+        "snaptime": 1799995000,
+        "parent": "snapshot-1"
+    },
+    {
+        "name": "current",
+        "description": "You are here!",
+        "digest": "0000000000000000000000000000000000000000",
+        "parent": "snapshot-2",
+        "running": 1
+    }
+]

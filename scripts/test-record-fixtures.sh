@@ -27,8 +27,17 @@ case $2 in
   /nodes/realname/apt/update) echo '[{"Package":"bash","Title":"secret title","Description":"secret text","OldVersion":"5.2-1","Version":"5.2-2","Origin":"Debian","Arch":"amd64"}]' ;;
   /nodes/realname/apt/versions) echo '[{"Package":"proxmox-ve","Title":"secret title","OldVersion":"9.1.0","Version":"9.1.0","Origin":"Proxmox","CurrentState":"Installed","RunningKernel":"6.17.2-1-pve"}]' ;;
   /nodes/realname/status) echo '{"uptime":120,"pveversion":"pve-manager/9.1.2/abc","loadavg":["0.10","0.20","0.30"],"cpuinfo":{"cpus":4,"model":"Secret CPU"},"future-field":"10.9.8.7"}' ;;
-  /nodes/realname/qemu) echo '[{"vmid":101,"name":"secretvm","status":"running","tags":"secrettag","uptime":5,"template":1}]' ;;
-  /nodes/realname/lxc) echo '[{"vmid":"102","name":"secretct","status":"stopped","type":"lxc","tags":"secrettag","net0":"hwaddr=BC:24:11:AA:BB:CC"}]' ;;
+  /nodes/realname/qemu) echo '[{"vmid":101,"name":"secretvm","status":"running","tags":"secrettag","uptime":5}]' ;;
+  /nodes/realname/lxc) echo '[{"vmid":"100","name":"secretoff","status":"stopped","type":"lxc"},{"vmid":"102","name":"secretct","status":"running","type":"lxc","tags":"secrettag","net0":"hwaddr=BC:24:11:AA:BB:CC"}]' ;;
+  /nodes/realname/lxc/102/config) echo '{"arch":"amd64","ostype":"debian","cores":2,"digest":"secretdigest","hostname":"secretct","description":"secret note","tags":"secrettag","net0":"name=eth0,bridge=secretbridge,hwaddr=BC:24:11:AA:BB:CC,ip=10.9.8.20/24,gw=10.9.8.1,type=veth","net1":"name=secretcard,bridge=vmbr1,hwaddr=BC:24:11:AA:BB:DD,ip=dhcp","rootfs":"secretstore:vm-102-disk-0,size=8G","lxc":[["lxc.secret","secret value"]]}' ;;
+  /nodes/realname/lxc/102/pending) echo '[{"key":"memory","value":512,"pending":1024},{"key":"hostname","value":"secretct"},{"key":"net0","value":"name=eth0,hwaddr=BC:24:11:AA:BB:CC"}]' ;;
+  /nodes/realname/lxc/102/interfaces) [[ ${OLD_NODE:-} ]] && exit 255; echo '[{"name":"lo","hardware-address":"00:00:00:00:00:00","ip-addresses":[{"ip-address":"127.0.0.1","ip-address-type":"inet","prefix":8}]},{"name":"eth0","hwaddr":"bc:24:11:aa:bb:cc","hardware-address":"bc:24:11:aa:bb:cc","inet":"10.9.8.20/24","ip-addresses":[{"ip-address":"10.9.8.20","ip-address-type":"inet","prefix":24},{"ip-address":"fe80::be24:11ff","ip-address-type":"inet6","prefix":64},{"ip-address":"2a01:secret::1","ip-address-type":"inet6","prefix":64}]}]' ;;
+  /nodes/realname/lxc/102/snapshot|/nodes/realname/qemu/101/snapshot) echo '[{"name":"secretsnap","description":"secret text","snaptime":1799990000},{"name":"secretsnap2","parent":"secretsnap","snaptime":1799990001},{"name":"current","parent":"secretsnap2","description":"You are here!","running":1}]' ;;
+  /nodes/realname/qemu/101/config) echo '{"agent":"1","cores":4,"memory":"2048","name":"secretvm","ciuser":"secretuser","sshkeys":"ssh-ed25519%20secretkey","net0":"virtio=BC:24:11:AA:BB:EE,bridge=vmbr0","ipconfig0":"ip=10.9.8.21/24,gw=10.9.8.1","smbios1":"uuid=secret-uuid","vga":"serial0"}' ;;
+  /nodes/realname/qemu/101/pending) echo '[{"key":"cores","value":4}]' ;;
+  /nodes/realname/qemu/101/agent/network-get-interfaces) echo '{"result":[{"name":"eth0","hardware-address":"bc:24:11:aa:bb:ee","ip-addresses":[{"ip-address":"10.9.8.21","ip-address-type":"ipv4","prefix":24}]}]}' ;;
+  /nodes/realname/tasks/UPID:*/status) echo '{"upid":"UPID:realname:000A:0001:6B49D200:qmstart:101:secretuser@pam:","node":"realname","pid":10,"pstart":1,"starttime":1800000000,"type":"qmstart","id":"101","user":"secretuser@pam","status":"stopped","exitstatus":"OK"}' ;;
+  /nodes/realname/tasks/UPID:*/log) echo '[{"n":1,"t":"secret line"},{"n":2,"t":"TASK OK"}]' ;;
   /access/permissions) echo '{"/":{"Sys.Audit":1},"/nodes/realname":{"Sys.PowerMgmt":1},"/vms/101":{"VM.Audit":0},"/storage/secretstore":{"Datastore.Audit":1}}' ;;
   *) echo "unexpected call: $*" >&2; exit 1 ;;
 esac
@@ -38,7 +47,7 @@ chmod +x "$work/bin/pvesh"
 cd "$work"
 PATH="$work/bin:$PATH" perl "$here/record-fixtures.pl"
 
-if grep -rniE 'realname|10\.9\.8\.7|secret|BC:24:11|DE:AD|abc123' fixtures; then
+if grep -rniE 'realname|10\.9\.8\.7|secret|BC:24:11|be24|2a01|DE:AD|abc123' fixtures; then
   echo "FAIL: private values in the output" >&2
   exit 1
 fi
@@ -69,10 +78,27 @@ expect journal-structured.json '"msg" : "message"'
 expect journal-structured.json '"p" : 3'
 expect journal-structured.json '"ty" : "reboot"'
 expect apt-update.json '"OldVersion" : "5.2-1"'
+expect lxc-config.json 'name=eth0,bridge=vmbr0,hwaddr=02:00:00:00:00:01,ip=192.0.2.21/24,gw=192.0.2.22,type=veth'
+expect lxc-config.json 'ip=dhcp'
+expect lxc-config.json '"cores" : 2'
+expect lxc-pending.json '"pending" : 1024'
+expect lxc-interfaces.json '"hardware-address" : "02:00:00:00:00:01"'
+expect lxc-interfaces.json '"ip-address" : "192.0.2.21"'
+expect lxc-interfaces.json '"ip-address" : "127.0.0.1"'
+expect lxc-interfaces.json '"ip-address" : "fe80::1"'
+expect lxc-snapshots.json '"parent" : "snapshot-2"'
+expect lxc-snapshots.json '"name" : "current"'
+expect qemu-config.json '"vga" : "serial0"'
+expect qemu-config.json '"memory" : "2048"'
+expect qemu-config.json 'virtio=02:00:00:00:00:'
+expect agent-interfaces.json '"hardware-address" : "02:00:00:00:00:'
+expect task-status.json '"exitstatus" : "OK"'
+expect task-log.json '"t" : "line 1"'
+expect task-log.json '"t" : "TASK OK"'
 expect apt-versions.json '"RunningKernel" : "6.17.2-1-pve"'
 
 mkdir old && (cd old && PATH="$work/bin:$PATH" OLD_NODE=1 perl "$here/record-fixtures.pl" >/dev/null)
-[[ -e old/fixtures/journal.json && ! -e old/fixtures/journal-structured.json ]] || { echo "FAIL: a node without structured logs" >&2; exit 1; }
+[[ -e old/fixtures/journal.json && ! -e old/fixtures/journal-structured.json && ! -e old/fixtures/lxc-interfaces.json ]] || { echo "FAIL: a node that lacks some answers" >&2; exit 1; }
 
 if PATH="$work/bin:$PATH" perl "$here/record-fixtures.pl" 2>/dev/null; then
   echo "FAIL: an existing folder was overwritten" >&2

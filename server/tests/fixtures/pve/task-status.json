@@ -1,0 +1,13 @@
+{
+    "id": "102",
+    "node": "node-a",
+    "pid": 10,
+    "pstart": 1,
+    "starttime": 1800000000,
+    "status": "stopped",
+    "exitstatus": "OK",
+    "type": "vzstart",
+    "upid": "UPID:node-a:0000000A:00000001:6B49D200:vzstart:102:user@pve!panel:",
+    "user": "user@pve",
+    "tokenid": "panel"
+}

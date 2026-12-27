@@ -105,10 +105,13 @@ async fn root_token_is_refused() {
 }
 
 #[tokio::test]
-async fn new_privileges_are_listed() {
+async fn old_token_lists_what_it_lacks() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let admin = server.set_up().await;
-    let permissions = json!({ "/": { "Sys.Audit": 1, "Sys.PowerMgmt": 1, "VM.Audit": 1 } });
+    // The role of stage 2.
+    let permissions = json!({ "/": {
+        "Sys.Audit": 1, "Sys.PowerMgmt": 1, "Sys.Syslog": 1, "VM.Audit": 1, "Datastore.Audit": 1,
+    } });
     fake.respond("GET", "/access/permissions", 200, permissions);
     let (status, body) = admin
         .send(Method::POST, "/api/nodes", node_input(&fake))
@@ -117,8 +120,14 @@ async fn new_privileges_are_listed() {
     assert_eq!(
         body["missing_privileges"],
         json!([
-            { "path": "/nodes/node-a", "privilege": "Sys.Syslog" },
-            { "path": "/storage", "privilege": "Datastore.Audit" },
+            { "path": "/vms", "privilege": "VM.PowerMgmt" },
+            { "path": "/vms", "privilege": "VM.Console" },
+            { "path": "/vms", "privilege": "VM.Snapshot" },
+            { "path": "/vms", "privilege": "VM.GuestAgent.Audit" },
+            { "path": "/vms", "privilege": "VM.Config.Options" },
+            { "path": "/vms", "privilege": "VM.Config.CPU" },
+            { "path": "/vms", "privilege": "VM.Config.Memory" },
+            { "path": "/vms", "privilege": "VM.Config.Network" },
         ])
     );
 }

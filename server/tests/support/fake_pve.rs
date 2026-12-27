@@ -111,8 +111,44 @@ impl FakePve {
                 "/nodes/node-a/apt/versions",
                 include_str!("../fixtures/pve/apt-versions.json"),
             ),
+            (
+                "/nodes/node-a/lxc/102/config",
+                include_str!("../fixtures/pve/lxc-config.json"),
+            ),
+            (
+                "/nodes/node-a/lxc/102/pending",
+                include_str!("../fixtures/pve/lxc-pending.json"),
+            ),
+            (
+                "/nodes/node-a/lxc/102/interfaces",
+                include_str!("../fixtures/pve/lxc-interfaces.json"),
+            ),
+            (
+                "/nodes/node-a/lxc/102/snapshot",
+                include_str!("../fixtures/pve/lxc-snapshots.json"),
+            ),
+            (
+                "/nodes/node-a/qemu/101/config",
+                include_str!("../fixtures/pve/qemu-config.json"),
+            ),
+            (
+                "/nodes/node-a/qemu/101/pending",
+                include_str!("../fixtures/pve/qemu-pending.json"),
+            ),
+            (
+                "/nodes/node-a/qemu/101/agent/network-get-interfaces",
+                include_str!("../fixtures/pve/agent-interfaces.json"),
+            ),
+            (
+                "/nodes/node-a/qemu/101/snapshot",
+                include_str!("../fixtures/pve/qemu-snapshots.json"),
+            ),
         ] {
             fake.respond("GET", path, 200, serde_json::from_str(text).unwrap());
+        }
+        for guest in ["lxc/102", "qemu/101"] {
+            let path = format!("/nodes/node-a/{guest}/feature");
+            fake.respond("GET", &path, 200, json!({ "hasFeature": 1 }));
         }
         fake.respond("POST", "/nodes/node-a/status", 200, Value::Null);
         fake.listen(listener).await;

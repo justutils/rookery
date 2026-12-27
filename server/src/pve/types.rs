@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::net::IpAddr;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -64,11 +65,17 @@ impl NodeStatus {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GuestKind {
     Vm,
     Container,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GuestId {
+    pub kind: GuestKind,
+    pub vmid: u32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -78,12 +85,76 @@ pub struct Guest {
     pub kind: GuestKind,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GuestStatus {
     pub vmid: u32,
     pub name: String,
     pub kind: GuestKind,
     pub running: bool,
+    #[serde(default)]
+    pub template: bool,
+    #[serde(default)]
+    pub uptime: u64,
+    /// From 0 to 1, over its cores.
+    #[serde(default)]
+    pub cpu: f64,
+    /// A limit can be a part of a core.
+    #[serde(default)]
+    pub cores: f64,
+    #[serde(default)]
+    pub memory_used: u64,
+    #[serde(default)]
+    pub memory_total: u64,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// What Proxmox is doing to it, for example "backup".
+    #[serde(default)]
+    pub lock: Option<String>,
+}
+
+impl GuestStatus {
+    pub fn id(&self) -> GuestId {
+        GuestId {
+            kind: self.kind,
+            vmid: self.vmid,
+        }
+    }
+}
+
+/// The options of a guest as Proxmox writes them.
+#[derive(Clone, Debug, Default)]
+pub struct GuestConfig {
+    /// Changes when anything in the configuration changes.
+    pub digest: String,
+    pub values: BTreeMap<String, String>,
+}
+
+/// A network card seen from inside a guest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Interface {
+    pub name: String,
+    pub mac: String,
+    pub addresses: Vec<IpAddr>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Snapshot {
+    pub name: String,
+    pub description: String,
+    pub time: Option<i64>,
+    pub parent: Option<String>,
+    /// It also holds the RAM of a running VM.
+    pub memory: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum TaskState {
+    Running,
+    /// The message is what Proxmox wrote as the outcome.
+    Ended {
+        outcome: Outcome,
+        message: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +218,17 @@ pub enum Outcome {
     Ok,
     Warning,
     Failed,
+}
+
+impl Outcome {
+    fn of(text: &str) -> Outcome {
+        match text {
+            "OK" => Outcome::Ok,
+            "RUNNING" => Outcome::Running,
+            text if text.starts_with("WARNINGS: ") => Outcome::Warning,
+            _ => Outcome::Failed,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -259,6 +341,14 @@ fn perl_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Err
     number.ok_or_else(|| serde::de::Error::custom("expected a number"))
 }
 
+fn perl_decimal<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+    Ok(match Value::deserialize(deserializer)? {
+        Value::Number(number) => number.as_f64().unwrap_or(0.0),
+        Value::String(text) => text.parse().unwrap_or(0.0),
+        _ => 0.0,
+    })
+}
+
 #[derive(Deserialize)]
 pub(super) struct ClusterEntry {
     #[serde(rename = "type")]
@@ -276,7 +366,21 @@ pub(super) struct GuestEntry {
     pub name: Option<String>,
     pub status: String,
     #[serde(default, deserialize_with = "perl_bool")]
-    pub template: bool,
+    template: bool,
+    #[serde(default)]
+    uptime: u64,
+    #[serde(default, deserialize_with = "perl_decimal")]
+    cpu: f64,
+    #[serde(default, deserialize_with = "perl_decimal")]
+    cpus: f64,
+    #[serde(default)]
+    mem: u64,
+    #[serde(default)]
+    maxmem: u64,
+    #[serde(default)]
+    tags: Option<String>,
+    #[serde(default)]
+    lock: Option<String>,
 }
 
 impl GuestEntry {
@@ -286,8 +390,147 @@ impl GuestEntry {
             name: self.name.unwrap_or_default(),
             kind,
             running: self.status == "running",
+            template: self.template,
+            uptime: self.uptime,
+            cpu: self.cpu,
+            cores: self.cpus,
+            memory_used: self.mem,
+            memory_total: self.maxmem,
+            tags: self.tags.as_deref().map(split_tags).unwrap_or_default(),
+            lock: self.lock.filter(|lock| !lock.is_empty()),
         }
     }
+}
+
+/// Proxmox accepts all these separators.
+pub(crate) fn split_tags(text: &str) -> Vec<String> {
+    text.split([';', ',', ' '])
+        .filter(|tag| !tag.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The options can be numbers or text. Rookery only reads them and sends them back as text.
+pub(super) fn into_config(options: BTreeMap<String, Value>) -> GuestConfig {
+    let mut values: BTreeMap<_, _> = options
+        .into_iter()
+        .filter_map(|(name, value)| match value {
+            Value::String(text) => Some((name, text)),
+            Value::Number(number) => Some((name, number.to_string())),
+            Value::Bool(yes) => Some((name, u8::from(yes).to_string())),
+            _ => None,
+        })
+        .collect();
+    let digest = values.remove("digest").unwrap_or_default();
+    GuestConfig { digest, values }
+}
+
+#[derive(Deserialize)]
+pub(super) struct PendingEntry {
+    pub key: String,
+    #[serde(default)]
+    pending: Value,
+    #[serde(default)]
+    delete: Value,
+}
+
+impl PendingEntry {
+    pub fn is_waiting(&self) -> bool {
+        !self.pending.is_null() || is_true(&self.delete)
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct AgentAnswer<T> {
+    pub result: T,
+}
+
+#[derive(Deserialize)]
+pub(super) struct InterfaceEntry {
+    #[serde(default)]
+    name: String,
+    #[serde(default, rename = "hardware-address")]
+    mac: String,
+    #[serde(default, rename = "ip-addresses")]
+    addresses: Vec<AddressEntry>,
+}
+
+#[derive(Deserialize)]
+struct AddressEntry {
+    #[serde(default, rename = "ip-address")]
+    address: String,
+}
+
+impl From<InterfaceEntry> for Interface {
+    fn from(entry: InterfaceEntry) -> Interface {
+        let addresses = entry.addresses.iter();
+        Interface {
+            name: entry.name,
+            mac: entry.mac.to_ascii_uppercase(),
+            // The address can have the name of the card after it.
+            addresses: addresses
+                .filter_map(|entry| entry.address.split('%').next()?.parse().ok())
+                .collect(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct SnapshotEntry {
+    pub name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    snaptime: Option<i64>,
+    #[serde(default)]
+    parent: Option<String>,
+    #[serde(default, deserialize_with = "perl_bool")]
+    vmstate: bool,
+}
+
+impl From<SnapshotEntry> for Snapshot {
+    fn from(entry: SnapshotEntry) -> Snapshot {
+        Snapshot {
+            name: entry.name,
+            description: entry.description.trim_end().to_owned(),
+            time: entry.snaptime,
+            parent: entry.parent,
+            memory: entry.vmstate,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct FeatureEntry {
+    #[serde(default, deserialize_with = "perl_bool")]
+    pub has_feature: bool,
+}
+
+#[derive(Deserialize)]
+pub(super) struct TaskStatusEntry {
+    status: String,
+    #[serde(default)]
+    exitstatus: Option<String>,
+}
+
+impl From<TaskStatusEntry> for TaskState {
+    fn from(entry: TaskStatusEntry) -> TaskState {
+        if entry.status == "running" {
+            return TaskState::Running;
+        }
+        let message = entry.exitstatus.unwrap_or_default();
+        TaskState::Ended {
+            outcome: Outcome::of(&message),
+            message,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct LineEntry {
+    #[serde(default)]
+    pub t: String,
 }
 
 #[derive(Deserialize)]
@@ -316,12 +559,6 @@ pub(super) struct TaskEntry {
 impl From<TaskEntry> for Task {
     fn from(entry: TaskEntry) -> Task {
         let message = entry.status.unwrap_or_default();
-        let outcome = match message.as_str() {
-            "OK" => Outcome::Ok,
-            "RUNNING" => Outcome::Running,
-            text if text.starts_with("WARNINGS: ") => Outcome::Warning,
-            _ => Outcome::Failed,
-        };
         Task {
             upid: entry.upid,
             kind: entry.kind,
@@ -329,7 +566,7 @@ impl From<TaskEntry> for Task {
             user: entry.user,
             started: entry.starttime,
             ended: entry.endtime,
-            outcome,
+            outcome: Outcome::of(&message),
             message,
         }
     }

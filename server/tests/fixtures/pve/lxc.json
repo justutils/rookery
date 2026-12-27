@@ -3,12 +3,23 @@
         "vmid": "102",
         "name": "guest-102",
         "status": "running",
-        "type": "lxc"
+        "type": "lxc",
+        "uptime": 3600,
+        "cpu": 0.02,
+        "cpus": 2,
+        "mem": 200000000,
+        "maxmem": 536870912,
+        "tags": "tag-1;tag-2"
     },
     {
         "vmid": 104,
         "name": "guest-104",
         "status": "stopped",
-        "type": "lxc"
+        "type": "lxc",
+        "uptime": 0,
+        "cpu": 0,
+        "cpus": "1",
+        "mem": 0,
+        "maxmem": 536870912
     }
 ]
