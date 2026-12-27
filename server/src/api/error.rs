@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use crate::dashboard::DashboardError;
+use crate::gateway::TokenError;
 use crate::guest_store::GuestNotFound;
 use crate::jobs::JobError;
 use crate::nodes::SaveError;
@@ -54,7 +55,16 @@ impl From<anyhow::Error> for ApiError {
             let (status, code) = match error {
                 SaveError::NameTaken => (StatusCode::CONFLICT, "name_taken"),
                 SaveError::AddressTaken => (StatusCode::CONFLICT, "address_taken"),
+                SaveError::PrefixTaken => (StatusCode::CONFLICT, "prefix_taken"),
+                SaveError::ApiNameTaken => (StatusCode::CONFLICT, "api_name_taken"),
                 SaveError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+            };
+            return ApiError::new(status, code, error.to_string());
+        }
+        if let Some(error) = error.downcast_ref::<TokenError>() {
+            let (status, code) = match error {
+                TokenError::NameTaken => (StatusCode::CONFLICT, "name_taken"),
+                TokenError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             };
             return ApiError::new(status, code, error.to_string());
         }

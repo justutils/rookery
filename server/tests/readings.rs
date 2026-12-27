@@ -7,7 +7,7 @@ use rookery::readings::Readings;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use support::fake_pve::FakePve;
-use support::{Admin, Events, TestServer, node_input};
+use support::{Admin, Events, TestServer, downgrade, node_input};
 
 const STATUS: &str = "/nodes/node-a/status";
 const STORAGE: &str = "/nodes/node-a/storage";
@@ -244,12 +244,7 @@ async fn migrates_a_stage_1_database() {
     let path = server.dir.path().join("rookery.db");
     // Back to what stage 1 wrote.
     let connection = Connection::open(path).unwrap();
-    connection
-        .execute_batch(
-            "DROP TABLE readings; DROP TABLE updates; DROP TABLE guests; DROP TABLE jobs;",
-        )
-        .unwrap();
-    connection.pragma_update(None, "user_version", 1).unwrap();
+    downgrade(&connection, 1);
     drop(connection);
     let server = server.restart().await;
     let admin = server.with_cookie(cookie).await;

@@ -14,6 +14,7 @@ mod nodes;
 mod power;
 mod reads;
 mod snapshots;
+mod tokens;
 mod updates;
 
 use axum::extract::{DefaultBodyLimit, Request};
@@ -84,6 +85,8 @@ pub fn router(state: AppState) -> Router {
         .route("/nodes/{id}/task-log", get(logs::task_text))
         .route("/nodes/{id}/journal", get(logs::journal))
         .route("/settings", get(jobs::settings).put(jobs::save_settings))
+        .route("/tokens", get(tokens::list).post(tokens::create))
+        .route("/tokens/{id}", put(tokens::update).delete(tokens::revoke))
         .route("/nodes/{id}/start", post(power::start))
         .route("/nodes/{id}/shutdown", post(power::shutdown))
         .route("/nodes/{id}/shutdown-preview", get(power::preview))

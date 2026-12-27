@@ -46,6 +46,27 @@ CREATE TABLE jobs (
   node_id INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
   data TEXT NOT NULL);
 ",
+    "
+ALTER TABLE nodes ADD COLUMN api_prefix INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE nodes ADD COLUMN api_name TEXT;
+UPDATE nodes SET api_prefix = (SELECT COUNT(*) FROM nodes older WHERE older.id <= nodes.id);
+CREATE UNIQUE INDEX one_api_prefix ON nodes (api_prefix);
+INSERT INTO settings (key, value)
+  SELECT 'last_api_prefix', CAST(CAST(COUNT(*) AS TEXT) AS BLOB) FROM nodes;
+",
+    "
+ALTER TABLE guests ADD COLUMN identity INTEGER NOT NULL DEFAULT 0;
+UPDATE guests SET identity = (random() & 0x7fffffffffffffff) | 1;
+CREATE TABLE api_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, hash BLOB NOT NULL,
+  created_at INTEGER NOT NULL, expires_at INTEGER, last_used INTEGER);
+CREATE TABLE api_grants (
+  token_id INTEGER NOT NULL REFERENCES api_tokens (id) ON DELETE CASCADE,
+  node_id INTEGER REFERENCES nodes (id) ON DELETE CASCADE,
+  vmid INTEGER, identity INTEGER, privileges TEXT NOT NULL);
+CREATE TABLE api_actions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
+",
 ];
 
 #[derive(Clone)]
@@ -128,6 +149,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(version as usize, MIGRATIONS.len());
+    }
+
+    #[tokio::test]
+    async fn old_nodes_get_prefixes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let old = Connection::open(&path).unwrap();
+        for migration in &MIGRATIONS[..4] {
+            old.execute_batch(migration).unwrap();
+        }
+        old.pragma_update(None, "user_version", 4).unwrap();
+        for id in [3, 7] {
+            let sql = "INSERT INTO nodes (id, name, host, port, pve_node, fingerprint, token_id,
+                                          token_secret, mode)
+                       VALUES (?1, ?1, ?1, 8006, 'pve', '', '', x'', 'always')";
+            old.execute(sql, [id]).unwrap();
+        }
+        drop(old);
+        let read = |c: &mut Connection| {
+            let mut statement = c.prepare("SELECT api_prefix FROM nodes ORDER BY id")?;
+            let rows = statement.query_map([], |row| row.get(0))?;
+            let prefixes = rows.collect::<Result<Vec<u16>, _>>()?;
+            Ok((prefixes, get_setting(c, "last_api_prefix")?))
+        };
+        let (prefixes, last) = Db::open(&path).unwrap().call(read).await.unwrap();
+        assert_eq!(prefixes, [1, 2]);
+        assert_eq!(last.as_deref(), Some(&b"2"[..]));
     }
 
     #[test]

@@ -232,6 +232,26 @@ impl Admin<'_> {
     }
 }
 
+/// Takes a database back to what an older version of Rookery wrote.
+pub fn downgrade(connection: &rusqlite::Connection, version: u32) {
+    let undo = [
+        "DROP TABLE readings;",
+        "DROP TABLE updates;",
+        "DROP TABLE guests; DROP TABLE jobs;",
+        "DROP INDEX one_api_prefix; ALTER TABLE nodes DROP COLUMN api_prefix;
+         ALTER TABLE nodes DROP COLUMN api_name;
+         DELETE FROM settings WHERE key = 'last_api_prefix';",
+        "DROP TABLE api_grants; DROP TABLE api_tokens; DROP TABLE api_actions;
+         ALTER TABLE guests DROP COLUMN identity;",
+    ];
+    for sql in undo[version as usize - 1..].iter().rev() {
+        connection.execute_batch(sql).unwrap();
+    }
+    connection
+        .pragma_update(None, "user_version", version)
+        .unwrap();
+}
+
 pub fn cookie(response: &Response) -> String {
     let header = response.headers()["set-cookie"].to_str().unwrap();
     header.split(';').next().unwrap().to_owned()

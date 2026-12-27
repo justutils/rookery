@@ -123,9 +123,19 @@ pub async fn login(
     Body(body): Body<Login>,
 ) -> Result<Response, ApiError> {
     same_origin(&uri, &headers)?;
-    begin_attempt(&state, client)?;
-    if !state.auth.is_password(&state.db, body.password).await? {
-        tracing::warn!("failed login from {}", client.ip());
+    confirm_password(&state, client, body.password).await?;
+    open_session(&state).await
+}
+
+/// Checks the administrator's password. Wrong ones slow down their sender.
+pub async fn confirm_password(
+    state: &AppState,
+    client: SocketAddr,
+    password: String,
+) -> Result<(), ApiError> {
+    begin_attempt(state, client)?;
+    if !state.auth.is_password(&state.db, password).await? {
+        tracing::warn!("wrong password from {}", client.ip());
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "wrong_password",
@@ -133,7 +143,7 @@ pub async fn login(
         ));
     }
     state.auth.attempt_succeeded(client.ip());
-    open_session(&state).await
+    Ok(())
 }
 
 pub async fn logout(

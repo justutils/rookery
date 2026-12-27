@@ -7,12 +7,14 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
-use crate::db::Db;
+use crate::db::{Db, get_setting, set_setting};
 use crate::pve::{Endpoint, PveClient, Token};
 use crate::secrets::SecretBox;
 use crate::state::{Mode, Saved, Transition};
 
 const DEFAULT_PORT: u16 = 8006;
+pub const LAST_PREFIX: u16 = 999;
+const GIVEN_PREFIX: &str = "last_api_prefix";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Node {
@@ -28,6 +30,17 @@ pub struct Node {
     pub broadcast: Option<Ipv4Addr>,
     /// Whether Rookery itself runs on this node.
     pub hosts_panel: bool,
+    /// The first digits of the IDs of its guests in the API, from 1 to 999.
+    /// In a new node, 0 asks for the next one.
+    pub api_prefix: u16,
+    /// Its name in the API, when the one of Proxmox is not good.
+    pub api_name: Option<String>,
+}
+
+impl Node {
+    pub fn name_in_api(&self) -> &str {
+        self.api_name.as_deref().unwrap_or(&self.pve_node)
+    }
 }
 
 #[derive(Clone)]
@@ -42,12 +55,16 @@ pub enum SaveError {
     NameTaken,
     #[error("This server was added already")]
     AddressTaken,
+    #[error("Another server has this prefix")]
+    PrefixTaken,
+    #[error("Another server has this name in the API")]
+    ApiNameTaken,
     #[error("This server does not exist")]
     NotFound,
 }
 
 const COLUMNS: &str = "id, name, host, port, pve_node, fingerprint, token_id, mode, mac, \
-                       broadcast, hosts_panel";
+                       broadcast, hosts_panel, api_prefix, api_name";
 
 impl NodeStore {
     pub fn new(db: Db, secrets: SecretBox) -> NodeStore {
@@ -70,16 +87,21 @@ impl NodeStore {
     }
 
     /// Saves a new node. `node.id` is ignored.
-    pub async fn insert(&self, node: Node, secret: String) -> Result<Node> {
+    pub async fn insert(&self, mut node: Node, secret: String) -> Result<Node> {
         let secrets = self.secrets.clone();
         self.db
             .call(move |connection| {
                 let transaction = connection.transaction()?;
                 release_panel_host(&transaction, &node)?;
+                check_api_name(&transaction, &node)?;
+                if node.api_prefix == 0 {
+                    node.api_prefix = next_prefix(&transaction)?;
+                }
                 let result = transaction.execute(
                     "INSERT INTO nodes (name, host, port, pve_node, fingerprint, token_id, mode,
-                                        mac, broadcast, hosts_panel, token_secret)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, x'')",
+                                        mac, broadcast, hosts_panel, api_prefix, api_name,
+                                        token_secret)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, x'')",
                     params![
                         node.name,
                         node.host,
@@ -91,9 +113,12 @@ impl NodeStore {
                         node.mac,
                         node.broadcast.map(|address| address.to_string()),
                         node.hosts_panel,
+                        node.api_prefix,
+                        node.api_name,
                     ],
                 );
                 result.map_err(taken)?;
+                keep_prefix(&transaction, node.api_prefix)?;
                 let id = transaction.last_insert_rowid();
                 save_secret(&transaction, &secrets, id, &secret)?;
                 transaction.commit()?;
@@ -109,11 +134,13 @@ impl NodeStore {
             .call(move |connection| {
                 let transaction = connection.transaction()?;
                 release_panel_host(&transaction, &node)?;
+                check_api_name(&transaction, &node)?;
                 let result = transaction.execute(
                     "UPDATE nodes SET name = ?1, host = ?2, port = ?3, pve_node = ?4,
                                       fingerprint = ?5, token_id = ?6, mode = ?7, mac = ?8,
-                                      broadcast = ?9, hosts_panel = ?10
-                     WHERE id = ?11",
+                                      broadcast = ?9, hosts_panel = ?10,
+                                      api_prefix = ?11, api_name = ?12
+                     WHERE id = ?13",
                     params![
                         node.name,
                         node.host,
@@ -125,12 +152,15 @@ impl NodeStore {
                         node.mac,
                         node.broadcast.map(|address| address.to_string()),
                         node.hosts_panel,
+                        node.api_prefix,
+                        node.api_name,
                         node.id,
                     ],
                 );
                 if result.map_err(taken)? == 0 {
                     bail!(SaveError::NotFound);
                 }
+                keep_prefix(&transaction, node.api_prefix)?;
                 if let Some(secret) = secret {
                     save_secret(&transaction, &secrets, node.id, &secret)?;
                 }
@@ -234,6 +264,8 @@ fn read_node(row: &Row<'_>) -> rusqlite::Result<Node> {
         mac: row.get(8)?,
         broadcast: broadcast.and_then(|text| text.parse().ok()),
         hosts_panel: row.get(10)?,
+        api_prefix: row.get(11)?,
+        api_name: row.get(12)?,
     })
 }
 
@@ -241,6 +273,46 @@ fn read_node(row: &Row<'_>) -> rusqlite::Result<Node> {
 fn release_panel_host(connection: &Connection, node: &Node) -> Result<()> {
     if node.hosts_panel {
         connection.execute("UPDATE nodes SET hosts_panel = 0", [])?;
+    }
+    Ok(())
+}
+
+/// The prefix after the last one given. The one of a removed node comes back only when
+/// there are no others, because scripts may still use its IDs.
+fn next_prefix(connection: &Connection) -> Result<u16> {
+    let mut statement = connection.prepare("SELECT api_prefix FROM nodes")?;
+    let used = statement.query_map([], |row| row.get(0))?;
+    let used = used.collect::<Result<Vec<u16>, _>>()?;
+    let next = last_prefix(connection)? + 1;
+    (next..=LAST_PREFIX)
+        .chain(1..=LAST_PREFIX)
+        .find(|prefix| !used.contains(prefix))
+        .ok_or_else(|| SaveError::PrefixTaken.into())
+}
+
+fn last_prefix(connection: &Connection) -> Result<u16> {
+    let last = get_setting(connection, GIVEN_PREFIX)?.unwrap_or_default();
+    Ok(std::str::from_utf8(&last)?.parse().unwrap_or(0))
+}
+
+fn keep_prefix(connection: &Connection, prefix: u16) -> Result<()> {
+    if prefix > last_prefix(connection)? {
+        set_setting(connection, GIVEN_PREFIX, prefix.to_string().as_bytes())?;
+    }
+    Ok(())
+}
+
+/// A chosen name must be free. Two nodes with the same name in Proxmox can be saved:
+/// the API serves one of them, and the page asks for a name for the other.
+fn check_api_name(connection: &Connection, node: &Node) -> Result<()> {
+    let Some(name) = &node.api_name else {
+        return Ok(());
+    };
+    let sql = "SELECT COUNT(*) FROM nodes
+               WHERE id != ?1 AND COALESCE(api_name, pve_node) = ?2 COLLATE NOCASE";
+    let others: i64 = connection.query_row(sql, params![node.id, name], |row| row.get(0))?;
+    if others > 0 {
+        bail!(SaveError::ApiNameTaken);
     }
     Ok(())
 }
@@ -263,6 +335,8 @@ fn taken(error: rusqlite::Error) -> anyhow::Error {
         SaveError::NameTaken.into()
     } else if text.contains("UNIQUE") && text.contains("nodes.host") {
         SaveError::AddressTaken.into()
+    } else if text.contains("UNIQUE") && text.contains("nodes.api_prefix") {
+        SaveError::PrefixTaken.into()
     } else {
         error.into()
     }
@@ -330,6 +404,11 @@ pub fn is_host_name(text: &str) -> bool {
                 && !label.ends_with('-')
                 && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         })
+}
+
+/// The names that Proxmox gives to its nodes.
+pub fn is_node_name(text: &str) -> bool {
+    text.len() <= 63 && !text.contains('.') && is_host_name(text)
 }
 
 /// Reads a token. A whole token pasted as the ID is split in its two parts.

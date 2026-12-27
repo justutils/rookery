@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 use super::{Admin, ApiError, Body};
 use crate::AppState;
 use crate::nodes::{
-    Node, SaveError, format_mac, parse_endpoint, parse_fingerprint, parse_mac, parse_token,
+    LAST_PREFIX, Node, SaveError, format_mac, is_node_name, parse_endpoint, parse_fingerprint,
+    parse_mac, parse_token,
 };
 use crate::poller::NodeView;
 use crate::pve::{
@@ -63,6 +64,9 @@ pub struct NodeInput {
     broadcast: Option<Ipv4Addr>,
     #[serde(default)]
     hosts_panel: bool,
+    /// Without these two, a new node gets the usual ones and a saved node keeps its own.
+    api_prefix: Option<u16>,
+    api_name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -93,6 +97,8 @@ pub async fn create(
         mac: fields.mac,
         broadcast: input.broadcast,
         hosts_panel: input.hosts_panel,
+        api_prefix: fields.api_prefix.unwrap_or(0),
+        api_name: fields.api_name.flatten(),
     };
     let node = state.nodes.insert(node, token.secret).await?;
     state.poller.reload(node.id).await?;
@@ -156,6 +162,8 @@ pub async fn update(
         mac: fields.mac,
         broadcast: input.broadcast,
         hosts_panel: input.hosts_panel,
+        api_prefix: fields.api_prefix.unwrap_or(old.api_prefix),
+        api_name: fields.api_name.unwrap_or(old.api_name),
     };
     let node = state
         .nodes
@@ -179,6 +187,7 @@ pub async fn remove(
     }
     state.poller.remove(id).await;
     state.jobs.remove_node(id);
+    state.tokens.remove_node(id);
     state.cache.forget(id);
     tracing::info!("server {id} removed");
     Ok(StatusCode::NO_CONTENT)
@@ -192,6 +201,9 @@ pub async fn find(state: &AppState, id: i64) -> Result<Node, ApiError> {
 struct Fields {
     name: String,
     mac: Option<String>,
+    api_prefix: Option<u16>,
+    /// The outer one says whether it was sent. An empty name removes it.
+    api_name: Option<Option<String>>,
 }
 
 impl NodeInput {
@@ -234,9 +246,23 @@ impl NodeInput {
             .map(parse_mac)
             .transpose()
             .map_err(invalid("invalid_mac"))?;
+        let prefixes = 1..=LAST_PREFIX;
+        if self.api_prefix.is_some_and(|one| !prefixes.contains(&one)) {
+            return Err(refused("invalid_prefix", "Use a prefix from 1 to 999"));
+        }
+        let api_name = self.api_name.as_deref().map(str::trim);
+        if api_name.is_some_and(|name| !name.is_empty() && !is_node_name(name)) {
+            return Err(refused(
+                "invalid_api_name",
+                "Use letters, digits and hyphens, with no hyphen at the ends",
+            ));
+        }
+        let api_name = api_name.map(|name| (!name.is_empty()).then(|| name.to_owned()));
         Ok(Fields {
             name: name.to_owned(),
             mac: mac.map(format_mac),
+            api_prefix: self.api_prefix,
+            api_name,
         })
     }
 }

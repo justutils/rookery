@@ -6,7 +6,7 @@ use reqwest::Method;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use support::fake_pve::FakePve;
-use support::{Admin, TestServer, node_input};
+use support::{Admin, TestServer, downgrade, node_input};
 
 const LXC: &str = "/nodes/node-a/lxc";
 const CONFIG: &str = "/nodes/node-a/lxc/102/config";
@@ -369,12 +369,9 @@ async fn old_readings_still_load() {
     // Back to what stage 2 wrote.
     let connection = Connection::open(path).unwrap();
     connection
-        .execute_batch("DROP TABLE guests; DROP TABLE jobs;")
-        .unwrap();
-    connection
         .execute("UPDATE readings SET data = ?1", [old.to_string()])
         .unwrap();
-    connection.pragma_update(None, "user_version", 3).unwrap();
+    downgrade(&connection, 3);
     drop(connection);
     let server = server.restart().await;
     let mut readings = Vec::new();

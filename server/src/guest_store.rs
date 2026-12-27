@@ -15,6 +15,7 @@ use crate::guests::{
     is_same_guest, networks, next_state,
 };
 use crate::pve::{GuestConfig, GuestKind, GuestStatus, Interface};
+use crate::secrets::random;
 
 /// Guests turn on one after the other after their node.
 const BOOT_SECONDS: u64 = 300;
@@ -65,12 +66,31 @@ struct Entry {
     unsaved: bool,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Choices {
     mode: GuestMode,
     stopped_by_user: bool,
     labels: Vec<Label>,
     links: Vec<Link>,
+    /// Another one for each new guest, also with the ID and the name of an old one.
+    /// 0 is no identity: no permission can be for this guest.
+    identity: i64,
+}
+
+impl Default for Choices {
+    fn default() -> Choices {
+        Choices {
+            mode: GuestMode::default(),
+            stopped_by_user: false,
+            labels: Vec::new(),
+            links: Vec::new(),
+            identity: new_identity(),
+        }
+    }
+}
+
+fn new_identity() -> i64 {
+    random().map_or(0, |bytes| i64::from_le_bytes(bytes) & i64::MAX | 1)
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -198,10 +218,19 @@ impl Guests {
         Ok(entry.ok_or(GuestNotFound)?.view(book.online))
     }
 
+    /// What tells this guest from others that had or will have its ID. There is none while
+    /// a guest has a new name and nobody has looked yet if it is still the same one.
+    pub fn identity(&self, node_id: i64, vmid: u32) -> Option<i64> {
+        let books = lock(&self.books);
+        let entry = books.get(&node_id)?.entries.get(&vmid)?;
+        let sure = entry.last.present && entry.last.known_as == entry.last.status.name;
+        Some(entry.choices.identity).filter(|identity| sure && *identity != 0)
+    }
+
     /// Takes the guests of a node from the database.
     pub async fn load(&self, node_id: i64) -> Result<()> {
         let rows = self.db.call(move |connection| {
-            let sql = "SELECT vmid, mode, stopped_by_user, labels, links, last
+            let sql = "SELECT vmid, mode, stopped_by_user, labels, links, last, identity
                        FROM guests WHERE node_id = ?1";
             let mut statement = connection.prepare(sql)?;
             let rows = statement.query_map([node_id], |row| {
@@ -213,13 +242,14 @@ impl Guests {
                     text(3)?,
                     text(4)?,
                     text(5)?,
+                    row.get(6)?,
                 ))
             })?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         });
         let mut entries = BTreeMap::new();
         let mut without_reading = HashMap::new();
-        for (vmid, mode, stopped_by_user, labels, links, last) in rows.await? {
+        for (vmid, mode, stopped_by_user, labels, links, last, identity) in rows.await? {
             let mode = if mode == "always" {
                 GuestMode::Always
             } else {
@@ -230,6 +260,7 @@ impl Guests {
                 stopped_by_user,
                 labels: serde_json::from_str(&labels).unwrap_or_default(),
                 links: serde_json::from_str(&links).unwrap_or_default(),
+                identity,
             };
             // Another version may have written it in another way. The next list brings it back.
             let Ok(last) = serde_json::from_str::<Last>(&last) else {
@@ -363,6 +394,8 @@ impl Guests {
             for (vmid, entry) in &mut book.entries {
                 if entry.last.present && !list.iter().any(|status| status.vmid == *vmid) {
                     entry.last.present = false;
+                    // It was deleted, and what comes back later may be another one.
+                    entry.choices.identity = new_identity();
                     entry.unsaved = true;
                 }
             }
@@ -600,11 +633,12 @@ fn write_rows(
             GuestMode::OnDemand => "on_demand",
         };
         transaction.execute(
-            "INSERT INTO guests (node_id, vmid, mode, stopped_by_user, labels, links, last)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO guests (node_id, vmid, mode, stopped_by_user, labels, links, last,
+                                 identity)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT (node_id, vmid) DO UPDATE SET mode = excluded.mode,
                stopped_by_user = excluded.stopped_by_user, labels = excluded.labels,
-               links = excluded.links, last = excluded.last",
+               links = excluded.links, last = excluded.last, identity = excluded.identity",
             params![
                 node_id,
                 vmid,
@@ -613,6 +647,7 @@ fn write_rows(
                 serde_json::to_string(&choices.labels)?,
                 serde_json::to_string(&choices.links)?,
                 serde_json::to_string(&entry.last)?,
+                choices.identity,
             ],
         )?;
     }

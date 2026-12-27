@@ -282,3 +282,86 @@ async fn delete_sends_nothing_to_proxmox() {
     assert_eq!(fake.requests().len(), requests.len());
     assert_eq!(admin.get("/api/nodes").await.1, json!([]));
 }
+
+async fn add_with(admin: &support::Admin<'_>, fake: &FakePve, more: Value) -> (u16, Value) {
+    let mut input = node_input(fake);
+    input["name"] = json!(format!("Node {}", fake.endpoint().port));
+    for (key, value) in more.as_object().unwrap() {
+        input[key] = value.clone();
+    }
+    admin.send(Method::POST, "/api/nodes", input).await
+}
+
+#[tokio::test]
+async fn nodes_get_the_next_prefix() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let (a, b, c) = tokio::join!(FakePve::start(), FakePve::start(), FakePve::start());
+    assert_eq!(
+        add_with(&admin, &a, json!({})).await.1["node"]["api_prefix"],
+        1
+    );
+    let (_, second) = add_with(&admin, &b, json!({})).await;
+    assert_eq!(second["node"]["api_prefix"], 2);
+    let path = format!("/api/nodes/{}", second["node"]["id"]);
+    admin.send(Method::DELETE, &path, json!({})).await;
+    // Scripts may still use the IDs of the removed node.
+    assert_eq!(
+        add_with(&admin, &b, json!({})).await.1["node"]["api_prefix"],
+        3
+    );
+    // The last number is used, so the first free one follows.
+    let (_, last) = add_with(&admin, &c, json!({ "api_prefix": 999 })).await;
+    assert_eq!(last["node"]["api_prefix"], 999);
+    let d = FakePve::start().await;
+    assert_eq!(
+        add_with(&admin, &d, json!({})).await.1["node"]["api_prefix"],
+        2
+    );
+}
+
+#[tokio::test]
+async fn prefix_and_api_name_are_checked() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let (a, b) = tokio::join!(FakePve::start(), FakePve::start());
+    add_with(&admin, &a, json!({})).await;
+    for (more, status, code) in [
+        (json!({ "api_prefix": 0 }), 422, "invalid_prefix"),
+        (json!({ "api_prefix": 1000 }), 422, "invalid_prefix"),
+        (json!({ "api_prefix": 1 }), 409, "prefix_taken"),
+        (json!({ "api_name": "a.b" }), 422, "invalid_api_name"),
+        (json!({ "api_name": "-a" }), 422, "invalid_api_name"),
+        (json!({ "api_name": "NODE-A" }), 409, "api_name_taken"),
+    ] {
+        let (found, body) = add_with(&admin, &b, more.clone()).await;
+        assert_eq!(
+            (found, &body["error"]["code"]),
+            (status, &json!(code)),
+            "{more}"
+        );
+    }
+    let (status, body) = add_with(&admin, &b, json!({ "api_name": "node-two" })).await;
+    assert_eq!(status, 201, "{body}");
+    let path = format!("/api/nodes/{}", body["node"]["id"]);
+
+    // An edit that says nothing about them changes nothing.
+    let mut input = node_input(&b);
+    input["name"] = json!("Renamed");
+    let (status, body) = admin.send(Method::PUT, &path, input.clone()).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["node"]["api_prefix"], 2);
+    assert_eq!(body["node"]["api_name"], "node-two");
+
+    input["api_prefix"] = json!(40);
+    input["api_name"] = json!("");
+    let (_, body) = admin.send(Method::PUT, &path, input.clone()).await;
+    assert_eq!(body["node"]["api_prefix"], 40);
+    assert_eq!(body["node"]["api_name"], Value::Null);
+    input["api_prefix"] = json!(1);
+    let (status, body) = admin.send(Method::PUT, &path, input).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (409, &json!("prefix_taken"))
+    );
+}
