@@ -16,6 +16,7 @@ use crate::nodes::{Node, NodeStore};
 use crate::pve::{Missing, NodeStatus, PveClient, PveError, missing_privileges};
 use crate::readings::Readings;
 use crate::state::{Event, NodeState, Problem, Saved, View};
+use crate::updates::NodeUpdates;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct NodeView {
@@ -45,6 +46,8 @@ struct Shared {
     changes: watch::Sender<u64>,
     readings: Mutex<HashMap<i64, Numbered>>,
     readings_changes: watch::Sender<u64>,
+    updates: Mutex<HashMap<i64, Arc<NodeUpdates>>>,
+    updates_changes: watch::Sender<u64>,
 }
 
 struct Watched {
@@ -107,6 +110,8 @@ impl Poller {
                 changes: watch::Sender::new(0),
                 readings: Mutex::default(),
                 readings_changes: watch::Sender::new(0),
+                updates: Mutex::default(),
+                updates_changes: watch::Sender::new(0),
             }),
         }
     }
@@ -165,6 +170,7 @@ impl Poller {
             current.readings = None;
             self.save_readings(current).await;
             self.publish_readings(current);
+            self.set_updates(current, None).await;
         }
         self.apply(current, Event::ModeChanged(mode)).await;
     }
@@ -187,6 +193,9 @@ impl Poller {
         };
         self.publish(&current);
         self.publish_readings(&current);
+        if let Some(updates) = self.shared.store.saved_updates(id).await? {
+            self.publish_updates(id, Some(updates));
+        }
         let current = Arc::new(AsyncMutex::new(current));
         let tasks = self.spawn(id, &current);
         if let Some(old) = lock(&self.shared.watched).insert(id, Watched { current, tasks }) {
@@ -204,6 +213,7 @@ impl Poller {
         watched.current.lock().await.removed = true;
         lock(&self.shared.views).remove(&id);
         lock(&self.shared.readings).remove(&id);
+        self.publish_updates(id, None);
         self.shared.changes.send_modify(|count| *count += 1);
     }
 
@@ -224,6 +234,17 @@ impl Poller {
 
     pub fn subscribe_readings(&self) -> watch::Receiver<u64> {
         self.shared.readings_changes.subscribe()
+    }
+
+    /// The pending updates of every node that ever told them.
+    pub fn updates(&self) -> Vec<Arc<NodeUpdates>> {
+        let mut updates: Vec<_> = lock(&self.shared.updates).values().cloned().collect();
+        updates.sort_by_key(|updates| updates.node_id);
+        updates
+    }
+
+    pub fn subscribe_updates(&self) -> watch::Receiver<u64> {
+        self.shared.updates_changes.subscribe()
     }
 
     /// Holds a node still: until the result is dropped, nothing else changes its state.
@@ -267,6 +288,7 @@ impl Poller {
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut client = None;
         let mut last: Option<(Instant, u64)> = None;
+        let mut last_updates: Option<(Instant, u64)> = None;
         loop {
             ticks.tick().await;
             let (name, returns, slow) = {
@@ -294,18 +316,33 @@ impl Poller {
                 slow.unwrap_or_default().refresh(client, &name, now),
                 client.permissions(),
             );
-            let mut current = current.lock().await;
-            if current.removed {
-                return;
+            {
+                let mut current = current.lock().await;
+                if current.removed {
+                    return;
+                }
+                if let Some(readings) = &mut current.readings {
+                    readings.slow = Some(slow);
+                    current.unsaved = true;
+                    self.publish_readings(&current);
+                }
+                if let Ok(permissions) = permissions {
+                    current.missing = missing_privileges(&permissions, &name);
+                    self.publish(&current);
+                }
             }
-            if let Some(readings) = &mut current.readings {
-                readings.slow = Some(slow);
-                current.unsaved = true;
-                self.publish_readings(&current);
+            let every = self.shared.timing.updates;
+            if last_updates.is_some_and(|(at, seen)| at.elapsed() < every && seen == returns) {
+                continue;
             }
-            if let Ok(permissions) = permissions {
-                current.missing = missing_privileges(&permissions, &name);
-                self.publish(&current);
+            match NodeUpdates::read(client, id, &name, now).await {
+                Ok(updates) => {
+                    last_updates = Some((Instant::now(), returns));
+                    let current = current.lock().await;
+                    self.set_updates(&current, Some(updates)).await;
+                }
+                // It tries again with the next slow readings.
+                Err(error) => tracing::debug!("server {id}: cannot read its updates: {error}"),
             }
         }
     }
@@ -377,6 +414,32 @@ impl Poller {
             }
         }
         self.publish(current);
+    }
+
+    async fn set_updates(&self, current: &Current, mut updates: Option<NodeUpdates>) {
+        if current.removed {
+            return;
+        }
+        let id = current.node.id;
+        if let Some(new) = &mut updates {
+            // A node forgets its old tasks, but what it said once is still true.
+            let old = lock(&self.shared.updates).get(&id).cloned();
+            new.checked_at = new.checked_at.or(old.and_then(|old| old.checked_at));
+        }
+        if let Err(error) = self.shared.store.save_updates(id, updates.as_ref()).await {
+            tracing::error!("server {id}: cannot save its updates: {error:#}");
+        }
+        self.publish_updates(id, updates);
+    }
+
+    fn publish_updates(&self, id: i64, updates: Option<NodeUpdates>) {
+        let mut all = lock(&self.shared.updates);
+        match updates {
+            Some(updates) => all.insert(id, Arc::new(updates)),
+            None => all.remove(&id),
+        };
+        drop(all);
+        self.shared.updates_changes.send_modify(|count| *count += 1);
     }
 
     async fn save_readings(&self, current: &mut Current) {

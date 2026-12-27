@@ -8,6 +8,7 @@ mod events;
 mod nodes;
 mod power;
 mod reads;
+mod updates;
 
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
@@ -30,6 +31,7 @@ pub fn router(state: AppState) -> Router {
         .route("/login", post(auth::login))
         .route("/logout", post(auth::logout))
         .route("/events", get(events::events))
+        .route("/updates", get(updates::list))
         .route("/dashboard", get(dashboard::get).put(dashboard::save))
         .route("/nodes", get(nodes::list).post(nodes::create))
         .route("/nodes/probe", post(nodes::probe))

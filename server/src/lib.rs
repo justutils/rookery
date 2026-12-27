@@ -13,6 +13,7 @@ pub mod readings;
 pub mod secrets;
 pub mod state;
 mod tls;
+pub mod updates;
 
 use std::net::{SocketAddr, TcpListener};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};

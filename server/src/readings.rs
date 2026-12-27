@@ -1,11 +1,14 @@
 //! The last values that each node gave, kept for when it is off.
 
 use anyhow::Result;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::nodes::NodeStore;
 use crate::pve::{GuestStatus, NodeStatus, PveClient, Range, Storage};
+
+const TABLE: &str = "readings";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Readings {
@@ -85,31 +88,49 @@ impl Slow {
 }
 
 impl NodeStore {
-    /// Values written by another version may not be readable. They are only the last ones.
     pub async fn saved_readings(&self, id: i64) -> Result<Option<Readings>> {
-        self.db
-            .call(move |connection| {
-                let sql = "SELECT data FROM readings WHERE node_id = ?1";
-                let text: Option<String> = connection
-                    .query_row(sql, [id], |row| row.get(0))
-                    .optional()?;
-                Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
-            })
-            .await
+        self.load_last(TABLE, id).await
     }
 
     /// `None` forgets them.
     pub async fn save_readings(&self, id: i64, readings: Option<&Readings>) -> Result<()> {
-        let text = readings.map(serde_json::to_string).transpose()?;
+        self.save_last(TABLE, id, readings).await
+    }
+
+    /// Values written by another version may not be readable. They are only the last ones.
+    pub(crate) async fn load_last<T: DeserializeOwned>(
+        &self,
+        table: &'static str,
+        id: i64,
+    ) -> Result<Option<T>> {
+        let load = move |connection: &mut Connection| {
+            let sql = format!("SELECT data FROM {table} WHERE node_id = ?1");
+            let text = connection.query_row(&sql, [id], |row| row.get(0));
+            Ok(text.optional()?)
+        };
+        let text: Option<String> = self.db.call(load).await?;
+        Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
+    }
+
+    pub(crate) async fn save_last<T: Serialize>(
+        &self,
+        table: &'static str,
+        id: i64,
+        value: Option<&T>,
+    ) -> Result<()> {
+        let text = value.map(serde_json::to_string).transpose()?;
         self.db
             .call(move |connection| {
                 match text {
                     Some(text) => connection.execute(
-                        "INSERT INTO readings (node_id, data) VALUES (?1, ?2)
-                         ON CONFLICT (node_id) DO UPDATE SET data = excluded.data",
+                        &format!(
+                            "INSERT INTO {table} (node_id, data) VALUES (?1, ?2)
+                             ON CONFLICT (node_id) DO UPDATE SET data = excluded.data"
+                        ),
                         params![id, text],
                     )?,
-                    None => connection.execute("DELETE FROM readings WHERE node_id = ?1", [id])?,
+                    None => connection
+                        .execute(&format!("DELETE FROM {table} WHERE node_id = ?1"), [id])?,
                 };
                 Ok(())
             })

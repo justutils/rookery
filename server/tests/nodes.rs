@@ -250,9 +250,13 @@ async fn delete_sends_nothing_to_proxmox() {
     let admin = server.set_up().await;
     let url = add(&admin, node_input(&fake)).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
-    fake.forget_requests();
     assert_eq!(admin.send(Method::DELETE, &url, Value::Null).await.0, 204);
     assert_eq!(admin.send(Method::DELETE, &url, Value::Null).await.0, 404);
-    assert!(fake.requests().is_empty());
+    // A poll may have been on its way. After it, nothing.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let requests = fake.requests();
+    assert!(requests.iter().all(|request| request.method == "GET"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(fake.requests().len(), requests.len());
     assert_eq!(admin.get("/api/nodes").await.1, json!([]));
 }

@@ -246,7 +246,9 @@ async fn migrates_a_stage_1_database() {
     let path = server.dir.path().join("rookery.db");
     // Back to what stage 1 wrote.
     let connection = Connection::open(path).unwrap();
-    connection.execute_batch("DROP TABLE readings;").unwrap();
+    connection
+        .execute_batch("DROP TABLE readings; DROP TABLE updates;")
+        .unwrap();
     connection.pragma_update(None, "user_version", 1).unwrap();
     drop(connection);
     let server = server.restart().await;

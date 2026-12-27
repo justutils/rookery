@@ -170,8 +170,8 @@ async fn quiet_events_have_pings_that_the_page_can_see() {
     let admin = server.set_up().await;
     let mut events = admin.events().await;
     events.next().await.unwrap();
-    let next = tokio::time::timeout(Duration::from_secs(3), events.next_name());
-    assert_eq!(next.await.unwrap().unwrap(), "ping");
+    let next = tokio::time::timeout(Duration::from_secs(3), events.next_of("ping"));
+    assert_eq!(next.await.unwrap(), Some(json!({})));
 }
 
 #[tokio::test]

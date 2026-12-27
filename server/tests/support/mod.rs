@@ -32,6 +32,7 @@ pub fn config(data_dir: &Path) -> Config {
         timing: Timing {
             poll: Duration::from_millis(20),
             slow: Duration::from_millis(50),
+            updates: Duration::from_secs(3600),
             save: Duration::from_millis(200),
             keep_alive: Duration::from_millis(100),
         },

@@ -28,6 +28,11 @@ CREATE TABLE readings (
   node_id INTEGER PRIMARY KEY REFERENCES nodes (id) ON DELETE CASCADE,
   data TEXT NOT NULL);
 ",
+    "
+CREATE TABLE updates (
+  node_id INTEGER PRIMARY KEY REFERENCES nodes (id) ON DELETE CASCADE,
+  data TEXT NOT NULL);
+",
 ];
 
 #[derive(Clone)]

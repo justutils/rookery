@@ -22,7 +22,9 @@ pub async fn events(
     let mut nodes = state.poller.subscribe();
     let mut readings = state.poller.subscribe_readings();
     let mut dashboard = state.dashboard.subscribe();
+    let mut updates = state.poller.subscribe_updates();
     nodes.mark_changed();
+    updates.mark_changed();
     dashboard.mark_changed();
     readings.mark_changed();
     let mut checks = tokio::time::interval(state.config.timing.keep_alive);
@@ -34,6 +36,7 @@ pub async fn events(
         nodes,
         readings,
         dashboard,
+        updates,
         sent: HashMap::new(),
         checks,
         waiting: VecDeque::new(),
@@ -50,6 +53,7 @@ struct Page {
     nodes: watch::Receiver<u64>,
     readings: watch::Receiver<u64>,
     dashboard: watch::Receiver<u64>,
+    updates: watch::Receiver<u64>,
     /// The number of the last readings sent, for each node.
     sent: HashMap<i64, u64>,
     checks: Interval,
@@ -78,6 +82,12 @@ impl Page {
                             self.send("readings", json!({ "node_id": node_id, "readings": readings }))?;
                         }
                     }
+                }
+                result = self.updates.changed() => {
+                    result.ok()?;
+                    let updates = self.state.poller.updates();
+                    let summaries: Vec<_> = updates.iter().map(|node| node.summary()).collect();
+                    self.send("updates", summaries)?;
                 }
                 result = self.dashboard.changed() => {
                     result.ok()?;
