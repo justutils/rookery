@@ -26,8 +26,8 @@ pub enum PowerError {
 
 pub fn magic_packet(mac: [u8; 6]) -> [u8; 102] {
     let mut packet = [0xff; 102];
-    for copy in packet[6..].chunks_exact_mut(6) {
-        copy.copy_from_slice(&mac);
+    for copy in packet[6..].as_chunks_mut::<6>().0 {
+        *copy = mac;
     }
     packet
 }
