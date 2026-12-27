@@ -92,13 +92,13 @@ pub async fn log(
     Ok(json_response(bytes.await?))
 }
 
-struct Online {
-    pve_node: String,
-    version: Option<String>,
+pub(super) struct Online {
+    pub pve_node: String,
+    pub version: Option<String>,
 }
 
 /// A node that is off is not contacted: the page would only wait.
-async fn online(state: &AppState, id: i64) -> Result<(PveClient, Online), ApiError> {
+pub(super) async fn online(state: &AppState, id: i64) -> Result<(PveClient, Online), ApiError> {
     let views = state.poller.snapshot();
     let view = views.into_iter().find(|view| view.node.id == id);
     let view = view.ok_or_else(|| anyhow::Error::from(SaveError::NotFound))?;
@@ -116,7 +116,7 @@ async fn online(state: &AppState, id: i64) -> Result<(PveClient, Online), ApiErr
     Ok((state.nodes.client(id).await?, node))
 }
 
-fn refusal(error: PveError) -> ApiError {
+pub(super) fn refusal(error: PveError) -> ApiError {
     match error {
         PveError::Forbidden(message) => {
             ApiError::new(StatusCode::FORBIDDEN, "missing_privilege", message)
@@ -125,7 +125,7 @@ fn refusal(error: PveError) -> ApiError {
     }
 }
 
-fn invalid(_: QueryRejection) -> ApiError {
+pub(super) fn invalid(_: QueryRejection) -> ApiError {
     ApiError::new(
         StatusCode::BAD_REQUEST,
         "invalid_request",
@@ -142,7 +142,7 @@ fn json_response(bytes: Bytes) -> Response {
     ([(header::CONTENT_TYPE, "application/json")], bytes).into_response()
 }
 
-fn shorten(message: &mut String) {
+pub(super) fn shorten(message: &mut String) {
     if let Some((end, _)) = message.char_indices().nth(MESSAGE_LENGTH) {
         message.truncate(end);
         message.push('…');

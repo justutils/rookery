@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::fingerprint::Pin;
+use super::journal::{self, LogPage, LogQuery};
 use super::types::{
     self, AgentAnswer, ClusterEntry, FeatureEntry, GuestEntry, InterfaceEntry, JournalRecord,
     LineEntry, PendingEntry, SnapshotEntry, StorageEntry, TaskEntry, TaskStatusEntry, VersionEntry,
@@ -151,6 +152,36 @@ impl PveClient {
         let path = format!("/nodes/{node}/tasks?source=all&limit={limit}");
         let entries: Vec<TaskEntry> = self.get(&path).await?;
         Ok(entries.into_iter().map(Task::from).collect())
+    }
+
+    /// A part of the whole list, from the newest.
+    pub async fn task_list(
+        &self,
+        node: &str,
+        vmid: Option<u32>,
+        start: u32,
+        limit: u32,
+    ) -> Result<Vec<Task>, PveError> {
+        let mut path = format!("/nodes/{node}/tasks?source=all&limit={limit}&start={start}");
+        if let Some(vmid) = vmid {
+            let _ = write!(path, "&vmid={vmid}");
+        }
+        let entries: Vec<TaskEntry> = self.get_slow(&path).await?;
+        Ok(entries.into_iter().map(Task::from).collect())
+    }
+
+    /// `lines` counts only without a range.
+    pub async fn log_page(
+        &self,
+        node: &str,
+        query: &LogQuery,
+        levels: bool,
+        lines: u32,
+    ) -> Result<LogPage, PveError> {
+        let query = journal::address(query, levels, lines)?;
+        let url = format!("{}/nodes/{node}/journal?{query}", self.base);
+        let response = self.send(self.http.get(url).timeout(SLOW_TIMEOUT)).await?;
+        journal::read(response, levels).await
     }
 
     /// When the node last downloaded the lists of packages, if it remembers it.

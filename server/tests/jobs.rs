@@ -159,8 +159,10 @@ async fn failed_task_shows_the_proxmox_message() {
     let found = wait(&server, started, step("done")).await;
     assert_eq!(found["outcome"], "failed");
     assert_eq!(found["message"], "no space left");
-    let (status, lines) = admin.get(&format!("/api/jobs/{started}/log")).await;
-    assert_eq!((status, lines), (200, json!(["first", "second"])));
+    let (status, text) = admin
+        .get(&format!("/api/nodes/{id}/task-log?upid={UPID}"))
+        .await;
+    assert_eq!((status, &text["lines"]), (200, &json!(["first", "second"])));
     // Once read, it can be put away.
     let path = format!("/api/jobs/{started}");
     assert_eq!(admin.send(Method::DELETE, &path, Value::Null).await.0, 204);

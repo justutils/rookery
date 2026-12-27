@@ -6,6 +6,7 @@ import { type Key, t } from "./i18n.ts";
 import { networkWarning } from "./power-dialog.ts";
 import { lacks } from "./privilege.ts";
 import type { Store } from "./store.ts";
+import { openTaskLog } from "./task-log.ts";
 import type { GuestAction, Job } from "./types.ts";
 import { isOn } from "./widgets/scope.ts";
 
@@ -132,18 +133,7 @@ function outcome(job: Job, id: string, refuse: (message: string) => void): HTMLE
 }
 
 function showLog(job: Job): void {
-  openDialog(t("job.log_title", { action: actionName(job), name: job.guest_name }), (close) => {
-    const text = h("pre", { class: "log-text", tabindex: 0 }, t("app.working"));
-    call<string[]>("GET", `/jobs/${job.id}/log`).then(
-      (lines) => {
-        text.textContent = lines.length > 0 ? lines.join("\n") : t("job.log_empty");
-      },
-      (error) => {
-        text.textContent = messageOf(error);
-      },
-    );
-    return [h("div", {}, text, h("div", { class: "buttons" }, cancelButton(close, t("app.close"))))];
-  });
+  openTaskLog(t("job.log_title", { action: actionName(job), name: job.guest_name }), job.node_id, job.upid!);
 }
 
 function confirmNode({ node, guest }: Row, path: string): void {

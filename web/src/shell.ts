@@ -4,6 +4,7 @@ import { h, icon } from "./dom.ts";
 import { counted, t } from "./i18n.ts";
 import { guestPage } from "./guest-page.ts";
 import { guestsPage } from "./guests-page.ts";
+import { logsPage } from "./logs-page.ts";
 import { nodesPage } from "./nodes.ts";
 import { settingsPage } from "./settings-page.ts";
 import type { Store } from "./store.ts";
@@ -23,6 +24,7 @@ const PAGES: Record<string, (store: Store, query: string) => Page> = {
   "#/servers": nodesPage,
   "#/guests": guestsPage,
   "#/updates": updatesPage,
+  "#/logs": logsPage,
   "#/settings": settingsPage,
 };
 
@@ -33,6 +35,7 @@ function pageOf(address: string): { link: string; open: (store: Store, query: st
   return Object.hasOwn(PAGES, address) ? { link: address, open: PAGES[address]! } : null;
 }
 
+const LINES = "M5 6h14M5 12h14M5 18h9";
 const SLIDERS = "M4 7h9m5 0h2M4 17h2m5 0h9M13 4.5v5M6 14.5v5";
 const DOWNLOAD = "M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 20h14";
 
@@ -60,7 +63,8 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
   const count = h("span", { class: "count", hidden: true });
   const updates = h("a", { class: "updates", href: "#/updates" }, icon(DOWNLOAD), count);
   const settings = h("a", { href: "#/settings", "aria-label": t("nav.settings"), title: t("nav.settings") }, icon(SLIDERS));
-  links.push(updates, settings);
+  const logs = h("a", { href: "#/logs", "aria-label": t("nav.logs"), title: t("nav.logs") }, icon(LINES));
+  links.push(updates, logs, settings);
   const outlet = h("div", { class: "outlet" });
   const element = h(
     "div",

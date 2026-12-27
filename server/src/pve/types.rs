@@ -586,9 +586,16 @@ pub(super) struct JournalRecord {
     p: Option<u8>,
     #[serde(default)]
     msg: Option<String>,
+    /// A place in the log.
+    #[serde(default)]
+    c: Option<String>,
 }
 
 impl JournalRecord {
+    pub fn cursor(&self) -> Option<String> {
+        self.c.clone()
+    }
+
     pub fn into_entry(self) -> Option<LogEntry> {
         let other = matches!(
             self.ty.as_deref(),

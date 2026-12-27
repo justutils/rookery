@@ -8,6 +8,7 @@ mod error;
 mod events;
 mod guests;
 mod jobs;
+mod logs;
 mod nodes;
 mod power;
 mod reads;
@@ -73,7 +74,9 @@ pub fn router(state: AppState) -> Router {
             get(config::get).put(config::save),
         )
         .route("/jobs/{id}", delete(jobs::dismiss))
-        .route("/jobs/{id}/log", get(jobs::log))
+        .route("/nodes/{id}/task-list", get(logs::tasks))
+        .route("/nodes/{id}/task-log", get(logs::task_text))
+        .route("/nodes/{id}/journal", get(logs::journal))
         .route("/settings", get(jobs::settings).put(jobs::save_settings))
         .route("/nodes/{id}/start", post(power::start))
         .route("/nodes/{id}/shutdown", post(power::shutdown))

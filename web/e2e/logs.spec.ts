@@ -1,0 +1,94 @@
+import { expect, type Page, test } from "@playwright/test";
+
+import { add, command, overflow, setUp, useServer } from "./support.ts";
+
+useServer();
+
+const UPID = "UPID:node-a:0000000A:00000001:6B49D200:vzstart:102:user@pve:";
+const task = (n: number, status?: string) => ({
+  upid: UPID.replace("0000000A", String(n).padStart(8, "0")), type: "vzstart", id: "102", user: "user@pve",
+  starttime: 1799990000 - n * 60, ...(status && { endtime: 1799990001 - n * 60, status }),
+});
+const record = (n: number, p = 3) => ({ t: (1799990000 - n) * 1_000_000, id: "service", p, msg: `message <i>${n}</i>` });
+const journal = (cursor: string, ...records: object[]) =>
+  command(`answer 0 /journal ${JSON.stringify([{ ty: "cursor", c: cursor }, ...records, { ty: "cursor", c: "end" }])}`);
+
+const logs = (page: Page) => page.getByRole("link", { name: "Logs" }).click();
+const list = (page: Page) => page.locator("main .feed");
+
+test("the text of a running task grows", async ({ page }) => {
+  await setUp(page);
+  await command(`answer 0 /tasks ${JSON.stringify([task(0), ...Array.from({ length: 49 }, (_, i) => task(i + 1, "OK"))])}`);
+  const path = `/tasks/${task(0).upid}`;
+  await command(`answer 0 ${path}/status {"status":"running"}`);
+  await command(`answer 0 ${path}/log [{"n":1,"t":"first <b>line</b>"}]`);
+  await add(page, 0, "node-a");
+  await logs(page);
+  await expect(list(page).getByRole("listitem")).toHaveCount(50);
+  await command(`answer 0 /tasks ${JSON.stringify([task(50, "failure")])}`);
+  await page.getByRole("button", { name: "Older" }).click();
+  await expect(list(page).getByRole("listitem")).toHaveCount(51);
+  await expect(page.getByRole("button", { name: "Older" })).toBeHidden();
+  await list(page).getByRole("button", { name: "Text of Start container 102" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("first <b>line</b>");
+  await expect(dialog).toContainText("still running");
+  await command(`answer 0 ${path}/log [{"n":2,"t":"second"}]`);
+  await expect(dialog).toContainText("second");
+  await command(`answer 0 ${path}/log []`);
+  await command(`answer 0 ${path}/status {"status":"stopped","exitstatus":"OK"}`);
+  await expect(dialog.getByText("still running")).toHaveCount(0);
+});
+
+test("the page of a guest leads to its tasks", async ({ page }) => {
+  await setUp(page);
+  await command(`answer 0 /tasks ${JSON.stringify([task(1, "OK")])}`);
+  await add(page, 0, "node-a");
+  await page.getByRole("link", { name: /^VMs and containers/ }).first().click();
+  await page.getByRole("link", { name: "guest-102" }).click();
+  const card = page.getByRole("region", { name: "Latest tasks" });
+  await expect(card).toContainText("Start container 102");
+  await card.getByRole("link", { name: "All tasks" }).click();
+  await expect(page.getByLabel("ID of a VM or container")).toHaveValue("102");
+  await expect(list(page)).toContainText("Start container 102");
+});
+
+test("the system log has filters and older messages", async ({ page }) => {
+  await setUp(page);
+  await command("version 0 9.2.4");
+  await journal("s=1", record(1), record(0, 4));
+  await add(page, 0, "node-a");
+  await logs(page);
+  await page.getByRole("link", { name: "System" }).click();
+  await expect(list(page).getByRole("listitem")).toHaveCount(2);
+  // The newest is the first.
+  await expect(list(page).getByRole("listitem").first()).toContainText("message <i>0</i>");
+  await journal("s=0", record(2));
+  await page.getByRole("button", { name: "Older" }).click();
+  await expect(list(page).getByRole("listitem").last()).toContainText("message <i>2</i>");
+  await page.getByLabel("Messages").selectOption("error");
+  await expect(list(page).getByRole("listitem")).toHaveCount(1);
+  await page.getByLabel("Service").fill("a b");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("A service name can have")).toBeVisible();
+  await page.getByLabel("Service").fill("");
+  await page.getByLabel("From").fill("2026-01-01T10:00");
+  await page.getByLabel("To", { exact: true }).fill("2026-01-20T10:00");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("up to 7 days")).toBeVisible();
+  await page.getByLabel("To", { exact: true }).fill("2026-01-02T10:00");
+  await page.keyboard.press("Enter");
+  await expect(list(page).getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Older" })).toBeHidden();
+  await page.setViewportSize({ width: 360, height: 800 });
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/logs-phone.png` });
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  if (process.env.SHOTS) {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.screenshot({ path: `${process.env.SHOTS}/logs.png` });
+  }
+  await page.reload();
+  await expect(page.getByLabel("Messages")).toHaveValue("error");
+  await command("stop 0");
+  await expect(page.getByText("cannot be read while the server is off")).toBeVisible();
+});

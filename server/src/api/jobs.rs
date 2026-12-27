@@ -11,9 +11,6 @@ use crate::jobs::{self, Job, JobError};
 use crate::pve::GuestCommand;
 use crate::settings::Settings;
 
-/// The lines of a task that the page of a job shows.
-const LINES: u32 = 2000;
-
 type Guest = Path<(i64, u32)>;
 pub(super) type Accepted = Result<(StatusCode, Json<Job>), ApiError>;
 
@@ -59,22 +56,6 @@ pub(super) fn accepted(result: Result<anyhow::Result<Job>, tokio::task::JoinErro
     let job = result.map_err(anyhow::Error::from)??;
     tracing::info!("guest {}: {:?} requested", job.vmid, job.action);
     Ok((StatusCode::ACCEPTED, Json(job)))
-}
-
-/// What the Proxmox task of a job wrote.
-pub async fn log(
-    _: Admin,
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-) -> Result<Json<Vec<String>>, ApiError> {
-    let job = state.jobs.get(id)?;
-    let Some(upid) = job.upid else {
-        return Ok(Json(Vec::new()));
-    };
-    let node = state.poller.online_node(job.node_id);
-    let node = node.ok_or(JobError::NodeOff)?;
-    let client = state.nodes.client(job.node_id).await?;
-    Ok(Json(client.task_log(&node, &upid, 0, LINES).await?))
 }
 
 pub async fn dismiss(

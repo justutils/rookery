@@ -2,10 +2,12 @@
 
 mod client;
 mod fingerprint;
+mod journal;
 mod types;
 
 pub use client::{GuestCommand, NodeCommand, PveClient, is_snapshot_name};
 pub use fingerprint::read_fingerprint;
+pub use journal::{LogPage, LogQuery};
 pub use types::{
     Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Interface, Level, LogEntry, NodeStatus,
     Outcome, Package, Permissions, Range, Sample, Snapshot, Storage, Task, TaskState, Version,

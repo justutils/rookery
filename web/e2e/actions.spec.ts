@@ -34,7 +34,7 @@ test("a guest starts and stops from the widget", async ({ page }) => {
   await layout(page, [{ kind: "guests" }]);
   await page.getByRole("link", { name: "Dashboard" }).click();
   const item = widget(page, "VMs and containers").getByRole("listitem").filter({ hasText: "proxy" });
-  await item.getByRole("button", { name: "Start" }).click();
+  await item.getByRole("button", { name: "Start", exact: true }).click();
   await expect(item.getByText("Starting")).toBeVisible();
   await expect(item.getByRole("button")).toHaveCount(0);
   await list("running");
@@ -93,7 +93,7 @@ test("a server that is off is turned on after a yes", async ({ page }) => {
   await openGuest(page);
   await command("stop 0");
   await expect(page.getByText("was stopped")).toBeVisible();
-  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("node-a is off. Turn it on and start proxy?");
   await page.getByRole("button", { name: "Turn on node-a and start" }).click();
   await expect(page.getByText("Turning on node-a")).toBeVisible();
@@ -117,7 +117,7 @@ test("a setting decides about the server that is off", async ({ page }) => {
   await page.getByLabel(/^Do nothing/).check();
   await expect(page.getByText("Saved.")).toBeVisible();
   await open(page);
-  await expect(row(page, "proxy").getByRole("button", { name: "Start" })).toBeDisabled();
+  await expect(row(page, "proxy").getByRole("button", { name: "Start", exact: true })).toBeDisabled();
   await expect(row(page, "proxy")).toContainText("node-a cannot be reached. Turn it on first.");
   await settings.click();
   await page.getByLabel(/^Turn on the server too/).check();
@@ -134,7 +134,7 @@ test("a server without a MAC address cannot be turned on", async ({ page }) => {
   await openGuest(page);
   await command("stop 0");
   await expect(page.getByText("Rookery needs its MAC address")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Start" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Start", exact: true })).toBeDisabled();
 });
 
 test("a failure stays until it is put away", async ({ page }) => {
@@ -146,7 +146,7 @@ test("a failure stays until it is put away", async ({ page }) => {
   await command(`answer 0 /tasks/${UPID}/log [{"n":1,"t":"first line"},{"n":2,"t":"second line"}]`);
   await add(page, 0, "node-a");
   await openGuest(page);
-  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.getByText("Start: failed. no space <img")).toBeVisible();
   await page.reload();
   await expect(page.getByText("Start: failed. no space <img")).toBeVisible();
