@@ -320,3 +320,67 @@ async fn old_readings_still_load() {
     }
     assert_eq!(readings[0].2.as_ref().unwrap().at, 5);
 }
+
+async fn configuration(admin: &Admin<'_>, server: &TestServer, id: i64) -> (String, Value) {
+    wait(server, id, 102, |guest| !guest.is_null()).await;
+    let url = format!("/api/nodes/{id}/guests/102/config");
+    let (status, body) = admin.get(&url).await;
+    assert_eq!(status, 200, "{body}");
+    (url, body)
+}
+
+fn saved(fake: &FakePve) -> Vec<String> {
+    let requests = fake.requests().into_iter();
+    let changes = requests.filter(|request| request.method == "PUT");
+    changes.map(|request| request.body).collect()
+}
+
+#[tokio::test]
+async fn configuration_is_read_and_changed() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake).await;
+    let (url, mut found) = configuration(&admin, &server, id).await;
+    assert_eq!(found["settings"]["name"], "guest-102");
+    assert_eq!(found["settings"]["swap"], 512);
+    assert_eq!(found["pending"], json!(["memory", "swap"]));
+    assert_eq!(found["sockets"], Value::Null);
+    assert_eq!(found["disks"][0]["name"], "rootfs");
+    fake.respond("PUT", CONFIG, 200, Value::Null);
+    let (status, _) = admin.send(Method::PUT, &url, found.clone()).await;
+    assert_eq!((status, saved(&fake).len()), (200, 0));
+    found["settings"]["memory"] = json!(1024);
+    found["settings"]["cores"] = Value::Null;
+    let (status, body) = admin.send(Method::PUT, &url, found.clone()).await;
+    assert_eq!(status, 200, "{body}");
+    let digest = "0".repeat(40);
+    let expected = format!("memory=1024&delete=cores&digest={digest}");
+    assert_eq!(saved(&fake), [expected]);
+    found["settings"]["name"] = json!("not a name");
+    let (status, body) = admin.send(Method::PUT, &url, found).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (422, &json!("guest_name"))
+    );
+}
+
+#[tokio::test]
+async fn changed_elsewhere_is_refused() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake).await;
+    let (url, mut found) = configuration(&admin, &server, id).await;
+    found["settings"]["memory"] = json!(1024);
+    let good = found["digest"].clone();
+    found["digest"] = json!("1".repeat(40));
+    let changed = (409, json!("config_changed"));
+    let (status, body) = admin.send(Method::PUT, &url, found.clone()).await;
+    assert_eq!((status, body["error"]["code"].clone()), changed);
+    assert!(saved(&fake).is_empty());
+    // It can also change between the check and the request.
+    let text = "detected modified configuration - file changed by other user? Try again.";
+    fake.respond("PUT", CONFIG, 500, json!(text));
+    found["digest"] = good;
+    let (status, body) = admin.send(Method::PUT, &url, found).await;
+    assert_eq!((status, body["error"]["code"].clone()), changed);
+}

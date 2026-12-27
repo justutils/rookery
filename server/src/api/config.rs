@@ -1,0 +1,119 @@
+//! The configuration of a guest.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+
+use super::{Admin, ApiError, Body};
+use crate::AppState;
+use crate::guest_settings::{self, Disk, Settings, Wrong};
+use crate::jobs::JobError;
+use crate::pve::{GuestId, PveClient, PveError};
+
+#[derive(Serialize)]
+pub struct Configuration {
+    digest: String,
+    settings: Settings,
+    /// The options that wait for a restart, as Proxmox calls them.
+    pending: Vec<String>,
+    sockets: Option<u32>,
+    disks: Vec<Disk>,
+}
+
+#[derive(Deserialize)]
+pub struct Change {
+    /// Of the configuration that the page showed.
+    digest: String,
+    settings: Settings,
+}
+
+pub async fn get(
+    _: Admin,
+    State(state): State<AppState>,
+    Path((id, vmid)): Path<(i64, u32)>,
+) -> Result<Json<Configuration>, ApiError> {
+    let (client, node, guest) = open(&state, id, vmid).await?;
+    Ok(Json(read(&client, &node, guest).await?))
+}
+
+pub async fn save(
+    _: Admin,
+    State(state): State<AppState>,
+    Path((id, vmid)): Path<(i64, u32)>,
+    Body(change): Body<Change>,
+) -> Result<Json<Configuration>, ApiError> {
+    let (client, node, guest) = open(&state, id, vmid).await?;
+    let config = client.guest_config(&node, guest).await?;
+    if config.digest != change.digest {
+        return Err(changed_elsewhere());
+    }
+    let before = guest_settings::settings(guest, &config);
+    guest_settings::check(&before, &change.settings)?;
+    let (set, delete) = guest_settings::changes(guest, &before, &change.settings);
+    if !set.is_empty() || !delete.is_empty() {
+        client
+            .save_guest_config(&node, guest, &set, &delete, &change.digest)
+            .await
+            .map_err(refusal)?;
+        let names: Vec<_> = set.iter().map(|(name, _)| name).chain(&delete).collect();
+        tracing::info!("guest {vmid}: changed {names:?}");
+        // The name and the tags are in the list too.
+        let _ = state.poller.read_guests(id).await;
+    }
+    Ok(Json(read(&client, &node, guest).await?))
+}
+
+async fn open(
+    state: &AppState,
+    id: i64,
+    vmid: u32,
+) -> Result<(PveClient, String, GuestId), ApiError> {
+    let guest = state.guests.get(id, vmid)?.status.id();
+    let node = state.poller.online_node(id).ok_or(JobError::NodeOff)?;
+    Ok((state.nodes.client(id).await?, node, guest))
+}
+
+async fn read(client: &PveClient, node: &str, guest: GuestId) -> Result<Configuration, PveError> {
+    let (config, pending) = tokio::try_join!(
+        client.guest_config(node, guest),
+        client.pending(node, guest)
+    )?;
+    Ok(Configuration {
+        settings: guest_settings::settings(guest, &config),
+        sockets: guest_settings::sockets(guest, &config),
+        disks: guest_settings::disks(&config),
+        pending,
+        digest: config.digest,
+    })
+}
+
+/// Someone can still change it between the check and the request.
+fn refusal(error: PveError) -> ApiError {
+    match &error {
+        PveError::Api { message, .. } if message.contains("detected modified configuration") => {
+            changed_elsewhere()
+        }
+        _ => error.into(),
+    }
+}
+
+fn changed_elsewhere() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "config_changed",
+        "This configuration was changed elsewhere",
+    )
+}
+
+impl From<Wrong> for ApiError {
+    fn from(wrong: Wrong) -> ApiError {
+        let (code, text) = match wrong {
+            Wrong::Name => ("guest_name", "This name is not valid"),
+            Wrong::Cores => ("guest_cores", "A guest needs at least one core"),
+            Wrong::Memory => ("guest_memory", "A guest needs at least 16 MiB of RAM"),
+            Wrong::Tags => ("guest_tags", "A tag is not valid"),
+        };
+        ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, code, text)
+    }
+}

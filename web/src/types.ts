@@ -118,6 +118,28 @@ export interface Job {
   message: string;
 }
 
+export interface GuestSettings {
+  name: string;
+  /** Null when a container can use all of them. */
+  cores: number | null;
+  /** In MiB. */
+  memory: number;
+  /** In MiB. Only containers have it. */
+  swap: number | null;
+  start_at_boot: boolean;
+  notes: string;
+  tags: string[];
+}
+
+export interface Configuration {
+  digest: string;
+  settings: GuestSettings;
+  /** The options that wait for a restart, as Proxmox calls them. */
+  pending: string[];
+  sockets: number | null;
+  disks: { name: string; value: string }[];
+}
+
 export interface Snapshot {
   name: string;
   description: string;

@@ -46,8 +46,8 @@ test("a web page is added, opened and removed", async ({ page }) => {
 test("the widget opens web pages only while the guest is on", async ({ page }) => {
   await open(page);
   await page.getByRole("region", { name: "Web pages" }).getByRole("button", { name: "Edit" }).click();
-  await page.getByLabel("Name").fill("Home");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill("Home");
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
   await layout(page, [{ kind: "links" }]);
   await page.getByRole("link", { name: "Dashboard" }).click();
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();

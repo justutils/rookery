@@ -108,6 +108,8 @@ async fn main() {
             "refuse" => fake.respond("GET", &path, 403, json!("Permission check failed")),
             "accept" => fake.respond("POST", &path, 200, json!(data)),
             "accept_delete" => fake.respond("DELETE", &path, 200, json!(data)),
+            "accept_put" => fake.respond("PUT", &path, 200, json!(data)),
+            "refuse_put" => fake.respond("PUT", &path, 500, json!(data)),
             "answer" => {
                 let data = serde_json::from_str(data).expect("JSON after the path");
                 fake.respond("GET", &path, 200, data);

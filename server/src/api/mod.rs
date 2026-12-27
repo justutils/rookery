@@ -2,6 +2,7 @@
 
 mod assets;
 mod auth;
+mod config;
 mod dashboard;
 mod error;
 mod events;
@@ -66,6 +67,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/nodes/{id}/guests/{vmid}/links/suggest",
             post(guests::suggest_links),
+        )
+        .route(
+            "/nodes/{id}/guests/{vmid}/config",
+            get(config::get).put(config::save),
         )
         .route("/jobs/{id}", delete(jobs::dismiss))
         .route("/jobs/{id}/log", get(jobs::log))

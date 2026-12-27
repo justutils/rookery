@@ -1,0 +1,175 @@
+import { ApiError, call, messageOf } from "./api.ts";
+import { checkbox, field, h } from "./dom.ts";
+import { taskForm } from "./form.ts";
+import { lastJob } from "./guest-actions.ts";
+import type { Row } from "./guest-state.ts";
+import { t } from "./i18n.ts";
+import { lacks } from "./privilege.ts";
+import type { Section } from "./section.ts";
+import type { Store } from "./store.ts";
+import type { Configuration, GuestSettings } from "./types.ts";
+import { isOn } from "./widgets/scope.ts";
+
+/** The configuration of a guest. What someone is typing is never replaced. */
+export function configSection(store: Store, path: string): Section {
+  const note = h("p", { class: "hint", role: "status" });
+  const body = h("div", {});
+  const element = h("section", { class: "card config", "aria-label": t("config.title") }, h("h2", {}, t("config.title")), note, body);
+  let editor: Editor | null = null;
+  let read = "";
+  let present: Row | null = null;
+
+  const show = (configuration: Configuration, row: Row) => {
+    editor = buildEditor(configuration, row, path, (saved) => show(saved, present ?? row), () => void load(read, true));
+    body.replaceChildren(editor.element);
+  };
+  const load = async (reason: string, discard = false) => {
+    read = reason;
+    try {
+      const found = await call<Configuration>("GET", `${path}/config`);
+      if (read !== reason || !present) return;
+      note.textContent = "";
+      if (discard || !editor?.isTouched()) show(found, present);
+    } catch (error) {
+      if (read === reason) note.textContent = messageOf(error);
+    }
+    if (present) editor?.allow(present);
+  };
+
+  return {
+    element,
+    show: (row) => {
+      present = row;
+      const on = isOn(row.node);
+      const job = lastJob(store, row.node.node.id, row.guest.status.vmid);
+      const reason = `${on} ${row.guest.status.running} ${job?.id} ${job?.step === "done"}`;
+      if (!on) {
+        read = "";
+        note.textContent = t("guest.node_off");
+      } else if (reason !== read) {
+        if (!editor) note.textContent = t("config.loading");
+        void load(reason);
+      }
+      editor?.allow(row);
+    },
+  };
+}
+
+interface Editor {
+  element: HTMLElement;
+  isTouched: () => boolean;
+  /** Opens and closes the fields, by the state of the server and the privileges. */
+  allow: (row: Row) => void;
+}
+
+function buildEditor(
+  { digest, settings, pending, sockets, disks }: Configuration,
+  { guest }: Row,
+  path: string,
+  saved: (configuration: Configuration) => void,
+  reload: () => void,
+): Editor {
+  const container = guest.status.kind === "container";
+  const text = (value: string, props = {}) => h("input", { autocomplete: "off", value, ...props });
+  const number = (value: number | null, min: number, props = {}) => h("input", { type: "number", min, step: 1, value, ...props });
+  const name = text(settings.name, { required: true, autocapitalize: "none", spellcheck: "false" });
+  const cores = number(settings.cores, 1, { required: !container });
+  const memory = number(settings.memory, 16, { required: true });
+  const swap = number(settings.swap, 0, { required: true });
+  const boot = h("input", { type: "checkbox", checked: settings.start_at_boot });
+  const tags = text(settings.tags.join(", "), { autocapitalize: "none", spellcheck: "false" });
+  const notes = h("textarea", { rows: 4 }, settings.notes);
+
+  const values = (): GuestSettings => ({
+    name: name.value.trim(),
+    cores: cores.value === "" ? null : cores.valueAsNumber,
+    memory: memory.valueAsNumber,
+    swap: container ? swap.valueAsNumber : null,
+    start_at_boot: boot.checked,
+    notes: notes.value,
+    tags: tags.value.split(/[\s,;]+/).filter((tag) => tag !== ""),
+  });
+  // The browser changes the ends of the lines, so the start is what the fields say.
+  const start = JSON.stringify(values());
+
+  const labelled = (label: string, control: HTMLElement, options: string[], hint?: string) => {
+    const element = field(label, control, hint);
+    if (options.some((option) => pending.includes(option))) {
+      element.querySelector("label")!.append(h("span", { class: "waits" }, t("config.after_restart")));
+    }
+    return element;
+  };
+  const coresHint = () => {
+    if (container) return t("config.cores_all");
+    const count = cores.valueAsNumber || 0;
+    return sockets !== null && sockets > 1 ? t("config.sockets", { sockets, cores: count, total: sockets * count }) : undefined;
+  };
+  const coresField = labelled(t("config.cores"), cores, ["cores", "sockets"], coresHint());
+  cores.addEventListener("input", () => {
+    const hint = coresField.querySelector(".hint");
+    if (hint) hint.textContent = coresHint() ?? "";
+  });
+
+  const again = h("button", { type: "button", hidden: true, onclick: reload }, t("config.reload"));
+  const { form, button } = taskForm(
+    [
+      h(
+        "div",
+        { class: "fields" },
+        labelled(t("config.name"), name, ["name", "hostname"]),
+        coresField,
+        labelled(t("config.memory"), memory, ["memory"]),
+        ...(container ? [labelled(t("config.swap"), swap, ["swap"])] : []),
+        labelled(t("config.tags"), tags, ["tags"], t("config.tags_hint")),
+      ),
+      checkbox(t("config.boot"), boot),
+      labelled(t("config.notes"), notes, ["description"]),
+    ],
+    t("config.save"),
+    async () => {
+      again.hidden = true;
+      try {
+        // Without the notes changed by the browser, they are not a change.
+        const now = values();
+        if (now.notes === JSON.parse(start).notes) now.notes = settings.notes;
+        const answer = await call<Configuration>("PUT", `${path}/config`, { digest, settings: now });
+        saved(answer);
+      } catch (error) {
+        again.hidden = !(error instanceof ApiError && error.code === "config_changed");
+        throw error;
+      }
+    },
+    [again],
+  );
+  const lacking = h("p", { class: "hint", hidden: true });
+  const needs: [HTMLInputElement | HTMLTextAreaElement, string][] = [
+    [name, container ? "VM.Config.Network" : "VM.Config.Options"],
+    [cores, "VM.Config.CPU"],
+    [memory, "VM.Config.Memory"],
+    [swap, "VM.Config.Memory"],
+    [boot, "VM.Config.Options"],
+    [tags, "VM.Config.Options"],
+    [notes, "VM.Config.Options"],
+  ];
+  const element = h(
+    "div",
+    {},
+    form,
+    lacking,
+    disks.length > 0 && h("h3", {}, t("config.disks")),
+    disks.length > 0 &&
+      h("ul", { class: "items" }, ...disks.map((disk) => h("li", {}, h("span", { class: "mono" }, disk.value), h("span", { class: "hint" }, disk.name)))),
+  );
+  return {
+    element,
+    isTouched: () => JSON.stringify(values()) !== start,
+    allow: ({ node }) => {
+      const on = isOn(node);
+      for (const [control, privilege] of needs) control.disabled = !on || lacks(node, privilege);
+      if (button.textContent === t("config.save")) button.disabled = !on || needs.every(([, privilege]) => lacks(node, privilege));
+      const names = [...new Set(needs.map(([, privilege]) => privilege))].filter((privilege) => lacks(node, privilege));
+      lacking.hidden = names.length === 0;
+      lacking.textContent = t("action.lacks", { names: names.join(", ") });
+    },
+  };
+}

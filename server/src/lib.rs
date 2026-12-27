@@ -6,6 +6,7 @@ pub mod config;
 pub mod dashboard;
 pub mod db;
 pub mod guest_reader;
+pub mod guest_settings;
 pub mod guest_store;
 pub mod guests;
 pub mod jobs;

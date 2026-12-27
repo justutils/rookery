@@ -2,6 +2,7 @@ import { call, messageOf } from "./api.ts";
 import { checkbox, h } from "./dom.ts";
 import { restoreFocus } from "./form.ts";
 import { guestActions, guestKey } from "./guest-actions.ts";
+import { configSection } from "./guest-form.ts";
 import { describeGuest, type Row } from "./guest-state.ts";
 import { copier, networkList } from "./guests-page.ts";
 import { bytes, duration, language, percent, t } from "./i18n.ts";
@@ -57,6 +58,7 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
 
   const drawn = new Map<string, { element: HTMLElement; content: string }>();
   const snapshots = snapshotsSection(store, path);
+  const config = configSection(store, path);
   const parts: [string, (row: Row) => HTMLElement | null][] = [
     ["facts", (row) => factsCard(row, store)],
     ["links", (row) => (row.guest.status.template ? null : linksCard(row, store, path))],
@@ -91,8 +93,9 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
     const row = { node: view, guest };
     put(head, draw("head", heading(row)));
     snapshots.show(row);
+    config.show(row);
     const [facts, links, ...others] = parts.map(([name, build]) => draw(name, build(row)));
-    put(sections, [...facts!, ...links!, ...(guest.status.template ? [] : [snapshots.element]), ...others.flat()]);
+    put(sections, [...facts!, ...links!, ...(guest.status.template ? [] : [snapshots.element]), ...others.flat(), config.element]);
     if (focused) restoreFocus(focused, element);
   };
   show();
