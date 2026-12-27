@@ -48,6 +48,7 @@ pub enum Kind {
     Disk,
     Network,
     Guests,
+    Links,
     Updates,
     Tasks,
     Log,

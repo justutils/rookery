@@ -6,6 +6,7 @@ import { describeGuest, type Row } from "./guest-state.ts";
 import { copier, networkList } from "./guests-page.ts";
 import { bytes, duration, language, percent, t } from "./i18n.ts";
 import { privilegeHint } from "./privilege.ts";
+import { linksCard } from "./links-card.ts";
 import type { Page } from "./shell.ts";
 import { snapshotsSection } from "./snapshots.ts";
 import type { Store } from "./store.ts";
@@ -58,6 +59,7 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
   const snapshots = snapshotsSection(store, path);
   const parts: [string, (row: Row) => HTMLElement | null][] = [
     ["facts", (row) => factsCard(row, store)],
+    ["links", (row) => (row.guest.status.template ? null : linksCard(row, store, path))],
     ["network", (row) => networkCard(row, copy)],
     ["options", (row) => (row.guest.status.template ? null : optionsCard(wanted ?? row.guest, choose, failure))],
   ];
@@ -89,8 +91,8 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
     const row = { node: view, guest };
     put(head, draw("head", heading(row)));
     snapshots.show(row);
-    const [facts, ...others] = parts.map(([name, build]) => draw(name, build(row)));
-    put(sections, [...facts!, ...(guest.status.template ? [] : [snapshots.element]), ...others.flat()]);
+    const [facts, links, ...others] = parts.map(([name, build]) => draw(name, build(row)));
+    put(sections, [...facts!, ...links!, ...(guest.status.template ? [] : [snapshots.element]), ...others.flat()]);
     if (focused) restoreFocus(focused, element);
   };
   show();

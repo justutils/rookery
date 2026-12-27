@@ -4,13 +4,13 @@ import { t } from "./i18n.ts";
 import { type Kind, type Level, LEVELS, type NodeView, type Range, type Widget } from "./types.ts";
 import { hasTotal } from "./widgets/index.ts";
 
-const KINDS: Kind[] = ["status", "cpu", "memory", "disk", "network", "guests", "updates", "tasks", "log"];
+const KINDS: Kind[] = ["status", "cpu", "memory", "disk", "network", "guests", "links", "updates", "tasks", "log"];
 const RANGES: Range[] = ["hour", "day", "week", "month", "year"];
 
 /** The size of a new widget, in columns and rows. */
 const SIZES: Record<Kind, [number, number]> = {
   status: [6, 3], cpu: [6, 3], memory: [6, 3], network: [6, 3], disk: [4, 3],
-  guests: [4, 4], updates: [4, 3], tasks: [6, 4], log: [8, 4],
+  guests: [4, 4], links: [4, 3], updates: [4, 3], tasks: [6, 4], log: [8, 4],
 };
 
 export function newWidget(kind: Kind, place: Partial<Widget> = {}): Widget {

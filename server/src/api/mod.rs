@@ -62,6 +62,11 @@ pub fn router(state: AppState) -> Router {
             "/nodes/{id}/guests/{vmid}/snapshots/{name}/rollback",
             post(snapshots::roll_back),
         )
+        .route("/nodes/{id}/guests/{vmid}/links", put(guests::set_links))
+        .route(
+            "/nodes/{id}/guests/{vmid}/links/suggest",
+            post(guests::suggest_links),
+        )
         .route("/jobs/{id}", delete(jobs::dismiss))
         .route("/jobs/{id}/log", get(jobs::log))
         .route("/settings", get(jobs::settings).put(jobs::save_settings))

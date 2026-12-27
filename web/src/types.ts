@@ -203,7 +203,7 @@ export interface Log {
   entries: LogEntry[];
 }
 
-export type Kind = "status" | "cpu" | "memory" | "disk" | "network" | "guests" | "updates" | "tasks" | "log";
+export type Kind = "status" | "cpu" | "memory" | "disk" | "network" | "guests" | "links" | "updates" | "tasks" | "log";
 export type Range = "hour" | "day" | "week" | "month" | "year";
 export type Level = "error" | "warning" | "info";
 export const LEVELS: Level[] = ["error", "warning", "info"];

@@ -449,6 +449,11 @@ impl Guests {
     }
 
     /// Saves before it tells the pages, so they never see what a restart would lose.
+    pub async fn set_links(&self, node_id: i64, vmid: u32, links: Vec<Link>) -> Result<GuestView> {
+        self.decide(node_id, vmid, |choices| choices.links = links)
+            .await
+    }
+
     async fn decide(
         &self,
         node_id: i64,

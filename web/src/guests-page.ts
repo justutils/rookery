@@ -3,6 +3,7 @@ import { restoreFocus } from "./form.ts";
 import { guestActions, guestAddress, guestKey } from "./guest-actions.ts";
 import { addressNote, describeGuest, type Filter, filterOf, matches, type Row, sorted, STATES, textOf } from "./guest-state.ts";
 import { counted, t } from "./i18n.ts";
+import { linkList } from "./links-card.ts";
 import { privilegeHint } from "./privilege.ts";
 import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
@@ -171,6 +172,7 @@ function guestRow({ node, guest }: Row, store: Store, copy: (text: string) => vo
     ),
     h("span", { class: `state ${tone}` }, t(label)),
     networkList(guest, key, copy),
+    guest.links.length > 0 && linkList({ node, guest }, key),
     guestActions({ node, guest }, store, { compact: true }),
   );
 }

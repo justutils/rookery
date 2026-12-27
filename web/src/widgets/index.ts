@@ -3,6 +3,7 @@ import type { Store } from "../store.ts";
 import type { Widget } from "../types.ts";
 import { diskWidget } from "./disk.ts";
 import { guestsWidget } from "./guests.ts";
+import { linksWidget } from "./links.ts";
 import { logWidget } from "./log.ts";
 import { metricWidget } from "./metric.ts";
 import { nodesOf, type WidgetView } from "./scope.ts";
@@ -24,6 +25,8 @@ export function createWidget(widget: Widget, store: Store): WidgetView {
       return diskWidget(widget, store);
     case "guests":
       return guestsWidget(widget, store);
+    case "links":
+      return linksWidget(widget, store);
     case "updates":
       return updatesWidget(widget, store);
     case "tasks":

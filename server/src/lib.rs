@@ -9,6 +9,7 @@ pub mod guest_reader;
 pub mod guest_store;
 pub mod guests;
 pub mod jobs;
+pub mod links;
 pub mod nodes;
 pub mod poller;
 pub mod power;
