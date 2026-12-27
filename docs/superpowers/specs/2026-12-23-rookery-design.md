@@ -183,9 +183,11 @@ Downloading templates and ISOs stays in the Proxmox interface.
 Many guests have their own web page, for example to configure them. Each guest can have one or more links, and each link is a button that opens the page in a new tab.
 
 - **Where:** in the list of VMs and containers, and in the "Web pages" widget, which gathers the buttons of every node.
-- **What is saved:** a name, `http` or `https`, a port and an optional path. The host is the guest's current IP address, so the button survives an address change. The user can write a fixed host name instead, for example behind a reverse proxy.
+- **What is saved:** a name and an optional address. The address can be complete, such as `https://app.example.com/admin`, or only the part that differs from the default, such as `:8123` or `/admin`.
+- **Default:** whatever is missing comes from `http://`, the guest's current IP address and port 80. An empty address therefore opens `http://IP`. Without a fixed host, the button survives a change of IP address.
+- **Only for guests that have one:** a guest gets its first button when the user adds it, even with an empty address. Otherwise every guest without a web page would have a button that opens nothing.
 - **Suggestions:** Proxmox does not know which guests have a web page. On request, Rookery tries a short list of common ports on that guest and proposes what answers. It saves only what the user confirms, and never scans by itself.
-- **When it cannot open:** the button is grey if the guest or its node is off, or if the address is unknown. It says why.
+- **When it cannot open:** the button is grey if the guest or its node is off, or if it needs the IP address and that is unknown. It says why.
 - Rookery only opens the page. It does not relay it and does not fill in passwords.
 
 The node's own page has a button on its card, "Open Proxmox".
