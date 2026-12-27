@@ -93,7 +93,8 @@ The first page shows every node until you change it. Choose **Edit** to add, mov
 | CPU, RAM | `Sys.Audit` | Every 10 seconds, the chart every minute |
 | Network | `Sys.Audit` | Every minute |
 | Disks | `Datastore.Audit` | Every minute |
-| VMs and containers | `VM.Audit` | Every minute |
+| VMs and containers | `VM.Audit` | Every 10 seconds |
+| Links | None | Nothing: you write them in the page of each guest |
 | Updates | `Sys.Audit` | Every hour, and when the node comes back on |
 | Recent tasks | `Sys.Audit` | Every 15 seconds |
 | Log | `Sys.Syslog` | Every 15 seconds |
@@ -105,7 +106,32 @@ Charts, tasks and logs are read only while someone looks at them. When a privile
 - **Log levels** need Proxmox VE 9.2.4 or newer. Older nodes show all their messages.
 - **Updates** are those that Proxmox found at its last daily check. Rookery does not start a check and installs nothing. Proxmox does not tell which updates are for security, so Rookery does not either. For their security notes, see the node's **Updates** page in Proxmox and the [Debian security tracker](https://security-tracker.debian.org/).
 
-## 7. Prepare Wake-on-LAN
+## 7. Manage the guests
+
+**VMs and containers** lists every guest of every node. The name opens its page.
+
+- **When it is off:** choose for each guest. "On demand" is the start: a stopped guest is not an error. With "Always on" it is one, after three readings in a row. A guest that you stop from Rookery is not an error until it runs again.
+- **Labels:** mark the guests that give DNS or DHCP to your network. Before you turn one off, Rookery says what stops working.
+- **Addresses:** Rookery shows the MAC address of each card, and the IP addresses. A fixed address comes from the configuration. One given by DHCP is read inside a running container, or from the guest agent of a running VM. Install the agent and enable it in the options of the VM. Rookery reads the addresses every 5 minutes and when you open the page.
+- **Start on a node that is off:** in **Settings**, choose whether Rookery asks first, powers on the node by itself, or refuses. The node needs its MAC address in Rookery.
+- **Snapshots:** some storages cannot make them, and the page says so. Rolling back loses everything written after the snapshot.
+- **Configuration:** some changes wait for a restart of the guest, and the page names them.
+- **Links:** save the web pages of a guest and open them from its page or from a widget. Rookery can look for one on the usual ports.
+- **Logs:** the whole list of tasks and the system log of each node, with filters.
+
+An action that goes wrong stays on the page until you put it away. Rookery never repeats an action by itself.
+
+### Console
+
+**Console** opens in a new tab. Containers, and VMs whose display is a serial port, have a terminal. The other VMs show their screen.
+
+- Whoever is logged in to Rookery can open it. Log out of the guest when you finish: closing the tab leaves its login open.
+- The traffic goes through Rookery, so the browser never needs to reach the node.
+- At most 8 consoles can be open together. Logging out of Rookery closes them within 20 seconds.
+- Text cannot be pasted into the screen of a VM. Use a terminal or SSH for that.
+- Behind a reverse proxy, forward WebSocket connections and the original `Host` header.
+
+## 8. Prepare Wake-on-LAN
 
 Skip this for nodes that you never power on from Rookery.
 
@@ -182,4 +208,6 @@ pveum role delete Rookery
 | A node cannot be added because it is in a cluster | Rookery manages only independent nodes |
 | "The token needs the Sys.Audit privilege on /" | The fifth command of step 4 is missing: the token needs the role too |
 | A widget says that the token lacks a privilege | Run the command that it shows. Rookery notices within a minute |
-| A node does not power on | See step 7. Check also that the container is on the node's network |
+| The console closes at once behind a reverse proxy | The proxy does not forward WebSocket connections, or changes the `Host` header |
+| A VM shows no IP address | The guest agent is not installed, not enabled or not running, or the token lacks `VM.GuestAgent.Audit` |
+| A node does not power on | See step 8. Check also that the container is on the node's network |

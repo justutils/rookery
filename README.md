@@ -16,17 +16,24 @@ Rookery is for people who manage several Proxmox VE servers that are not joined 
 - Power nodes on with Wake-on-LAN, shut them down and reboot them. Before a shutdown you see which VMs and containers will stop.
 - Arrange a dashboard of widgets, each for one node or for all: status, CPU, RAM, disks, network, VMs and containers, updates, recent tasks and log. A node that is off stays there in grey, with its last values.
 - See which packages each node can update, and when it last looked for them.
-- Filter the log by errors, warnings or everything.
+- See every VM and container with its MAC and IP addresses, and decide for each one whether being off is an error.
+- Start, shut down, reboot and stop guests. Starting one on a node that is off can power on the node first.
+- Make, delete and roll back snapshots.
+- Change name, notes, tags, cores, RAM and start at boot.
+- Open the console of a guest: a terminal or its screen.
+- Save the links to the web pages of the guests.
+- Read all the tasks and the system log of a node, filtered by level, service and time.
 - English and Italian, light and dark, desktop and phone.
 
 The [installation guide](docs/installation.md) covers the server and the permissions that it needs on each node.
 
 ## Planned for the first version
 
-- Create and manage VMs and containers, with console and snapshots.
+- Create and delete VMs and containers, and change their disks and networks.
 - Install updates on nodes, and see and install those of guests.
+- Give a private certificate authority to the containers.
 
-The [design](docs/superpowers/specs/2026-12-23-rookery-design.md) explains the choices. The plans of [stage 1](docs/superpowers/plans/2026-12-27-stage-1-base.md) and [stage 2](docs/superpowers/plans/2026-12-27-stage-2-dashboard.md) list the work.
+The [design](docs/superpowers/specs/2026-12-23-rookery-design.md) explains the choices. The plans of [stage 1](docs/superpowers/plans/2026-12-27-stage-1-base.md), [stage 2](docs/superpowers/plans/2026-12-27-stage-2-dashboard.md) and [stage 3](docs/superpowers/plans/2026-12-27-stage-3-management.md) list the work.
 
 ## Development
 
@@ -46,7 +53,7 @@ cargo build --example dev_server
 npm --prefix web run e2e -- --trace off
 ```
 
-`packaging/build.sh` builds the Debian package. `packaging/test-install.sh` installs it in a container with systemd and needs Docker. After a change of Rust dependencies, run `scripts/third-party-notices.py`.
+`packaging/build.sh` builds the Debian package. `packaging/test-install.sh` installs it in a container with systemd and needs Docker. After a change of dependencies, run `scripts/third-party-notices.py`.
 
 A `dev.toml` for local use:
 
