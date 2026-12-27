@@ -87,7 +87,7 @@ export async function layout(page: Page, widgets: object[]): Promise<void> {
   const status = await page.evaluate(async (widgets) => {
     const { csrf } = await (await fetch("/api/session")).json();
     const { revision } = await (await fetch("/api/dashboard")).json();
-    const base = { title: "", node: null, total: false, range: "hour", level: "warning", x: 0, w: 12, h: 4 };
+    const base = { title: "", node: null, range: "hour", level: "warning", style: "auto", hidden: [], x: 0, w: 12, h: 4 };
     const all = widgets.map((widget, i) => ({ ...base, id: `w${i}`, y: i * 4, ...widget }));
     const response = await fetch("/api/dashboard", {
       method: "PUT",

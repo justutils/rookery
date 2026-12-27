@@ -1,4 +1,4 @@
-type Child = Node | string | null | undefined | false;
+export type Child = Node | string | null | undefined | false;
 type Handler = (event: Event) => void;
 type Props = Record<string, string | number | boolean | null | undefined | Handler>;
 

@@ -2,7 +2,7 @@ import { call, messageOf } from "./api.ts";
 import { h } from "./dom.ts";
 import { cancelButton, openDialog, restoreFocus, taskForm } from "./form.ts";
 import { duration, moment, t } from "./i18n.ts";
-import { addressOf, editNode } from "./node-form.ts";
+import { addressOf, editNode, panelAddress } from "./node-form.ts";
 import { confirmPower } from "./power-dialog.ts";
 import { type Action, actions, describe, needsNewCertificate } from "./status.ts";
 import { privilegeHint } from "./privilege.ts";
@@ -21,9 +21,9 @@ export interface CardList {
   close: () => void;
 }
 
-/** The cards of some nodes. In a widget they are `small`: only status and power. */
-export function cardList(small: boolean): CardList {
-  const element = h("div", { class: small ? "cards small" : "cards" });
+/** The cards of some nodes. */
+export function cardList(): CardList {
+  const element = h("div", { class: "cards" });
   const cards = new Map<number, Card>();
   const timer = setInterval(() => {
     for (const { element, startedAt } of cards.values()) {
@@ -44,7 +44,7 @@ export function cardList(small: boolean): CardList {
       const seen = view.view.state === "online" || view.last_seen === null ? null : moment(view.last_seen);
       const content = JSON.stringify([view.node, view.view, view.pve_version, view.missing_privileges, seen]);
       if (cards.get(view.node.id)?.content === content) continue;
-      cards.set(view.node.id, { element: card(view, startedAt, small), content, startedAt });
+      cards.set(view.node.id, { element: card(view, startedAt), content, startedAt });
     }
     const wanted = nodes.map(({ node }) => cards.get(node.id)!.element);
     if (wanted.length !== element.children.length || wanted.some((card, i) => element.children[i] !== card)) {
@@ -56,23 +56,14 @@ export function cardList(small: boolean): CardList {
   return { element, show, close: () => clearInterval(timer) };
 }
 
-function uptimeText(startedAt: number): string {
+export function uptimeText(startedAt: number): string {
   return t("nodes.uptime", { duration: duration(Date.now() / 1000 - startedAt) });
 }
 
-function card(view: NodeView, startedAt: number | null, small: boolean): HTMLElement {
+/** The buttons for the power of a server, and where they say what went wrong. */
+export function powerControls(view: NodeView): { buttons: HTMLElement[]; failure: HTMLElement } {
   const { node } = view;
-  const { label, tone, detail } = describe(view.view);
   const failure = h("p", { class: "alert", role: "alert", hidden: true });
-  const message = "message" in view.view ? (view.view.message ?? "") : "";
-  const online = view.view.state === "online";
-  const facts = online
-    ? [
-        view.pve_version && h("span", {}, t("nodes.version", { version: view.pve_version })),
-        startedAt !== null && h("span", { class: "uptime" }, uptimeText(startedAt)),
-      ]
-    : [view.last_seen !== null && h("span", {}, t("nodes.last_seen", { moment: moment(view.last_seen) }))];
-
   const run = async (action: Action, button: HTMLButtonElement) => {
     if (action === "shutdown" || action === "reboot") return confirmPower(node, action);
     failure.hidden = true;
@@ -102,7 +93,22 @@ function card(view: NodeView, startedAt: number | null, small: boolean): HTMLEle
     const check = () => editNode(node, true);
     buttons.push(h("button", { "data-focus": `${node.id}-certificate`, onclick: check }, t("nodes.check_certificate")));
   }
-  const host = node.host.includes(":") ? `[${node.host}]` : node.host;
+  return { buttons, failure };
+}
+
+function card(view: NodeView, startedAt: number | null): HTMLElement {
+  const { node } = view;
+  const { label, tone, detail } = describe(view.view);
+  const { buttons, failure } = powerControls(view);
+  const message = "message" in view.view ? (view.view.message ?? "") : "";
+  const online = view.view.state === "online";
+  const facts = online
+    ? [
+        view.pve_version && h("span", {}, t("nodes.version", { version: view.pve_version })),
+        startedAt !== null && h("span", { class: "uptime" }, uptimeText(startedAt)),
+      ]
+    : [view.last_seen !== null && h("span", {}, t("nodes.last_seen", { moment: moment(view.last_seen) }))];
+
   const isOff = view.view.state === "off" || view.view.state === "stopped_by_user";
 
   return h(
@@ -111,12 +117,12 @@ function card(view: NodeView, startedAt: number | null, small: boolean): HTMLEle
     h(
       "div",
       { class: "head" },
-      h(small ? "h3" : "h2", {}, node.name),
+      h("h2", {}, node.name),
       h("span", { class: `state ${tone}` }, t(label)),
     ),
     h("p", { class: "facts" }, h("span", { class: "mono" }, addressOf(node)), ...facts),
     detail && h("p", { class: "detail" }, t(detail, { message })),
-    !small && privilegeHint(view),
+    privilegeHint(view),
     isOff && !node.mac && h("p", { class: "hint" }, t("nodes.no_mac")),
     failure,
     h(
@@ -128,11 +134,11 @@ function card(view: NodeView, startedAt: number | null, small: boolean): HTMLEle
         { class: "links" },
         h(
           "a",
-          { href: `https://${host}:${node.port}/`, target: "_blank", rel: "noreferrer" },
+          { href: panelAddress(node), target: "_blank", rel: "noreferrer" },
           t("nodes.open"),
         ),
-        !small && h("button", { class: "quiet", "data-focus": `${node.id}-edit`, onclick: () => editNode(node, false) }, t("nodes.edit")),
-        !small && h("button", { class: "quiet", "data-focus": `${node.id}-remove`, onclick: () => confirmRemoval(view) }, t("nodes.remove")),
+        h("button", { class: "quiet", "data-focus": `${node.id}-edit`, onclick: () => editNode(node, false) }, t("nodes.edit")),
+        h("button", { class: "quiet", "data-focus": `${node.id}-remove`, onclick: () => confirmRemoval(view) }, t("nodes.remove")),
       ),
     ),
   );

@@ -15,6 +15,8 @@ interface Options {
   label: string;
   max: number;
   format: (value: number) => string;
+  /** Without the scale and the times, for a small one. */
+  bare?: boolean;
 }
 
 /** The drawing is 1000 by 100 and stretches to its box. Text and dots are HTML, so they do not. */
@@ -22,7 +24,7 @@ const WIDTH = 1000;
 const HEIGHT = 100;
 
 /** A line for each series over the same times. */
-export function lineChart(lines: Line[], { label, max, format }: Options): HTMLElement {
+export function lineChart(lines: Line[], { label, max, format, bare = false }: Options): HTMLElement {
   const times = [...new Set(lines.flatMap((line) => line.points.map((point) => point.time)))].sort((a, b) => a - b);
   const first = times[0] ?? 0;
   const last = times.at(-1) ?? first;
@@ -30,6 +32,9 @@ export function lineChart(lines: Line[], { label, max, format }: Options): HTMLE
   const up = (value: number) => Math.min(Math.max(value / max, 0), 1);
 
   const drawing = svg("svg", { viewBox: `0 0 ${WIDTH} ${HEIGHT}`, preserveAspectRatio: "none", "aria-hidden": "true" });
+  if (lines.length === 1) {
+    drawing.append(svg("path", { class: `area-fill tone-${lines[0]!.tone}`, d: area(lines[0]!.points, across, up) }));
+  }
   for (const line of lines) {
     drawing.append(svg("path", { class: `line tone-${line.tone}`, d: path(line.points, across, up) }));
   }
@@ -97,10 +102,10 @@ export function lineChart(lines: Line[], { label, max, format }: Options): HTMLE
   });
   return h(
     "div",
-    { class: "chart" },
-    h("div", { class: "scale", "aria-hidden": "true" }, h("span", {}, format(max)), h("span", {}, format(0))),
+    { class: bare ? "chart bare" : "chart" },
+    !bare && h("div", { class: "scale", "aria-hidden": "true" }, h("span", {}, format(max)), h("span", {}, format(0))),
     h("div", { class: "area" }, plot, tip),
-    h("div", { class: "times", "aria-hidden": "true" }, h("span", {}, moment(first)), h("span", {}, moment(last))),
+    !bare && h("div", { class: "times", "aria-hidden": "true" }, h("span", {}, moment(first)), h("span", {}, moment(last))),
   );
 }
 
@@ -117,6 +122,23 @@ function path(points: Point[], across: (time: number) => number, up: (value: num
     // A value between two gaps would be a line without length. The round end makes it a dot.
     if (!drawing && (points[i + 1]?.value ?? null) === null) text += "h0.01";
     drawing = true;
+  });
+  return text;
+}
+
+/** What is below a line, with the same gaps. */
+function area(points: Point[], across: (time: number) => number, up: (value: number) => number): string {
+  let text = "";
+  let open: number | null = null;
+  points.forEach(({ time, value }, i) => {
+    if (value === null) return;
+    const x = (across(time) * WIDTH).toFixed(1);
+    text += open === null ? `M${x} ${HEIGHT}V` : `L${x} `;
+    text += ((1 - up(value)) * HEIGHT).toFixed(2);
+    open ??= i;
+    if ((points[i + 1]?.value ?? null) !== null) return;
+    text += `V${HEIGHT}Z`;
+    open = null;
   });
   return text;
 }

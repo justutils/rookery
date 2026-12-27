@@ -128,8 +128,8 @@ function factsCard(row: Row, store: Store): HTMLElement {
     [t("guests.kind"), t(`power.${status.kind}`)],
     [t("widget.scope"), node.node.name],
     [t("guest.uptime"), live ? duration(status.uptime) : null],
-    [t("kind.cpu"), live ? t("guest.cpu_value", { value: percent(status.cpu), cores: t(status.cores === 1 ? "metric.cores.one" : "metric.cores.other", { count: cores }) }) : null],
-    [t("kind.memory"), live ? t("disk.used", { used: bytes(status.memory_used), total: bytes(status.memory_total) }) : bytes(status.memory_total)],
+    [t("server.cpu"), live ? t("guest.cpu_value", { value: percent(status.cpu), cores: t(status.cores === 1 ? "metric.cores.one" : "metric.cores.other", { count: cores }) }) : null],
+    [t("server.memory"), live ? t("disk.used", { used: bytes(status.memory_used), total: bytes(status.memory_total) }) : bytes(status.memory_total)],
     [t("guest.lock"), status.lock],
     [t("guests.tags"), status.tags.join(", ") || null],
   ];

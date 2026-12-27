@@ -225,7 +225,12 @@ export interface Log {
   entries: LogEntry[];
 }
 
-export type Kind = "status" | "cpu" | "memory" | "disk" | "network" | "guests" | "links" | "updates" | "tasks" | "log";
+export type Kind = "server" | "guests" | "links" | "updates" | "tasks" | "log";
+/** How a server is drawn. With `auto` the width decides. */
+export type Style = "auto" | "lines" | "rings";
+export const STYLES: Style[] = ["auto", "lines", "rings"];
+export type Part = "cpu" | "memory" | "network" | "disks" | "guests" | "updates" | "version";
+export const PARTS: Part[] = ["cpu", "memory", "network", "disks", "guests", "updates", "version"];
 export type Range = "hour" | "day" | "week" | "month" | "year";
 export type Level = "error" | "warning" | "info";
 export const LEVELS: Level[] = ["error", "warning", "info"];
@@ -237,9 +242,11 @@ export interface Widget {
   title: string;
   /** Null for all the servers. */
   node: number | null;
-  total: boolean;
   range: Range;
   level: Level;
+  style: Style;
+  /** What the widget of a server leaves out. */
+  hidden: Part[];
   x: number;
   y: number;
   w: number;

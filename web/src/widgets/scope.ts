@@ -5,6 +5,8 @@ import type { NodeView, Widget } from "../types.ts";
 
 export interface WidgetView {
   element: HTMLElement;
+  /** Goes beside the title. */
+  head?: HTMLElement | undefined;
   /** Shows what changed in the store. */
   update: () => void;
   close: () => void;

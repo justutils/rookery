@@ -178,10 +178,10 @@ What people see:
 ```
 API tokens                                   [ New token ]
 backup-script     Reads everything           Used 5 minutes ago   [Edit] [Revoke]
-zima-power        VM.PowerMgmt on node-a     Expires 1 March      [Edit] [Revoke]
+power-script      VM.PowerMgmt on node-a     Expires 1 March      [Edit] [Revoke]
 
 Latest actions
-12:04  zima-power  Start container 102 on node-a      OK
+12:04  power-script  Start container 102 on node-a      OK
 ```
 
 The form: name, expiry, then one or more permissions. Each has a place (everything, a node, a guest) and the privileges in groups, with a sentence for each. The closed ones are visible, disabled and marked "not available yet". Below, what the token of the node lacks. Last, the password. After saving: the secret once, the full header to copy, and an example with `curl`.

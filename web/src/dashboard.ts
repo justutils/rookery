@@ -6,19 +6,23 @@ import { type Key, t } from "./i18n.ts";
 import { nodesPage } from "./nodes.ts";
 import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
-import type { Dashboard, Widget } from "./types.ts";
+import type { Dashboard, NodeView, Widget } from "./types.ts";
 import { newWidget, widgetForm } from "./widget-form.ts";
 import { createWidget, nodesOf, titleOf, type WidgetView } from "./widgets/index.ts";
 
-/** What the page shows until someone edits the dashboard. */
-const FIRST_LAYOUT: Widget[] = [
-  newWidget("status", { id: "status", x: 0, y: 0, w: 12, h: 3 }),
-  newWidget("cpu", { id: "cpu", x: 0, y: 3, w: 6, h: 3 }),
-  newWidget("memory", { id: "memory", x: 6, y: 3, w: 6, h: 3 }),
-  newWidget("disk", { id: "disk", x: 0, y: 6, w: 4, h: 4 }),
-  newWidget("updates", { id: "updates", x: 4, y: 6, w: 4, h: 4 }),
-  newWidget("tasks", { id: "tasks", x: 8, y: 6, w: 4, h: 4 }),
-];
+/** What the page shows until someone edits the dashboard: a widget for each server, then two lists. */
+function firstLayout(nodes: NodeView[]): Widget[] {
+  const [w, height] = nodes.length === 1 ? [12, 3] : [6, 4];
+  const servers = nodes.slice(0, MOST_WIDGETS - 2).map(({ node }, i) =>
+    newWidget("server", { id: `server-${node.id}`, node: node.id, x: (i % 2) * 6, y: Math.floor(i / 2) * height!, w: w!, h: height! }),
+  );
+  const y = Math.ceil(servers.length / 2) * height!;
+  return [
+    ...servers,
+    newWidget("guests", { id: "guests", x: 0, y, w: 6, h: 4 }),
+    newWidget("tasks", { id: "tasks", x: 6, y, w: 6, h: 4 }),
+  ];
+}
 
 /** The server refuses more. */
 const MOST_WIDGETS = 60;
@@ -35,6 +39,8 @@ const ICONS = {
 interface Frame {
   element: HTMLElement;
   heading: HTMLElement;
+  /** What the view puts beside the title. */
+  beside: HTMLElement;
   body: HTMLElement;
   view: WidgetView | null;
   /** What the view was made from. Another place or title does not need a new view. */
@@ -84,14 +90,14 @@ function grid(store: Store): Page {
   );
 
   /** The layout being edited, with the revision it started from. */
-  let draft: { from: Dashboard; widgets: Widget[] } | null = null;
+  let draft: { from: Dashboard; before: Widget[]; widgets: Widget[] } | null = null;
   /** The widget that is following the pointer or the arrows. */
   let held: { id: string; mode: "move" | "resize"; before: Widget[]; rect: Rect } | null = null;
   let saving: Promise<void> | null = null;
 
-  const saved = () => store.dashboard?.widgets ?? FIRST_LAYOUT;
+  const saved = () => store.dashboard?.widgets ?? firstLayout(store.nodes ?? []);
   const layout = () => draft?.widgets ?? saved();
-  const changed = () => draft !== null && JSON.stringify(draft.widgets) !== JSON.stringify(draft.from.widgets ?? FIRST_LAYOUT);
+  const changed = () => draft !== null && JSON.stringify(draft.widgets) !== JSON.stringify(draft.before);
   const fail = (error: unknown) => {
     failure.textContent = error === null ? "" : messageOf(error);
     failure.hidden = error === null;
@@ -114,7 +120,8 @@ function grid(store: Store): Page {
 
   const edit = () => {
     if (!store.dashboard) return;
-    draft = { from: store.dashboard, widgets: saved() };
+    const before = saved();
+    draft = { from: store.dashboard, before, widgets: before };
     showTools();
     show();
     focusTool("dashboard.add");
@@ -324,6 +331,7 @@ function grid(store: Store): Page {
         frames.get(id)?.element.querySelector<HTMLElement>(".tool.settings")?.focus();
       });
     const heading = h("h2");
+    const beside = h("div", { class: "beside" });
     const body = h("div", { class: "content" });
     const element = h(
       "section",
@@ -332,6 +340,7 @@ function grid(store: Store): Page {
         "div",
         { class: "widget-head" },
         heading,
+        beside,
         h(
           "div",
           { class: "tools" },
@@ -348,7 +357,7 @@ function grid(store: Store): Page {
       body,
       handle(id, "resize"),
     );
-    return { element, heading, body, view: null, made: "" };
+    return { element, heading, beside, body, view: null, made: "" };
   };
 
   const show = () => {
@@ -363,7 +372,7 @@ function grid(store: Store): Page {
     for (const widget of widgets) {
       let found = frames.get(widget.id);
       if (!found) frames.set(widget.id, (found = frame(widget.id)));
-      const { element, heading, body } = found;
+      const { element, heading, beside, body } = found;
       const name = titleOf(widget, store);
       if (heading.textContent !== name) {
         heading.textContent = name;
@@ -376,7 +385,7 @@ function grid(store: Store): Page {
         element.style.setProperty(property, String(value));
       }
       // While it is being arranged, a widget does nothing else.
-      body.inert = draft !== null;
+      body.inert = beside.inert = draft !== null;
       element.classList.toggle("held", held?.id === widget.id);
       const gone = widget.node !== null && nodesOf(widget, store).length === 0;
       const { x, y, w, h: height, title, ...content } = widget;
@@ -385,6 +394,7 @@ function grid(store: Store): Page {
         found.view?.close();
         found.made = made;
         found.view = gone ? null : createWidget(widget, store);
+        beside.replaceChildren(...(found.view?.head ? [found.view.head] : []));
         body.replaceChildren(found.view?.element ?? goneNotice(() => void dropWidget(widget.id)));
       }
       found.view?.update();

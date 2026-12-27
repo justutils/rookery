@@ -85,14 +85,13 @@ For **When it is off**, choose whether a node that is off is an error or not.
 
 ## 6. Arrange the dashboard
 
-The first page shows every node until you change it. Choose **Edit** to add, move, resize and remove widgets, then **Save**. There is one dashboard for all your devices.
+The first page has a widget for every node until you change it. Choose **Edit** to add, move, resize and remove widgets, then **Save**. There is one dashboard for all your devices. After you save it, a node that you add later needs its own widget.
 
 | Widget | Privileges | Read from the node |
 | --- | --- | --- |
-| Status | `Sys.Audit`, and `Sys.PowerMgmt` for the buttons | Every 10 seconds |
-| CPU, RAM | `Sys.Audit` | Every 10 seconds, the chart every minute |
-| Network | `Sys.Audit` | Every minute |
-| Disks | `Datastore.Audit` | Every minute |
+| Server: state, CPU, RAM | `Sys.Audit`, and `Sys.PowerMgmt` for the buttons | Every 10 seconds, the charts every minute |
+| Server: network | `Sys.Audit` | Every minute |
+| Server: disks | `Datastore.Audit` | Every minute |
 | VMs and containers | `VM.Audit` | Every 10 seconds |
 | Links | None | Nothing: you write them in the page of each guest |
 | Updates | `Sys.Audit` | Every hour, and when the node comes back on |
@@ -101,6 +100,8 @@ The first page shows every node until you change it. Choose **Edit** to add, mov
 
 Charts, tasks and logs are read only while someone looks at them. When a privilege is missing, the widget names it and shows the command to add it.
 
+- **The widget of a server** changes with its width. A wide one has rings for CPU and RAM with one chart for both. A narrow one has a chart for each value. In its settings you can fix one of the two drawings, and switch each part on or off: CPU, RAM, network, disks, VMs and containers, updates and the Proxmox version.
+- **A dashboard saved with version 0.1.2 or older** had widgets for one measure, such as CPU or disks. A widget for each node takes their place. The other widgets stay.
 - **A node that is off** keeps its last values, in grey and with their time. Rookery saves them every 10 minutes, and as soon as the node stops answering.
 - **Totals** add up only the nodes that are on.
 - **Log levels** need Proxmox VE 9.2.4 or newer. Older nodes show all their messages.

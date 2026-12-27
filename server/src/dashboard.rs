@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::db::{Db, get_setting, set_setting};
@@ -29,10 +30,14 @@ pub struct Widget {
     pub title: String,
     /// `None` for all of them. A removed node stays here until the user removes the widget.
     pub node: Option<i64>,
-    /// One value for all the nodes together.
-    pub total: bool,
     pub range: Range,
     pub level: Level,
+    /// How the values of a server are drawn.
+    #[serde(default)]
+    pub style: Style,
+    /// What the widget of a server leaves out.
+    #[serde(default)]
+    pub hidden: Vec<Part>,
     pub x: u8,
     pub y: u16,
     pub w: u8,
@@ -42,11 +47,8 @@ pub struct Widget {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    Status,
-    Cpu,
-    Memory,
-    Disk,
-    Network,
+    /// Everything about a server: state, CPU, RAM, network, disks.
+    Server,
     Guests,
     Links,
     Updates,
@@ -54,10 +56,26 @@ pub enum Kind {
     Log,
 }
 
-impl Kind {
-    fn has_total(self) -> bool {
-        matches!(self, Kind::Cpu | Kind::Memory | Kind::Network)
-    }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Style {
+    /// The page chooses by the room there is.
+    #[default]
+    Auto,
+    Lines,
+    Rings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Part {
+    Cpu,
+    Memory,
+    Network,
+    Disks,
+    Guests,
+    Updates,
+    Version,
 }
 
 /// Finds what is wrong in a layout.
@@ -75,8 +93,9 @@ fn check(widgets: &[Widget]) -> Result<(), &'static str> {
         if widget.title.chars().count() > 60 || widget.title.chars().any(char::is_control) {
             return Err("A title can have up to 60 characters");
         }
-        if widget.total && (widget.node.is_some() || !widget.kind.has_total()) {
-            return Err("This widget cannot show a total");
+        let mut hidden = HashSet::new();
+        if !widget.hidden.iter().all(|part| hidden.insert(part)) {
+            return Err("A part is hidden twice");
         }
         let right = widget.x.checked_add(widget.w);
         if widget.w < 2
@@ -155,9 +174,146 @@ fn read(connection: &rusqlite::Connection) -> Result<Dashboard> {
     let Some(data) = data else {
         return Ok(Dashboard::default());
     };
-    Ok(serde_json::from_slice(&data).unwrap_or_else(|error| {
+    let read = serde_json::from_slice(&data).and_then(|mut saved: Value| {
+        if has_old_kinds(&saved) {
+            let mut nodes = connection.prepare("SELECT id FROM nodes ORDER BY name, id");
+            let nodes = nodes.as_mut().map(|nodes| {
+                let ids = nodes.query_map([], |row| row.get(0));
+                ids.map(|ids| ids.filter_map(Result::ok).collect::<Vec<i64>>())
+            });
+            replace_old_kinds(
+                &mut saved,
+                &nodes.ok().and_then(Result::ok).unwrap_or_default(),
+            );
+        }
+        serde_json::from_value(saved)
+    });
+    Ok(read.unwrap_or_else(|error| {
         // An error here would keep every page from working.
         tracing::error!("the saved dashboard cannot be read: {error}");
         Dashboard::default()
     }))
+}
+
+/// The widgets of 0.1, each with one measure for all the servers.
+const OLD_KINDS: &[&str] = &["status", "cpu", "memory", "disk", "network"];
+
+fn is_old(widget: &Value) -> bool {
+    OLD_KINDS.iter().any(|kind| widget["kind"] == *kind)
+}
+
+fn has_old_kinds(saved: &Value) -> bool {
+    let widgets = saved["widgets"].as_array();
+    widgets.is_some_and(|widgets| widgets.iter().any(is_old))
+}
+
+/// Puts a widget for each server in the place of those with one measure. The others stay
+/// as they are, below.
+fn replace_old_kinds(saved: &mut Value, nodes: &[i64]) {
+    let Some(widgets) = saved["widgets"].as_array_mut() else {
+        return;
+    };
+    widgets.retain(|widget| !is_old(widget));
+    let number = |widget: &Value, name: &str| widget[name].as_u64().unwrap_or_default();
+    widgets.sort_by_key(|widget| (number(widget, "y"), number(widget, "x")));
+    let room = MOST_WIDGETS.saturating_sub(widgets.len());
+    let nodes = &nodes[..nodes.len().min(room)];
+    let (width, height) = if nodes.len() == 1 { (12, 3) } else { (6, 4) };
+    let mut placed: Vec<Value> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| {
+            let i = i as u64;
+            json!({
+                "id": format!("server-{node}"), "kind": "server", "title": "", "node": node,
+                "range": "hour", "level": "warning",
+                "x": i % 2 * 6, "y": i / 2 * height, "w": width, "h": height,
+            })
+        })
+        .collect();
+    for mut widget in widgets.drain(..) {
+        let (left, right) = (
+            number(&widget, "x"),
+            number(&widget, "x") + number(&widget, "w"),
+        );
+        let above = placed.iter().filter(|other| {
+            number(other, "x") < right && left < number(other, "x") + number(other, "w")
+        });
+        let y = above
+            .map(|other| number(other, "y") + number(other, "h"))
+            .max();
+        widget["y"] = json!(y.unwrap_or_default());
+        placed.push(widget);
+    }
+    *widgets = placed;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn old(kind: &str, x: u8, y: u16, w: u8) -> Value {
+        json!({ "id": format!("{kind}-{y}"), "kind": kind, "title": "", "node": null,
+                "total": kind == "cpu", "range": "hour", "level": "warning",
+                "x": x, "y": y, "w": w, "h": 3 })
+    }
+
+    fn places(saved: &Value) -> Vec<(String, u8, u16, u8)> {
+        let widgets: Vec<Widget> = serde_json::from_value(saved["widgets"].clone()).unwrap();
+        check(&widgets).unwrap();
+        let places = widgets.into_iter();
+        places.map(|one| (one.id, one.x, one.y, one.w)).collect()
+    }
+
+    #[test]
+    fn old_widgets_become_one_for_each_server() {
+        let mut saved = json!({ "revision": 4, "widgets": [
+            old("status", 0, 0, 12), old("cpu", 0, 3, 6), old("log", 6, 3, 6),
+            old("memory", 0, 6, 6), old("tasks", 0, 9, 12),
+        ] });
+        assert!(has_old_kinds(&saved));
+        replace_old_kinds(&mut saved, &[3, 5, 8]);
+        let place = |id: &str, x, y, w| (id.to_owned(), x, y, w);
+        assert_eq!(
+            places(&saved),
+            [
+                place("server-3", 0, 0, 6),
+                place("server-5", 6, 0, 6),
+                place("server-8", 0, 4, 6),
+                place("log-3", 6, 4, 6),
+                place("tasks-9", 0, 8, 12),
+            ]
+        );
+        assert!(!has_old_kinds(&saved));
+        assert_eq!(saved["revision"], 4);
+    }
+
+    #[test]
+    fn one_server_takes_the_whole_width() {
+        let mut saved = json!({ "revision": 1, "widgets": [old("disk", 0, 0, 4)] });
+        replace_old_kinds(&mut saved, &[2]);
+        assert_eq!(places(&saved), [("server-2".to_owned(), 0, 0, 12)]);
+    }
+
+    #[test]
+    fn too_many_servers_still_give_a_good_layout() {
+        let mut saved =
+            json!({ "revision": 1, "widgets": [old("cpu", 0, 0, 4), old("log", 0, 3, 4)] });
+        replace_old_kinds(&mut saved, &(1..100).collect::<Vec<_>>());
+        assert_eq!(places(&saved).len(), MOST_WIDGETS);
+    }
+
+    #[tokio::test]
+    async fn saved_layout_of_before_is_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let db = Db::open(&folder.path().join("rookery.db")).unwrap();
+        let layout =
+            json!({ "revision": 2, "widgets": [old("cpu", 0, 0, 6), old("log", 6, 0, 6)] });
+        let data = layout.to_string();
+        db.call(move |connection| set_setting(connection, SETTING, data.as_bytes()))
+            .await
+            .unwrap();
+        let read = DashboardStore::new(db).get().await.unwrap();
+        assert_eq!((read.revision, read.widgets.unwrap().len()), (2, 1));
+    }
 }

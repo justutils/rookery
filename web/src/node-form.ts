@@ -47,6 +47,11 @@ function hostInput(value = ""): HTMLInputElement {
   });
 }
 
+/** The web page of Proxmox on that server. */
+export function panelAddress({ host, port }: PveNode): string {
+  return `https://${host.includes(":") ? `[${host}]` : host}:${port}/`;
+}
+
 export function addressOf({ host, port }: { host: string; port: number }): string {
   const name = host.includes(":") ? `[${host}]` : host;
   return port === 8006 ? name : `${name}:${port}`;

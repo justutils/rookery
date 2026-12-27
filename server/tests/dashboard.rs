@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use support::{Admin, TestServer};
 
 fn widget(id: &str, x: u8, y: u16) -> Value {
-    json!({ "id": id, "kind": "cpu", "title": "", "node": null, "total": true,
+    json!({ "id": id, "kind": "server", "title": "", "node": null, "style": "auto", "hidden": [],
             "range": "hour", "level": "warning", "x": x, "y": y, "w": 4, "h": 2 })
 }
 
@@ -63,16 +63,11 @@ async fn wrong_layouts_are_refused() {
     let many: Vec<_> = (0..61)
         .map(|i| widget(&format!("w{i}"), 0, i * 2))
         .collect();
-    let mut disks = widget("a", 0, 0);
-    disks["kind"] = json!("disk");
-    let mut one = widget("a", 0, 0);
-    one["node"] = json!(1);
     for (why, widgets) in [
         ("overlap", json!([widget("a", 0, 0), widget("b", 3, 1)])),
         ("too many", json!(many)),
         ("same id", json!([widget("a", 0, 0), widget("a", 4, 0)])),
-        ("total of disks", json!([disks])),
-        ("total of one node", json!([one])),
+        ("hidden twice", with("hidden", json!(["cpu", "cpu"]))),
         ("too far right", with("x", json!(9))),
         ("too narrow", with("w", json!(1))),
         ("no height", with("h", json!(0))),
@@ -92,12 +87,23 @@ async fn wrong_layouts_are_refused() {
 }
 
 #[tokio::test]
+async fn drawing_is_kept() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let mut widget = widget("a", 0, 0);
+    widget["style"] = json!("rings");
+    widget["hidden"] = json!(["network", "guests", "updates", "version"]);
+    let widgets = json!([widget]);
+    assert_eq!(save(&admin, 0, widgets.clone()).await.0, 200);
+    assert_eq!(admin.get("/api/dashboard").await.1["widgets"], widgets);
+}
+
+#[tokio::test]
 async fn removed_node_does_not_block_saving() {
     let server = TestServer::start().await;
     let admin = server.set_up().await;
     let mut widget = widget("a", 0, 0);
     widget["node"] = json!(77);
-    widget["total"] = json!(false);
     assert_eq!(save(&admin, 0, json!([widget])).await.0, 200);
 }
 

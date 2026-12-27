@@ -1,15 +1,14 @@
-import { choice, field, h } from "./dom.ts";
+import { checkbox, choice, field, h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
 import { t } from "./i18n.ts";
-import { type Kind, type Level, LEVELS, type NodeView, type Range, type Widget } from "./types.ts";
-import { hasTotal } from "./widgets/index.ts";
+import { type Kind, type Level, LEVELS, type NodeView, PARTS, type Range, type Style, STYLES, type Widget } from "./types.ts";
 
-const KINDS: Kind[] = ["status", "cpu", "memory", "disk", "network", "guests", "links", "updates", "tasks", "log"];
+const KINDS: Kind[] = ["server", "guests", "links", "updates", "tasks", "log"];
 const RANGES: Range[] = ["hour", "day", "week", "month", "year"];
 
 /** The size of a new widget, in columns and rows. */
 const SIZES: Record<Kind, [number, number]> = {
-  status: [6, 3], cpu: [6, 3], memory: [6, 3], network: [6, 3], disk: [4, 3],
+  server: [6, 4],
   guests: [4, 4], links: [4, 3], updates: [4, 3], tasks: [6, 4], log: [8, 4],
 };
 
@@ -17,24 +16,25 @@ export function newWidget(kind: Kind, place: Partial<Widget> = {}): Widget {
   const [w, h] = SIZES[kind];
   return {
     id: crypto.randomUUID(),
-    kind, title: "", node: null, total: false, range: "hour", level: "warning", x: 0, y: 0, w, h,
+    kind, title: "", node: null, range: "hour", level: "warning", style: "auto", hidden: [], x: 0, y: 0, w, h,
     ...place,
   };
 }
 
 /** Asks what a widget shows. Without `old` it makes a new one. */
 export function widgetForm(old: Widget | null, nodes: NodeView[], done: (widget: Widget) => void): void {
-  const start = old ?? newWidget("cpu");
+  const start = old ?? newWidget("server", { node: nodes[0]?.node.id ?? null });
   openDialog(t(old ? "widget.edit_title" : "widget.add_title"), (close) => {
     const kind = choice(KINDS.map((kind) => [kind, t(`kind.${kind}`)]), start.kind);
     const servers: [string, string][] = nodes.map(({ node }) => [String(node.id), node.name]);
     // A widget of a removed server starts from all of them.
     const known = nodes.some(({ node }) => node.id === start.node);
     const scope = choice([["", t("widget.all")], ...servers], known ? String(start.node) : "");
-    const values = choice(
-      [["each", t("widget.per_node")], ["total", t("widget.sum")]],
-      start.total ? "total" : "each",
-    );
+    const style = choice(STYLES.map((style) => [style, t(`style.${style}`)]), start.style);
+    const switches = PARTS.map((part) => {
+      const input = h("input", { type: "checkbox", role: "switch", checked: !start.hidden.includes(part) });
+      return { part, input };
+    });
     const range = choice(RANGES.map((range) => [range, t(`range.${range}`)]), start.range);
     const level = choice(LEVELS.map((level) => [level, t(`level.${level}`)]), start.level);
     const title = h("input", { maxlength: 60, autocomplete: "off", value: start.title });
@@ -45,29 +45,41 @@ export function widgetForm(old: Widget | null, nodes: NodeView[], done: (widget:
         node: scope.value === "" ? null : Number(scope.value),
         range: range.value as Range,
         level: level.value as Level,
+        style: style.value as Style,
+        hidden: switches.filter(({ input }) => !input.checked).map(({ part }) => part),
         title: title.value.trim(),
       };
-      widget.total = hasTotal(widget) && widget.node === null && values.value === "total";
       if (!old) [widget.w, widget.h] = SIZES[widget.kind];
       return widget;
     };
-    const valuesField = field(t("widget.values"), values);
+    const styleField = field(t("widget.style"), style, t("widget.style_hint"));
+    const parts = h(
+      "fieldset",
+      { class: "switches" },
+      h("legend", {}, t("widget.show")),
+      ...switches.map(({ part, input }) => checkbox(t(part === "guests" || part === "updates" ? `server.${part}_label` : `server.${part}`), input)),
+    );
     const rangeField = field(t("widget.range"), range);
     const levelField = field(t("widget.level"), level);
     const adapt = () => {
       const widget = read();
-      valuesField.hidden = !hasTotal(widget) || widget.node !== null;
-      rangeField.hidden = !hasTotal(widget);
+      const server = widget.kind === "server";
+      for (const one of [styleField, parts, rangeField]) one.hidden = !server;
       levelField.hidden = widget.kind !== "log";
     };
-    kind.addEventListener("change", adapt);
+    kind.addEventListener("change", () => {
+      // A server has its own widget. The lists are more useful with all of them.
+      if (!old) scope.value = kind.value === "server" ? String(nodes[0]?.node.id ?? "") : "";
+      adapt();
+    });
     scope.addEventListener("change", adapt);
     adapt();
     const { form } = taskForm(
       [
         field(t("widget.kind"), kind),
         field(t("widget.scope"), scope),
-        valuesField,
+        styleField,
+        parts,
         rangeField,
         levelField,
         field(t("widget.name"), title, t("widget.name_hint")),
