@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import { add, command, info, overflow, setUp, useServer, widget } from "./support.ts";
+import { add, command, info, layout, overflow, setUp, useServer, widget } from "./support.ts";
 
 useServer();
 
@@ -200,5 +200,28 @@ test("leaving waits for a save on its way", async ({ page }) => {
   await page.getByRole("link", { name: "Servers" }).click();
   release();
   await expect(page.getByRole("heading", { name: "Servers", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("logging out asks before changes are lost", async ({ page }) => {
+  await open(page);
+  await button(page, "Edit").click();
+  await button(page, "Remove RAM").click();
+  await button(page, "Log out").click();
+  await button(page, "Stay here").click();
+  await expect(button(page, "Save")).toBeVisible();
+  await button(page, "Log out").click();
+  await button(page, "Leave").click();
+  await expect(page.getByRole("heading", { name: "Log in" })).toBeVisible();
+});
+
+test("a full dashboard says so before the form", async ({ page }) => {
+  await setUp(page);
+  await add(page, 0, "node-a");
+  await layout(page, Array.from({ length: 60 }, () => ({ kind: "updates" })));
+  await page.getByRole("link", { name: "Dashboard" }).click();
+  await button(page, "Edit").click();
+  await button(page, "Add widget").click();
+  await expect(page.getByRole("alert").filter({ hasText: "at most 60 widgets" })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });

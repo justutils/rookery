@@ -204,7 +204,7 @@ dialog h2 { margin-bottom: 1rem; overflow-wrap: anywhere; }
 .key { flex: none; align-self: center; display: inline-block; width: 0.9rem; height: 3px; margin-right: 0.3rem; border-radius: 2px; }
 .key.tone-1, .dot.tone-1 { background: var(--series-1); }
 .key.tone-2, .dot.tone-2 { background: var(--series-2); }
-.chart-place { min-width: 0; display: flex; }
+.chart-place { min-width: 0; display: flex; flex-direction: column; }
 .chart { flex: 1; display: grid; grid-template: minmax(3.5rem, 1fr) auto / auto minmax(0, 1fr); gap: 0.15rem 0.5rem; min-width: 0; }
 .scale { display: flex; flex-direction: column; justify-content: space-between; text-align: right; }
 .scale, .times { color: var(--soft); font-size: 0.75rem; line-height: 1; font-variant-numeric: tabular-nums; }

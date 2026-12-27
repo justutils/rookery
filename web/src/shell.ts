@@ -28,6 +28,7 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
   const failure = h("p", { class: "alert banner", role: "alert", hidden: true });
   const tryLogout = async () => {
     failure.hidden = true;
+    if (page?.leave && !(await page.leave())) return;
     try {
       await logout();
     } catch (error) {

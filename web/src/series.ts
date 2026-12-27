@@ -54,7 +54,9 @@ export function totalMemory(nodes: NodeReadings[]): Total {
 }
 
 export function totalNetwork(nodes: NodeReadings[], way: "net_in" | "net_out"): Total {
-  return total(nodes, (r) => r.slow?.[way] ?? 0, () => 0);
+  // A server that never told its traffic is not one without traffic.
+  const known = nodes.map((node) => (typeof node.readings?.slow?.[way] === "number" ? node : { ...node, readings: undefined }));
+  return total(known, (r) => r.slow![way]!, () => 0);
 }
 
 /**

@@ -26,7 +26,7 @@ interface Row {
   now: Now;
   lines: Line[];
   max: number;
-  /** Why there is no chart. */
+  /** Why there is no chart, or why it is not up to date. */
   problem: string | null;
 }
 
@@ -146,7 +146,10 @@ export function metricWidget(widget: Widget, store: Store): WidgetView {
         : { values: on > 0 ? values : [t("metric.none")], note: of + servers, off: false },
       lines,
       max,
-      problem: null,
+      problem: views
+        .filter((view) => isOn(view) && problems.has(view.node.id))
+        .map(({ node }) => t("feed.of", { name: node.name, text: problems.get(node.id)! }))
+        .join(" ") || null,
     };
   };
 
@@ -192,7 +195,7 @@ export function metricWidget(widget: Widget, store: Store): WidgetView {
     update: () => {
       const now = nodesOf(widget, store).filter(isOn).map(({ node }) => node.id).join();
       // A server that comes back has a history again.
-      if (now !== on && on !== "") repeat.now();
+      if (now !== on) repeat.now();
       on = now;
       update();
     },
@@ -245,15 +248,15 @@ function draw(shown: Shown, row: Row, format: (value: number) => string): void {
     );
   }
   const known = lines.some((line) => line.points.some((point) => point.value !== null)) && max > 0;
-  const content = JSON.stringify([row.name, known ? [lines, max] : row.problem]);
+  const content = JSON.stringify([row.name, known && [lines, max], row.problem]);
   if (content === shown.drawn) return;
   shown.drawn = content;
   // Who reads the chart with the keyboard stays on it when a new minute arrives.
   const focused = shown.chart.contains(document.activeElement);
+  const { problem } = row;
   shown.chart.replaceChildren(
-    known
-      ? lineChart(lines, { label: t("chart.label", { name: row.name }), max, format })
-      : h("p", { class: "hint" }, row.problem ?? ""),
+    ...(known ? [lineChart(lines, { label: t("chart.label", { name: row.name }), max, format })] : []),
+    ...(problem ? [h("p", { class: "hint" }, known ? t("chart.not_updated", { message: problem }) : problem)] : []),
   );
   if (focused) shown.chart.querySelector<HTMLElement>(".plot")?.focus({ preventScroll: true });
 }

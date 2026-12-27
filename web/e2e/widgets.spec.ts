@@ -141,3 +141,25 @@ test("guests that the token cannot see are not missing", async ({ page }) => {
   await page.getByRole("link", { name: "Servers" }).click();
   await expect(page.getByText('--privs "Sys.PowerMgmt VM.Audit"')).toBeVisible();
 });
+
+test("the chart comes as soon as the only server is on", async ({ page }) => {
+  await openWith(page, 1, [{ kind: "cpu" }]);
+  await command("stop 0");
+  await expect(row(page, "CPU", "node-a").getByText("off", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(row(page, "CPU", "node-a").getByText("off", { exact: true })).toBeVisible();
+  await expect(widget(page, "CPU").getByRole("img")).toHaveCount(0);
+  await command("resume 0");
+  await expect(widget(page, "CPU").getByRole("img")).toBeVisible();
+});
+
+test("a chart that could not be updated says so", async ({ page }) => {
+  await page.clock.install();
+  await openWith(page, 1, [{ kind: "cpu" }, { kind: "cpu", total: true }]);
+  await expect(widget(page, "CPU").getByRole("img")).toBeVisible();
+  await page.route("**/history?*", (route) => route.abort());
+  await page.clock.runFor(61_000);
+  await expect(widget(page, "CPU").getByText(/^Not updated: /)).toBeVisible();
+  await expect(widget(page, "CPU").getByRole("img")).toBeVisible();
+  await expect(widget(page, "CPU: total").getByText(/^Not updated: node-a: /)).toBeVisible();
+});

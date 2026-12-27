@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { bytes, percent } from "../src/i18n.ts";
-import { niceMax, type NodeReadings, type Sample, totalCpu, slotOf, totalHistory, totalMemory } from "../src/series.ts";
+import { niceMax, type NodeReadings, type Sample, totalCpu, slotOf, totalHistory, totalMemory, totalNetwork } from "../src/series.ts";
 import type { Readings } from "../src/types.ts";
 
 function node(online: boolean, values: Partial<Readings>): NodeReadings {
@@ -35,6 +35,16 @@ test("total leaves out stopped nodes", () => {
 
 test("total waits for the first values of a node", () => {
   assert.deepEqual(totalMemory([{ online: true, readings: undefined }]), { value: 0, max: 0, on: 0, all: 1 });
+});
+
+test("network total leaves out servers without values", () => {
+  const slow = { storages_at: null, guests_at: null, storages: null, guests: null };
+  const nodes = [
+    node(true, { slow: { ...slow, net_at: 0, net_in: 5, net_out: 2 } }),
+    node(true, { slow: { ...slow, net_at: null, net_in: null, net_out: null } }),
+    node(true, { slow: null }),
+  ];
+  assert.deepEqual(totalNetwork(nodes, "net_in"), { value: 5, max: 0, on: 1, all: 3 });
 });
 
 test("history total keeps gaps", () => {

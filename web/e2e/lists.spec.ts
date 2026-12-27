@@ -154,3 +154,17 @@ test("rows get their date after midnight", async ({ page }) => {
   await page.clock.fastForward("48:00:00");
   await expect(backup).toContainText(day);
 });
+
+test("a failed read keeps the rows", async ({ page }) => {
+  await page.clock.install();
+  await setUp(page);
+  await add(page, 0, "node-a");
+  await layout(page, [{ kind: "tasks" }]);
+  await dashboard(page);
+  const rows = page.getByRole("list", { name: "Recent tasks" }).getByRole("listitem");
+  await expect(rows).toHaveCount(4);
+  await page.route("**/tasks", (route) => route.abort());
+  await page.clock.runFor(16_000);
+  await expect(widget(page, "Recent tasks").getByText("Rookery does not answer")).toBeVisible();
+  await expect(rows).toHaveCount(4);
+});

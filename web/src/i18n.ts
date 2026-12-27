@@ -45,12 +45,13 @@ export function duration(seconds: number, lang: Language = language): string {
   return texts[lang]["duration.short"];
 }
 
-/** The time, with the date when it is not today. */
+/** The time, with the date when it is not today and the year when it is not this one. */
 export function moment(unixSeconds: number, lang: Language = language, now = new Date()): string {
   const date = new Date(unixSeconds * 1000);
   const time = { hour: "2-digit", minute: "2-digit" } as const;
   const sameDay = date.toDateString() === now.toDateString();
-  const options = sameDay ? time : ({ day: "numeric", month: "short", ...time } as const);
+  const year = date.getFullYear() === now.getFullYear() ? undefined : "numeric";
+  const options = sameDay ? time : ({ day: "numeric", month: "short", year, ...time } as const);
   return new Intl.DateTimeFormat(lang, options).format(date);
 }
 

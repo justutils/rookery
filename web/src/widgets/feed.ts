@@ -34,9 +34,11 @@ interface Feed extends WidgetView {
 
 /** A list that grows at the top, from one server or from all of them. */
 export function feed<T>(widget: Widget, store: Store, source: Source<T>, above?: HTMLElement): Feed {
-  const answers = new Map<number, T | Error>();
+  const answers = new Map<number, T>();
+  /** What went wrong at the last read. The rows of the one before stay. */
+  const errors = new Map<number, Error>();
   const notes = h("div", { class: "notes" });
-  const list = h("ul", { class: "feed", tabindex: 0 });
+  const list = h("ul", { class: "feed", tabindex: 0, "aria-label": t(`kind.${widget.kind}`) });
   const element = h("div", { class: "feed-widget" }, above, notes, list);
   let elements = new Map<string, { element: HTMLElement; stamp: string }>();
   /** The reads on their way. A slow server is asked again only after it has answered. */
@@ -47,15 +49,22 @@ export function feed<T>(widget: Widget, store: Store, source: Source<T>, above?:
       const path = `/nodes/${view.node.id}${source.path(view)}`;
       if (pending.has(path)) continue;
       pending.add(path);
-      void call<T>("GET", path)
-        .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
-        .then((answer) => {
-          pending.delete(path);
-          // Another filter was chosen meanwhile.
-          if (!path.endsWith(source.path(view))) return;
+      const finish = (keep: () => void) => {
+        pending.delete(path);
+        // Another filter was chosen meanwhile.
+        if (!path.endsWith(source.path(view))) return;
+        keep();
+        show();
+      };
+      void call<T>("GET", path).then(
+        (answer) => finish(() => {
           answers.set(view.node.id, answer);
-          show();
-        });
+          errors.delete(view.node.id);
+        }),
+        (error: unknown) => finish(() => {
+          errors.set(view.node.id, error instanceof Error ? error : new Error(String(error)));
+        }),
+      );
     }
   };
   const repeat: Repeat = repeatWhileSeen(element, 15, read);
@@ -67,10 +76,11 @@ export function feed<T>(widget: Widget, store: Store, source: Source<T>, above?:
       parts.push(h("p", { class: "hint" }, views.length > 1 ? t("feed.of", { name: view.node.name, text }) : text));
     for (const view of views) {
       const answer = answers.get(view.node.id);
+      const error = errors.get(view.node.id);
       if (!isOn(view)) say(view, t(describe(view.view).label));
-      else if (answer instanceof ApiError && answer.code === "missing_privilege" && source.privilege) {
+      else if (error instanceof ApiError && error.code === "missing_privilege" && source.privilege) {
         parts.push(privilegeHint(view, source.privilege, true)!);
-      } else if (answer instanceof Error) say(view, messageOf(answer));
+      } else if (error) say(view, messageOf(error));
       else if (answer !== undefined) {
         const note = source.note?.(answer, view);
         if (note) say(view, note);
@@ -89,7 +99,7 @@ export function feed<T>(widget: Widget, store: Store, source: Source<T>, above?:
     const items: Item[] = [];
     for (const view of views) {
       const answer = answers.get(view.node.id);
-      if (answer === undefined || answer instanceof Error) continue;
+      if (answer === undefined) continue;
       // The same line twice is two lines. They are counted from the oldest, which does not change.
       const seen = new Map<string, number>();
       const own = source.items(answer, view).reverse().map((item) => {
@@ -128,12 +138,13 @@ export function feed<T>(widget: Widget, store: Store, source: Source<T>, above?:
     element,
     update: () => {
       const now = nodesOf(widget, store).filter(isOn).map(({ node }) => node.id).join();
-      if (now !== on && on !== "") repeat.now();
+      if (now !== on) repeat.now();
       on = now;
       show();
     },
     restart: () => {
       answers.clear();
+      errors.clear();
       show();
       repeat.now();
     },

@@ -39,4 +39,6 @@ test("a moment of another day has its date", () => {
   assert.equal(today, "22:14");
   assert.match(before, /25/);
   assert.match(before, /22:14/);
+  assert.doesNotMatch(before, /2026/);
+  assert.match(moment(new Date(2025, 11, 27, 22, 14).getTime() / 1000, "it", now), /2025/);
 });

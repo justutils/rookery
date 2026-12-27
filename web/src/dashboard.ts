@@ -20,6 +20,9 @@ const FIRST_LAYOUT: Widget[] = [
   newWidget("tasks", { id: "tasks", x: 8, y: 6, w: 4, h: 4 }),
 ];
 
+/** The server refuses more. */
+const MOST_WIDGETS = 60;
+
 const ICONS = {
   move: "M12 3v18M3 12h18M12 3l-3 3m3-3 3 3m-3 15-3-3m3 3 3-3M3 12l3-3m-3 3 3 3m15-3-3-3m3 3-3 3",
   resize: "M20 9v11H9M20 20 9.5 9.5",
@@ -130,6 +133,8 @@ function grid(store: Store): Page {
     show();
   };
   const addWidget = () => {
+    if (draft && draft.widgets.length >= MOST_WIDGETS) return fail(new Error(t("dashboard.full")));
+    fail(null);
     widgetForm(null, store.nodes ?? [], (widget) => {
       if (!draft) return;
       change(append(draft.widgets, widget));
