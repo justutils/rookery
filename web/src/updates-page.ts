@@ -41,7 +41,7 @@ export function updatesPage(store: Store): Page {
     if (updates === null || store.nodes === null) return;
     const parts = store.nodes.map((view) => {
       const found = updates!.find(({ node_id }) => node_id === view.node.id);
-      const stale = staleText(view, found?.read_at);
+      const stale = isOn(view) ? null : staleText(view, found?.read_at);
       const count = found && (found.packages.length > 0 ? counted("package", found.packages.length) : t("updates.none"));
       return h(
         "section",

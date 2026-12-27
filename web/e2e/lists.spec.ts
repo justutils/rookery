@@ -119,3 +119,38 @@ test("the server list names a missing privilege", async ({ page }) => {
   await command('answer 0 //access/permissions {"/":{"Sys.Audit":1,"Sys.PowerMgmt":1,"VM.Audit":1,"Datastore.Audit":1}}');
   await expect(card(page, "node-a").getByText("The token lacks Sys.Syslog")).toBeVisible();
 });
+
+test("a slow log is asked for once at a time", async ({ page }) => {
+  await page.clock.install();
+  await setUp(page);
+  await add(page, 0, "node-a");
+  await add(page, 1, "node-b");
+  await command("hang 0 /journal");
+  await layout(page, [{ kind: "log" }]);
+  const asked = new Map<string, number>();
+  page.on("request", (request) => {
+    const node = /nodes\/(\d+)\/log/.exec(request.url())?.[1];
+    if (node) asked.set(node, (asked.get(node) ?? 0) + 1);
+  });
+  await dashboard(page);
+  await expect(widget(page, "Log").getByText("service[1]: message").first()).toBeVisible();
+  await expect.poll(async () => {
+    await page.clock.runFor(16_000);
+    return Math.max(...asked.values());
+  }).toBeGreaterThan(4);
+  expect(Math.min(...asked.values())).toBe(1);
+});
+
+test("rows get their date after midnight", async ({ page }) => {
+  await page.clock.install();
+  await setUp(page);
+  await add(page, 0, "node-a");
+  await layout(page, [{ kind: "tasks" }]);
+  await dashboard(page);
+  const backup = widget(page, "Recent tasks").getByRole("listitem").filter({ hasText: "Backup" });
+  await expect(backup).toBeVisible();
+  const day = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short" }).format(new Date());
+  await expect(backup).not.toContainText(day);
+  await page.clock.fastForward("48:00:00");
+  await expect(backup).toContainText(day);
+});

@@ -10,14 +10,14 @@ const ALMOST_FULL = 0.9;
 
 export function diskWidget(widget: Widget, store: Store): WidgetView {
   return groups(widget, store, (view, readings) => {
-    if (!readings?.slow) return { at: undefined, content: [h("p", { class: "hint" }, t("metric.none"))] };
-    const storages = readings.slow.storages ?? [];
+    const storages = readings?.slow?.storages;
+    if (!storages) return { at: undefined, content: [h("p", { class: "hint" }, t("metric.none"))] };
     // Without the privilege Proxmox gives an empty list, not an error.
     const bars = storages.length > 0
       ? storages.map((storage) => bar(storage.name, storage.used, storage.total))
       : [bar(t("disk.system"), readings.root_used, readings.root_total)];
     const hint = storages.length === 0 && privilegeHint(view, "Datastore.Audit");
-    return { at: readings.slow.at, content: hint ? [...bars, hint] : bars };
+    return { at: readings.slow!.storages_at, content: hint ? [...bars, hint] : bars };
   });
 }
 

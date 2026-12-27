@@ -115,3 +115,29 @@ test("values fit on a phone", async ({ page }) => {
   );
   expect(wide).toBe(0);
 });
+
+test("a disk list that never came is not a missing one", async ({ page }) => {
+  await setUp(page);
+  await command("answer 0 /storage {}");
+  await add(page, 0, "node-a");
+  await layout(page, [{ kind: "disk" }, { kind: "guests" }]);
+  await page.getByRole("link", { name: "Dashboard" }).click();
+  await expect(widget(page, "VMs and containers").getByText("guest-101")).toBeVisible();
+  await expect(widget(page, "Disks").getByText("no data yet")).toBeVisible();
+  await expect(widget(page, "Disks").getByText("System disk")).toHaveCount(0);
+});
+
+test("guests that the token cannot see are not missing", async ({ page }) => {
+  await setUp(page);
+  await add(page, 0, "node-a");
+  await command('answer 0 //access/permissions {"/":{"Sys.Audit":1,"Sys.Syslog":1,"Datastore.Audit":1}}');
+  await command("answer 0 /qemu []");
+  await command("answer 0 /lxc []");
+  await layout(page, [{ kind: "guests" }]);
+  await page.getByRole("link", { name: "Dashboard" }).click();
+  const guests = widget(page, "VMs and containers");
+  await expect(guests.getByText('--privs "VM.Audit"')).toBeVisible();
+  await expect(guests.getByText("No VMs or containers")).toHaveCount(0);
+  await page.getByRole("link", { name: "Servers" }).click();
+  await expect(page.getByText('--privs "Sys.PowerMgmt VM.Audit"')).toBeVisible();
+});

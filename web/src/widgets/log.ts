@@ -15,6 +15,7 @@ export function logWidget(widget: Widget, store: Store): WidgetView {
       log.entries.map((entry) => ({
         key: JSON.stringify(entry),
         time: entry.time,
+        stamp: `${entry.time === null ? "" : moment(entry.time)} ${node.node.name} ${nodesOf(widget, store).length > 1}`,
         build: () => row(entry, node, nodesOf(widget, store).length > 1),
       })),
   }, h("label", { class: "filter" }, h("span", { class: "hint" }, t("widget.level")), filter));

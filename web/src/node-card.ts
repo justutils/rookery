@@ -40,7 +40,9 @@ export function cardList(small: boolean): CardList {
     }
     for (const view of nodes) {
       const startedAt = view.uptime === null ? null : Date.now() / 1000 - view.uptime;
-      const content = JSON.stringify([view.node, view.view, view.pve_version, view.missing_privileges]);
+      // While it is on, the last contact changes all the time and is not shown.
+      const seen = view.view.state === "online" || view.last_seen === null ? null : moment(view.last_seen);
+      const content = JSON.stringify([view.node, view.view, view.pve_version, view.missing_privileges, seen]);
       if (cards.get(view.node.id)?.content === content) continue;
       cards.set(view.node.id, { element: card(view, startedAt, small), content, startedAt });
     }

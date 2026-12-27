@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { bytes, percent } from "../src/i18n.ts";
-import { niceMax, type NodeReadings, type Sample, totalCpu, totalHistory, totalMemory } from "../src/series.ts";
+import { niceMax, type NodeReadings, type Sample, totalCpu, slotOf, totalHistory, totalMemory } from "../src/series.ts";
 import type { Readings } from "../src/types.ts";
 
 function node(online: boolean, values: Partial<Readings>): NodeReadings {
@@ -51,6 +51,31 @@ test("history total aligns steps", () => {
   assert.deepEqual(totalHistory([minutes, halves], (row) => row.cpu, 1800), [
     { time: 0, value: 11 }, { time: 1800, value: 23 },
   ]);
+});
+
+/** The total of servers that always use 100 must be flat. */
+function flat(histories: Sample[][]): void {
+  const total = totalHistory(histories, (row) => row.cpu, slotOf(histories));
+  assert.ok(total.length > 20, `${total.length} slots`);
+  for (const { time, value } of total) assert.equal(value, histories.length * 100, `at ${time}`);
+}
+
+const every = (step: number, from: number, to: number) => {
+  const rows: Sample[] = [];
+  for (let time = from; time < to; time += step) rows.push(sample(time, 100));
+  return rows;
+};
+
+test("history total is flat when a server changed its step", () => {
+  const day = 86_400;
+  const upgraded = [...every(8 * day, 0, 240 * day), ...every(2 * day, 240 * day, 360 * day)];
+  flat([every(2 * day, 0, 360 * day), upgraded]);
+  flat([every(2 * day, 0, 360 * day), every(8 * day, 0, 360 * day)]);
+});
+
+test("history total does not drop where one server has a row more", () => {
+  flat([every(60, 0, 3600), every(60, 60, 3660)]);
+  flat([every(60, 0, 3600), every(60, 0, 3540)]);
 });
 
 test("the top of a free scale is a round number", () => {

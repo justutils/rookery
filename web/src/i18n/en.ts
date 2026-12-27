@@ -90,6 +90,7 @@ export const en = {
   "level.warning": "Errors and warnings",
   "level.info": "Everything",
 
+  "widget.values_of": "values of {moment}",
   "widget.stale": "{state}, values of {moment}",
   "metric.none": "no data yet",
   "metric.total": "Total",

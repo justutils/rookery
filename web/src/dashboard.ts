@@ -137,7 +137,14 @@ function grid(store: Store): Page {
     });
   };
   const save = (revision: number) => {
-    saving ??= send(revision).finally(() => (saving = null));
+    if (saving) return;
+    // What changed meanwhile would not be in the save.
+    board.inert = tools.inert = true;
+    saving = send(revision).finally(() => {
+      saving = null;
+      board.inert = tools.inert = false;
+      focusTool(draft ? "dashboard.save" : "dashboard.edit");
+    });
   };
   const send = async (revision: number) => {
     if (!draft) return;

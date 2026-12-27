@@ -17,7 +17,6 @@ use crate::nodes::SaveError;
 use crate::pve::{LOG_LEVELS, Level, PveClient, PveError, Range, Sample, Version};
 use crate::state::View;
 
-const ROWS: usize = 240;
 const TASKS: u32 = 50;
 const MESSAGES: u32 = 100;
 const MESSAGE_LENGTH: usize = 2000;
@@ -42,7 +41,7 @@ pub async fn history(
     let (client, node) = online(&state, id).await?;
     let read = async {
         let rows = client.history(&node.pve_node, range).await;
-        json_bytes(&thin(rows.map_err(refusal)?, ROWS))
+        json_bytes(&thin(&rows.map_err(refusal)?, slot(range)))
     };
     let keep = Duration::from_secs(30);
     let bytes = state.cache.get((id, What::History(range)), keep, read);
@@ -150,24 +149,29 @@ fn shorten(message: &mut String) {
     }
 }
 
-/// Averages the rows in at most `most` equal slots of time. A slot without values stays empty.
-fn thin(rows: Vec<Sample>, most: usize) -> Vec<Sample> {
-    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
-        return rows;
-    };
-    if rows.len() <= most {
-        return rows;
+/// The length of a slot. It gives about 240 rows, or one for each row that Proxmox has.
+fn slot(range: Range) -> i64 {
+    const HOUR: i64 = 3600;
+    match range {
+        Range::Hour => 60,
+        Range::Day => HOUR / 10,
+        Range::Week => HOUR / 10 * 7,
+        Range::Month => 3 * HOUR,
+        Range::Year => 48 * HOUR,
     }
-    let start = first.time;
-    let slot = (last.time - start) / most as i64 + 1;
-    rows.chunk_by(|a, b| (a.time - start) / slot == (b.time - start) / slot)
+}
+
+/// Averages the rows in slots of time. The slots start at the same moments for every node, so
+/// the page can add them up. A slot without values stays empty.
+fn thin(rows: &[Sample], slot: i64) -> Vec<Sample> {
+    rows.chunk_by(|a, b| a.time / slot == b.time / slot)
         .map(|rows| {
             let average = |pick: fn(&Sample) -> Option<f64>| {
                 let values: Vec<_> = rows.iter().filter_map(pick).collect();
                 (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
             };
             Sample {
-                time: rows[0].time,
+                time: rows[0].time / slot * slot,
                 cpu: average(|row| row.cpu),
                 cores: average(|row| row.cores),
                 memory_used: average(|row| row.memory_used),

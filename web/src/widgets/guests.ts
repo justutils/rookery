@@ -1,15 +1,20 @@
 import { h } from "../dom.ts";
 import { t } from "../i18n.ts";
+import { privilegeHint } from "../privilege.ts";
 import type { Store } from "../store.ts";
 import type { Widget } from "../types.ts";
 import { groups } from "./groups.ts";
 import type { WidgetView } from "./scope.ts";
 
 export function guestsWidget(widget: Widget, store: Store): WidgetView {
-  return groups(widget, store, (_, readings) => {
+  return groups(widget, store, (view, readings) => {
     const slow = readings?.slow;
     if (!slow?.guests) return { at: undefined, content: [h("p", { class: "hint" }, t("metric.none"))] };
-    if (slow.guests.length === 0) return { at: slow.at, content: [h("p", { class: "hint" }, t("guests.none"))] };
+    const at = slow.guests_at;
+    if (slow.guests.length === 0) {
+      // Without the privilege Proxmox leaves them out and gives no error.
+      return { at, content: [privilegeHint(view, "VM.Audit") ?? h("p", { class: "hint" }, t("guests.none"))] };
+    }
     const items = [...slow.guests].sort((a, b) => a.vmid - b.vmid).map((guest) =>
       h(
         "li",
@@ -20,6 +25,6 @@ export function guestsWidget(widget: Widget, store: Store): WidgetView {
         h("span", { class: guest.running ? "state ok" : "state" }, t(guest.running ? "guests.running" : "guests.stopped")),
       ),
     );
-    return { at: slow.at, content: [h("ul", { class: "guests" }, ...items)] };
+    return { at, content: [h("ul", { class: "guests" }, ...items)] };
   });
 }

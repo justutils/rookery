@@ -62,7 +62,9 @@ export interface Readings {
   root_used: number;
   root_total: number;
   slow: {
-    at: number;
+    storages_at: number | null;
+    guests_at: number | null;
+    net_at: number | null;
     storages: Storage[] | null;
     guests: GuestStatus[] | null;
     net_in: number | null;

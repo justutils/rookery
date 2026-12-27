@@ -18,50 +18,70 @@ pub enum What {
 }
 
 type Key = (i64, What);
-type Slot = Arc<AsyncMutex<Option<(Instant, Bytes)>>>;
+type Slot<E> = Arc<AsyncMutex<Option<Kept<E>>>>;
 
-#[derive(Clone, Default)]
-pub struct Cache {
-    slots: Arc<Mutex<HashMap<Key, Slot>>>,
+struct Kept<E> {
+    expires: Instant,
+    answer: Result<Bytes, E>,
 }
 
-impl Cache {
-    /// Gives the kept answer, or waits for `read`. Requests for the same key wait for one another.
-    pub async fn get<E>(
+#[derive(Clone)]
+pub struct Cache<E> {
+    slots: Arc<Mutex<HashMap<Key, Slot<E>>>>,
+}
+
+impl<E> Default for Cache<E> {
+    fn default() -> Self {
+        Cache {
+            slots: Arc::default(),
+        }
+    }
+}
+
+impl<E: Clone> Cache<E> {
+    /// Gives the kept answer, or waits for `read`. Requests for the same key wait for one
+    /// another. A failure goes to those that were waiting for it, and to nobody after.
+    pub async fn get(
         &self,
         key: Key,
         keep: Duration,
         read: impl Future<Output = Result<Bytes, E>>,
     ) -> Result<Bytes, E> {
+        let asked = Instant::now();
         let slot = {
             let mut slots = self.lock();
-            let now = Instant::now();
             // A slot that someone holds is in use. The others go when they expire.
             slots.retain(|_, slot| {
                 Arc::strong_count(slot) > 1
                     || slot
                         .try_lock()
-                        .is_ok_and(|kept| kept.as_ref().is_some_and(|(expires, _)| *expires > now))
+                        .is_ok_and(|kept| kept.as_ref().is_some_and(|kept| kept.expires > asked))
             });
             slots.entry(key).or_default().clone()
         };
         let mut kept = slot.lock().await;
-        if let Some((expires, bytes)) = &*kept
-            && *expires > Instant::now()
+        // Who waited longer than an answer is kept still gets that answer.
+        if let Some(Kept { expires, answer }) = &*kept
+            && *expires > asked
         {
-            return Ok(bytes.clone());
+            return answer.clone();
         }
         *kept = None;
-        let bytes = read.await?;
-        *kept = Some((Instant::now() + keep, bytes.clone()));
-        Ok(bytes)
+        let answer = read.await;
+        let keep = if answer.is_ok() { keep } else { Duration::ZERO };
+        let expires = Instant::now() + keep;
+        *kept = Some(Kept {
+            expires,
+            answer: answer.clone(),
+        });
+        answer
     }
 
     pub fn forget(&self, node: i64) {
         self.lock().retain(|(id, _), _| *id != node);
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Key, Slot>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Key, Slot<E>>> {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -70,8 +90,8 @@ impl Cache {
 mod tests {
     use super::*;
 
-    async fn read(cache: &Cache, node: i64, keep: u64, text: &'static str) -> Bytes {
-        let answer = async { Ok::<_, ()>(Bytes::from_static(text.as_bytes())) };
+    async fn read(cache: &Cache<()>, node: i64, keep: u64, text: &'static str) -> Bytes {
+        let answer = async { Ok(Bytes::from_static(text.as_bytes())) };
         let keep = Duration::from_millis(keep);
         cache.get((node, What::Tasks), keep, answer).await.unwrap()
     }

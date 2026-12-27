@@ -124,7 +124,10 @@ async fn failed_storage_keeps_the_old_value() {
     let guests = |found: &Value| found["slow"]["guests"].as_array().unwrap().len();
     let found = readings(&mut events, id, |found| guests(found) == 2).await;
     assert_eq!(found["slow"]["storages"].as_array().unwrap().len(), 2);
-    assert_eq!(found["slow"]["at"], 1_800_000_000_i64);
+    // What still answers is not made to look old.
+    assert_eq!(found["slow"]["storages_at"], 1_800_000_000_i64);
+    assert!(found["slow"]["guests_at"].as_i64().unwrap() > 1_800_000_000);
+    assert!(found["slow"]["net_at"].as_i64().unwrap() > 1_800_000_000);
 }
 
 #[tokio::test]

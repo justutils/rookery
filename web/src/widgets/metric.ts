@@ -9,7 +9,7 @@ import {
 import { describe } from "../status.ts";
 import type { Store } from "../store.ts";
 import type { NodeView, Readings, Widget } from "../types.ts";
-import { isOn, nodesOf, type WidgetView } from "./scope.ts";
+import { isOld, isOn, nodesOf, type WidgetView } from "./scope.ts";
 
 /** What a row says in words. */
 interface Now {
@@ -56,15 +56,22 @@ export function metricWidget(widget: Widget, store: Store): WidgetView {
     update();
   });
 
+  // A slow server is asked again only after it has answered.
+  const pending = new Set<number>();
   const read = () => {
     for (const { node } of nodesOf(widget, store).filter(isOn)) {
+      if (pending.has(node.id)) continue;
+      pending.add(node.id);
       void call<Sample[]>("GET", `/nodes/${node.id}/history?range=${widget.range}`).then(
         (history) => {
           histories.set(node.id, history);
           problems.delete(node.id);
         },
         (error) => problems.set(node.id, messageOf(error)),
-      ).then(update);
+      ).then(() => {
+        pending.delete(node.id);
+        update();
+      });
     }
   };
   const repeat = repeatWhileSeen(element, 60, read);
@@ -196,7 +203,7 @@ export function metricWidget(widget: Widget, store: Store): WidgetView {
 function nodeNow(widget: Widget, view: NodeView, readings: Readings | undefined): Now {
   let values: string[] | null = null;
   let note: string | null = null;
-  let at = readings?.at;
+  let at: number | null | undefined = readings?.at;
   if (readings && widget.kind === "cpu") {
     values = [percent(readings.cpu)];
     note = t(readings.cores === 1 ? "metric.cores.one" : "metric.cores.other", { count: readings.cores });
@@ -205,10 +212,11 @@ function nodeNow(widget: Widget, view: NodeView, readings: Readings | undefined)
     note = t("metric.of", { size: bytes(readings.memory_total) });
   } else if (readings?.slow && readings.slow.net_in !== null && readings.slow.net_out !== null) {
     values = [speed(readings.slow.net_in), speed(readings.slow.net_out)];
-    at = readings.slow.at;
+    at = readings.slow.net_at;
+    if (isOld(at)) note = t("widget.values_of", { moment: moment(at) });
   }
   if (isOn(view)) return { values: values ?? [t("metric.none")], note, off: false };
-  const last = values && at !== undefined
+  const last = values && typeof at === "number"
     ? t("metric.last", { value: values.join(" / "), moment: moment(at) })
     : t("metric.none");
   return { values: [t(describe(view.view).label)], note: last, off: true };

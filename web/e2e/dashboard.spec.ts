@@ -195,6 +195,8 @@ test("leaving waits for a save on its way", async ({ page }) => {
     await route.continue();
   });
   await button(page, "Save").click();
+  // What changes now would not be in the save.
+  await expect(page.locator(".grid")).toHaveJSProperty("inert", true);
   await page.getByRole("link", { name: "Servers" }).click();
   release();
   await expect(page.getByRole("heading", { name: "Servers", exact: true })).toBeVisible();

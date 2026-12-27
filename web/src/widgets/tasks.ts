@@ -16,6 +16,7 @@ export function tasksWidget(widget: Widget, store: Store): WidgetView {
       tasks.map((task) => ({
         key: JSON.stringify([task.upid, task.outcome]),
         time: task.started,
+        stamp: `${moment(task.started)} ${view.node.name} ${nodesOf(widget, store).length > 1}`,
         build: () => row(task, view, nodesOf(widget, store).length > 1),
       })),
   });

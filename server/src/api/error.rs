@@ -12,7 +12,7 @@ use crate::power::PowerError;
 use crate::pve::PveError;
 
 /// Every API error reaches the browser as `{"error": {"code", "message"}}`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ApiError {
     pub status: StatusCode,
     pub code: &'static str,

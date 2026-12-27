@@ -13,6 +13,8 @@ export interface Item {
   key: string;
   /** Null when the server does not say it. Those stay in the order they came in. */
   time: number | null;
+  /** Texts that can change for the same content, such as a time that gets its date. */
+  stamp: string;
   build: () => HTMLElement;
 }
 
@@ -36,16 +38,21 @@ export function feed<T>(widget: Widget, store: Store, source: Source<T>, above?:
   const notes = h("div", { class: "notes" });
   const list = h("ul", { class: "feed", tabindex: 0 });
   const element = h("div", { class: "feed-widget" }, above, notes, list);
-  let elements = new Map<string, HTMLElement>();
-  let round = 0;
+  let elements = new Map<string, { element: HTMLElement; stamp: string }>();
+  /** The reads on their way. A slow server is asked again only after it has answered. */
+  const pending = new Set<string>();
 
   const read = () => {
-    const current = round;
     for (const view of nodesOf(widget, store).filter(isOn)) {
-      void call<T>("GET", `/nodes/${view.node.id}${source.path(view)}`)
+      const path = `/nodes/${view.node.id}${source.path(view)}`;
+      if (pending.has(path)) continue;
+      pending.add(path);
+      void call<T>("GET", path)
         .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
         .then((answer) => {
-          if (current !== round) return;
+          pending.delete(path);
+          // Another filter was chosen meanwhile.
+          if (!path.endsWith(source.path(view))) return;
           answers.set(view.node.id, answer);
           show();
         });
@@ -94,8 +101,12 @@ export function feed<T>(widget: Widget, store: Store, source: Source<T>, above?:
     }
     items.sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
 
-    const next = new Map(items.map((item) => [item.key, elements.get(item.key) ?? item.build()]));
-    const wanted = [...next.values()];
+    const next = new Map(items.map((item) => {
+      const old = elements.get(item.key);
+      const same = old?.stamp === item.stamp;
+      return [item.key, same ? old : { element: item.build(), stamp: item.stamp }];
+    }));
+    const wanted = [...next.values()].map(({ element }) => element);
     if (wanted.length !== list.children.length || wanted.some((element, i) => list.children[i] !== element)) {
       const top = list.scrollTop;
       const reading = top > 0
@@ -122,7 +133,6 @@ export function feed<T>(widget: Widget, store: Store, source: Source<T>, above?:
       show();
     },
     restart: () => {
-      round++;
       answers.clear();
       show();
       repeat.now();

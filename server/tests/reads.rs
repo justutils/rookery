@@ -59,6 +59,40 @@ async fn errors_are_not_kept() {
 }
 
 #[tokio::test]
+async fn waiting_requests_share_a_failure() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = online(&admin, &fake).await;
+    let url = format!("/api/nodes/{id}/log?level=error");
+    let slow = Duration::from_millis(200);
+    fake.respond_after(slow, "GET", JOURNAL, 500, json!("busy"));
+    let (first, second, third) = tokio::join!(admin.get(&url), admin.get(&url), admin.get(&url));
+    assert_eq!((first.0, second.0, third.0), (502, 502, 502));
+    assert_eq!(count(&fake, JOURNAL, ""), 1);
+}
+
+#[tokio::test]
+async fn histories_of_all_nodes_have_the_same_times() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = online(&admin, &fake).await;
+    // It starts in the middle of a slot of six minutes.
+    let start = 1_799_913_600_i64 + 120;
+    let rows: Vec<_> = (0..1440)
+        .map(|minute| json!({ "time": start + minute * 60, "cpu": 0.5 }))
+        .collect();
+    fake.respond("GET", HISTORY, 200, json!(rows));
+    let url = format!("/api/nodes/{id}/history?range=day");
+    let (_, body) = admin.get(&url).await;
+    let times = body.as_array().unwrap().iter().map(|row| &row["time"]);
+    assert!(
+        times
+            .into_iter()
+            .all(|time| time.as_i64().unwrap() % 360 == 0)
+    );
+}
+
+#[tokio::test]
 async fn day_is_reduced_to_240_rows() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let admin = server.set_up().await;

@@ -92,6 +92,7 @@ export const it: Record<Key, string> = {
   "level.warning": "Errori e avvisi",
   "level.info": "Tutto",
 
+  "widget.values_of": "ultimi valori: {moment}",
   "widget.stale": "{state}, ultimi valori: {moment}",
   "metric.none": "ancora nessun dato",
   "metric.total": "Totale",

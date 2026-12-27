@@ -42,7 +42,7 @@ pub struct AppState {
     pub poller: Poller,
     pub auth: Arc<Auth>,
     pub clock: Arc<dyn Clock>,
-    pub cache: Cache,
+    pub cache: Cache<api::ApiError>,
     pub dashboard: DashboardStore,
 }
 

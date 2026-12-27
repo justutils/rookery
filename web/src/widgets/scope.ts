@@ -20,9 +20,16 @@ export function isOn(view: NodeView): boolean {
   return view.view.state === "online";
 }
 
-/** "off, values of 22:14" beside the name of a server that is not on. */
-export function staleText(view: NodeView, at: number | undefined): string | null {
-  if (isOn(view)) return null;
+/** Past this, values of a server that is on are not the current ones. They are read every minute. */
+const OLD_SECONDS = 300;
+
+export function isOld(at: number | null | undefined, now = Date.now() / 1000): at is number {
+  return typeof at === "number" && now - at > OLD_SECONDS;
+}
+
+/** "off, values of 22:14" beside the name of a server that is not on, or that no longer tells them. */
+export function staleText(view: NodeView, at: number | null | undefined, now = Date.now() / 1000): string | null {
+  if (isOn(view)) return isOld(at, now) ? t("widget.values_of", { moment: moment(at) }) : null;
   const state = t(describe(view.view).label);
-  return at === undefined ? state : t("widget.stale", { state, moment: moment(at) });
+  return typeof at === "number" ? t("widget.stale", { state, moment: moment(at) }) : state;
 }

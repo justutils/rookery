@@ -14,7 +14,7 @@ export function updatesWidget(widget: Widget, store: Store): WidgetView {
       ? h("a", { href: "#/updates" }, counted("package", found.count))
       : h("span", {}, t("updates.none"));
     return { at: found.read_at, content: [h("p", {}, count), ...updateFacts(found)] };
-  });
+  }, true);
 }
 
 /** The last check and the waiting kernel, in words. */

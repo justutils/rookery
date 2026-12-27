@@ -4,8 +4,8 @@ import type { NodeView, Readings, Widget } from "../types.ts";
 import { isOn, nodesOf, staleText, type WidgetView } from "./scope.ts";
 
 export interface Group {
-  /** When the content was read. It is shown for a server that is not on. */
-  at: number | undefined;
+  /** When the content was read. It is shown when it is not current. */
+  at: number | null | undefined;
   content: HTMLElement[];
 }
 
@@ -14,6 +14,8 @@ export function groups(
   widget: Widget,
   store: Store,
   build: (view: NodeView, readings: Readings | undefined) => Group,
+  /** Some values are not read every minute. They are never old while the server is on. */
+  rare = false,
 ): WidgetView {
   const element = h("div", { class: "groups" });
   let shown: string[] = [];
@@ -22,7 +24,7 @@ export function groups(
     update: () => {
       const parts = nodesOf(widget, store).map((view) => {
         const { at, content } = build(view, store.readings.get(view.node.id));
-        const stale = staleText(view, at);
+        const stale = rare && isOn(view) ? null : staleText(view, at);
         return h(
           "section",
           { class: isOn(view) ? null : "off", role: "group", "aria-label": view.node.name },

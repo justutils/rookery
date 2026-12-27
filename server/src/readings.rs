@@ -26,8 +26,10 @@ pub struct Readings {
 /// What is read less often, because it can make the node wait. `None` was never read.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Slow {
-    /// When all of it was last read.
-    pub at: i64,
+    /// When each part was last read.
+    pub storages_at: Option<i64>,
+    pub guests_at: Option<i64>,
+    pub net_at: Option<i64>,
     pub storages: Option<Vec<Storage>>,
     pub guests: Option<Vec<GuestStatus>>,
     /// Bytes per second.
@@ -51,14 +53,17 @@ impl Readings {
 }
 
 impl Slow {
-    /// Reads everything again. What fails keeps its old value, and then `at` does not move.
+    /// Reads everything again. What fails keeps its old value, and its time does not move.
     pub async fn refresh(self, client: &PveClient, node: &str, now: i64) -> Slow {
         let (storages, guests, history) = tokio::join!(
             client.storages(node),
             client.guests(node),
             client.history(node, Range::Hour),
         );
-        let complete = storages.is_ok() && guests.is_ok() && history.is_ok();
+        let at = |read: bool, old: Option<i64>| if read { Some(now) } else { old };
+        let storages_at = at(storages.is_ok(), self.storages_at);
+        let guests_at = at(guests.is_ok(), self.guests_at);
+        let net_at = at(history.is_ok(), self.net_at);
         for error in [
             storages.as_ref().err(),
             guests.as_ref().err(),
@@ -78,7 +83,9 @@ impl Slow {
             Err(_) => (self.net_in, self.net_out),
         };
         Slow {
-            at: if complete { now } else { self.at },
+            storages_at,
+            guests_at,
+            net_at,
             storages: storages.ok().or(self.storages),
             guests: guests.ok().or(self.guests),
             net_in,
