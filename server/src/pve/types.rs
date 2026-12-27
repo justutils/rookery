@@ -332,7 +332,7 @@ fn perl_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Erro
     Ok(is_true(&Value::deserialize(deserializer)?))
 }
 
-fn perl_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+pub(super) fn perl_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
     let number = match Value::deserialize(deserializer)? {
         Value::Number(number) => number.as_u64().and_then(|number| number.try_into().ok()),
         Value::String(text) => text.parse().ok(),

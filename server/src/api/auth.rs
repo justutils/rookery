@@ -172,7 +172,7 @@ async fn current_session(
     }
 }
 
-fn same_origin(uri: &Uri, headers: &HeaderMap) -> Result<(), ApiError> {
+pub(super) fn same_origin(uri: &Uri, headers: &HeaderMap) -> Result<(), ApiError> {
     let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
     let origin = text(header::ORIGIN).and_then(|origin| origin.strip_prefix("https://"));
     // HTTP/2 sends the host as part of the address, HTTP/1.1 in a header.

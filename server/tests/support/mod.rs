@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod fake_console;
 pub mod fake_pve;
 
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};

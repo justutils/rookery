@@ -1,11 +1,13 @@
 //! The part of the Proxmox VE API that Rookery uses.
 
 mod client;
+mod console;
 mod fingerprint;
 mod journal;
 mod types;
 
 pub use client::{GuestCommand, NodeCommand, PveClient, is_snapshot_name};
+pub use console::{Console, FRAME, NodeSocket, Screen};
 pub use fingerprint::read_fingerprint;
 pub use journal::{LogPage, LogQuery};
 pub use types::{

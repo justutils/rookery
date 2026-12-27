@@ -3,6 +3,7 @@
 mod assets;
 mod auth;
 mod config;
+mod console;
 mod dashboard;
 mod error;
 mod events;
@@ -64,6 +65,7 @@ pub fn router(state: AppState) -> Router {
             "/nodes/{id}/guests/{vmid}/snapshots/{name}/rollback",
             post(snapshots::roll_back),
         )
+        .route("/nodes/{id}/guests/{vmid}/console", get(console::open))
         .route("/nodes/{id}/guests/{vmid}/links", put(guests::set_links))
         .route(
             "/nodes/{id}/guests/{vmid}/links/suggest",

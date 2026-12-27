@@ -32,6 +32,7 @@ const SLOW_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct PveClient {
     http: Client,
     pin: Arc<Pin>,
+    fingerprint: String,
     base: String,
     authorization: HeaderValue,
 }
@@ -67,6 +68,7 @@ impl PveClient {
         Ok(PveClient {
             http: http_client(&pin)?,
             pin,
+            fingerprint: fingerprint.to_owned(),
             base: format!("{}/api2/json", endpoint.url()),
             authorization,
         })
@@ -395,6 +397,26 @@ impl PveClient {
         Ok(lines.into_iter().map(|line| line.t).collect())
     }
 
+    pub(super) fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+
+    pub(super) fn authorization(&self) -> HeaderValue {
+        self.authorization.clone()
+    }
+
+    pub(super) fn address(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    pub(super) async fn ask<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        form: &[(&str, &str)],
+    ) -> Result<T, PveError> {
+        self.change(Method::POST, path, form).await
+    }
+
     async fn change<T: DeserializeOwned>(
         &self,
         method: Method,
@@ -458,7 +480,7 @@ async fn read_data<T: DeserializeOwned>(path: &str, response: Response) -> Resul
     Ok(envelope.data)
 }
 
-fn guest_path(node: &str, guest: GuestId) -> String {
+pub(super) fn guest_path(node: &str, guest: GuestId) -> String {
     let kind = match guest.kind {
         GuestKind::Vm => "qemu",
         GuestKind::Container => "lxc",

@@ -1,5 +1,6 @@
 //! A small server that answers like the API of a Proxmox VE node.
 
+use super::fake_console::{self, Consoles};
 use std::collections::HashMap;
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
@@ -8,7 +9,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Bytes, to_bytes};
-use axum::extract::{Request, State};
+use axum::extract::{FromRequestParts, Request, State, WebSocketUpgrade};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum_server::Handle;
@@ -42,6 +43,7 @@ struct Answer {
 struct Shared {
     answers: HashMap<(String, String), Answer>,
     requests: Vec<Recorded>,
+    consoles: Consoles,
 }
 
 pub struct FakePve {
@@ -49,6 +51,7 @@ pub struct FakePve {
     certificate: (Vec<u8>, Vec<u8>),
     shared: Arc<Mutex<Shared>>,
     handle: Handle<SocketAddr>,
+    tls: Option<RustlsConfig>,
 }
 
 impl FakePve {
@@ -64,6 +67,7 @@ impl FakePve {
             certificate: new_certificate(),
             shared: Arc::default(),
             handle: Handle::new(),
+            tls: None,
         };
         for (path, text) in [
             ("/version", include_str!("../fixtures/pve/version.json")),
@@ -151,6 +155,9 @@ impl FakePve {
             fake.respond("GET", &path, 200, json!({ "hasFeature": 1 }));
         }
         fake.respond("POST", "/nodes/node-a/status", 200, Value::Null);
+        for (path, data) in fake_console::answers() {
+            fake.respond("POST", path, 200, data);
+        }
         fake.listen(listener).await;
         fake
     }
@@ -159,6 +166,7 @@ impl FakePve {
         listener.set_nonblocking(true).unwrap();
         let (cert, key) = self.certificate.clone();
         let tls = RustlsConfig::from_der(vec![cert], key).await.unwrap();
+        self.tls = Some(tls.clone());
         let app = Router::new()
             .fallback(answer)
             .with_state(self.shared.clone());
@@ -251,6 +259,17 @@ impl FakePve {
     pub fn change_certificate(&mut self) {
         self.certificate = new_certificate();
     }
+
+    /// The next connection sees another certificate. The open ones stay.
+    pub async fn swap_certificate(&self) {
+        let (cert, key) = new_certificate();
+        let tls = self.tls.as_ref().unwrap();
+        tls.reload_from_der(vec![cert], key).await.unwrap();
+    }
+
+    pub fn consoles(&self) -> Consoles {
+        self.shared.lock().unwrap().consoles.clone()
+    }
 }
 
 fn new_certificate() -> (Vec<u8>, Vec<u8>) {
@@ -259,7 +278,8 @@ fn new_certificate() -> (Vec<u8>, Vec<u8>) {
 }
 
 async fn answer(State(shared): State<Arc<Mutex<Shared>>>, request: Request) -> Response {
-    let (parts, body) = request.into_parts();
+    let (mut parts, body) = request.into_parts();
+    let socket = WebSocketUpgrade::from_request_parts(&mut parts, &()).await;
     let body: Bytes = to_bytes(body, usize::MAX).await.unwrap();
     let method = parts.method.to_string();
     let path = parts.uri.path().strip_prefix("/api2/json").unwrap_or("?");
@@ -281,6 +301,16 @@ async fn answer(State(shared): State<Arc<Mutex<Shared>>>, request: Request) -> R
             .get(&(method, path.to_owned()))
             .map(|answer| (answer.status, answer.data.clone(), answer.delay))
     };
+    if path.ends_with("/vncwebsocket") {
+        let shared = shared.lock().unwrap();
+        // The proxy that the client asked for last says what is behind the port.
+        let mut asked = shared.requests.iter().rev();
+        let proxy = asked.find(|request| request.path.ends_with("proxy"));
+        let screen = proxy.is_some_and(|request| request.path.ends_with("/vncproxy"));
+        let consoles = shared.consoles.clone();
+        let query = parts.uri.query().unwrap_or_default();
+        return consoles.open(screen, query, socket.unwrap());
+    }
     let Some((status, data, delay)) = found else {
         return StatusCode::NOT_IMPLEMENTED.into_response();
     };

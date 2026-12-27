@@ -95,6 +95,8 @@ pub async fn log(
 pub(super) struct Online {
     pub pve_node: String,
     pub version: Option<String>,
+    /// The token cannot open the consoles of all the guests.
+    pub lacks_console: bool,
 }
 
 /// A node that is off is not contacted: the page would only wait.
@@ -112,6 +114,10 @@ pub(super) async fn online(state: &AppState, id: i64) -> Result<(PveClient, Onli
     let node = Online {
         pve_node: view.node.pve_node,
         version: view.pve_version,
+        lacks_console: view
+            .missing_privileges
+            .iter()
+            .any(|missing| missing.privilege == "VM.Console"),
     };
     Ok((state.nodes.client(id).await?, node))
 }

@@ -3,6 +3,7 @@ pub mod auth;
 pub mod cache;
 pub mod clock;
 pub mod config;
+pub mod console;
 pub mod dashboard;
 pub mod db;
 pub mod guest_reader;
@@ -34,6 +35,7 @@ use crate::auth::Auth;
 use crate::cache::Cache;
 use crate::clock::{Clock, SystemClock};
 use crate::config::Config;
+use crate::console::Consoles;
 use crate::dashboard::DashboardStore;
 use crate::db::Db;
 use crate::guest_store::Guests;
@@ -57,6 +59,7 @@ pub struct AppState {
     pub dashboard: DashboardStore,
     pub jobs: Jobs,
     pub settings: SettingsStore,
+    pub consoles: Consoles,
 }
 
 impl AppState {
@@ -104,6 +107,7 @@ impl AppState {
             auth,
             jobs: Jobs::new(db.clone(), clock.clone()),
             settings: SettingsStore::new(db.clone()),
+            consoles: Consoles::default(),
             clock,
             cache: Cache::default(),
             dashboard: DashboardStore::new(db.clone()),
