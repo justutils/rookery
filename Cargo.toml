@@ -10,3 +10,10 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+# Password hashing is very slow without optimizations.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

@@ -1,16 +1,21 @@
 pub mod api;
+pub mod auth;
+pub mod clock;
 pub mod config;
 pub mod db;
 pub mod secrets;
 mod tls;
 
 use std::net::{SocketAddr, TcpListener};
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use axum_server::tls_rustls::RustlsConfig;
 
+use crate::auth::Auth;
+use crate::clock::{Clock, SystemClock};
 use crate::config::Config;
 use crate::db::Db;
 use crate::secrets::SecretBox;
@@ -20,10 +25,16 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub db: Db,
     pub secrets: SecretBox,
+    pub auth: Arc<Auth>,
+    pub clock: Arc<dyn Clock>,
 }
 
 impl AppState {
     pub async fn open(config: Config) -> Result<AppState> {
+        Self::open_with(config, Arc::new(SystemClock)).await
+    }
+
+    pub async fn open_with(config: Config, clock: Arc<dyn Clock>) -> Result<AppState> {
         let dir = &config.data_dir;
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -44,14 +55,33 @@ impl AppState {
                 db_path.display()
             );
         }
+        if db_path.exists() {
+            check_owner(&db_path)?;
+        }
         let secrets = SecretBox::load_or_create(&key_path)?;
         let db = Db::open(&db_path)?;
+        let auth = Arc::new(Auth::load(&db).await?);
         Ok(AppState {
             config: Arc::new(config),
             db,
             secrets,
+            auth,
+            clock,
         })
     }
+}
+
+/// Another user, root included, would leave files the service cannot write.
+fn check_owner(db_path: &Path) -> Result<()> {
+    let owner = std::fs::metadata(db_path)?.uid();
+    let user = std::fs::metadata("/proc/self")?.uid();
+    if owner != user {
+        bail!(
+            "{} belongs to another system user. Run this command as that user, for example with: runuser -u rookery -- rookery",
+            db_path.display()
+        );
+    }
+    Ok(())
 }
 
 /// Answers HTTPS requests on `listener` until the task is dropped.
