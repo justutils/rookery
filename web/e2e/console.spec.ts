@@ -71,14 +71,28 @@ test("text that is pasted arrives whole", async ({ page }) => {
   expect(parts.join("")).toBe(text);
 });
 
-test("the screen of a VM connects", async ({ page }) => {
+test("the screen of a VM connects, and asks before Ctrl+Alt+Del", async ({ page }) => {
   await setUp(page);
   await add(page, 0, "node-a");
-  const { console: tab } = await open(page, "guest-101");
+  const { console: tab, sent } = await open(page, "guest-101");
   await expect(state(tab)).toHaveText("Connected");
   await expect(tab.locator("canvas")).toBeVisible();
   await expect(tab.getByRole("button", { name: "Full screen" })).toBeVisible();
+  // The messages of the keys start with a 4.
+  const keys = () => sent.filter((text) => text.startsWith("\x04")).length;
+  const dialog = tab.getByRole("dialog");
   await tab.getByRole("button", { name: "Send Ctrl+Alt+Del" }).click();
+  await expect(dialog).toContainText("guest-101");
+  await expect(dialog).toContainText("restart at once");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  if (process.env.SHOTS) await tab.screenshot({ path: `${process.env.SHOTS}/ctrl.png` });
+  await tab.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  expect(keys()).toBe(0);
+  await tab.getByRole("button", { name: "Send Ctrl+Alt+Del" }).click();
+  await dialog.getByRole("button", { name: "Send Ctrl+Alt+Del" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(keys).toBeGreaterThan(0);
   if (process.env.SHOTS) await tab.screenshot({ path: `${process.env.SHOTS}/screen.png` });
   await command("close_consoles 0");
   await expect(state(tab)).toHaveText("Disconnected");

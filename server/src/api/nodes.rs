@@ -14,7 +14,9 @@ use crate::nodes::{
     Node, SaveError, format_mac, parse_endpoint, parse_fingerprint, parse_mac, parse_token,
 };
 use crate::poller::NodeView;
-use crate::pve::{Endpoint, Missing, PveClient, Token, missing_privileges, read_fingerprint};
+use crate::pve::{
+    Endpoint, Missing, PveClient, PveError, Token, missing_privileges, read_fingerprint,
+};
 use crate::state::Mode;
 
 const OLDEST_VERSION: &[u32] = &[9, 1];
@@ -26,7 +28,19 @@ pub struct Probe {
 
 pub async fn probe(_: Admin, Body(body): Body<Probe>) -> Result<Json<Value>, ApiError> {
     let endpoint = parse_endpoint(&body.host).map_err(invalid("invalid_host"))?;
-    let fingerprint = read_fingerprint(&endpoint).await?;
+    let fingerprint = read_fingerprint(&endpoint).await;
+    let fingerprint = fingerprint.map_err(|error| match error {
+        PveError::Unreachable(_) => {
+            let Endpoint { host, port } = &endpoint;
+            let place = if host.contains(':') {
+                format!("[{host}]:{port}")
+            } else {
+                format!("{host}:{port}")
+            };
+            ApiError::new(StatusCode::BAD_GATEWAY, "no_node_there", place)
+        }
+        error => error.into(),
+    })?;
     Ok(Json(json!({
         "host": endpoint.host, "port": endpoint.port, "fingerprint": fingerprint,
     })))

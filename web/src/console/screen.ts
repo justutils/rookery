@@ -6,6 +6,8 @@ import type { Channel, View } from "./channel.ts";
 interface Events {
   connected(): void;
   refused(reason: string): void;
+  /** Asks before the keys that can restart the VM. */
+  confirmRestart(send: () => void): void;
 }
 
 export function openScreen(target: HTMLElement, channel: Channel, password: string, events: Events): View {
@@ -25,10 +27,11 @@ export function openScreen(target: HTMLElement, channel: Channel, password: stri
     buttons: [
       [
         t("console.ctrl_alt_del"),
-        () => {
-          rfb.sendCtrlAltDel();
-          rfb.focus();
-        },
+        () =>
+          events.confirmRestart(() => {
+            rfb.sendCtrlAltDel();
+            rfb.focus();
+          }),
       ],
       [t("console.full_screen"), () => void target.requestFullscreen().then(() => rfb.focus(), () => {})],
     ],

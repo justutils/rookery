@@ -11,3 +11,4 @@
 .stage { height: 100%; overflow: hidden; }
 .stage .xterm { height: 100%; padding: 0.5rem; }
 .stage .xterm .xterm-viewport { background-color: transparent; }
+dialog > .buttons { margin-top: 1.25rem; }

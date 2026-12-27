@@ -3,6 +3,7 @@ import "./console.css";
 
 import { ApiError, call, messageOf, toError } from "../api.ts";
 import { h } from "../dom.ts";
+import { cancelButton, openDialog } from "../form.ts";
 import { language, t } from "../i18n.ts";
 import type { GuestView } from "../types.ts";
 import { Channel, type View } from "./channel.ts";
@@ -30,6 +31,20 @@ document.querySelector("#app")!.replaceChildren(
 
 const TONES: Record<State, string> = { connecting: "busy", connected: "ok", disconnected: "error" };
 let view: View | null = null;
+let known: GuestView | null = null;
+
+function confirmRestart(send: () => void): void {
+  openDialog(t("console.ctrl_alt_del_title", { name: known?.status.name ?? "" }), (close) => [
+    h("p", {}, t("console.ctrl_alt_del_text")),
+    ...(known?.labels ?? []).map((label) => h("p", { class: "notice" }, t(`warning.${label}`))),
+    h(
+      "div",
+      { class: "buttons" },
+      cancelButton(close),
+      h("button", { type: "button", class: "danger", onclick: () => { close(); send(); } }, t("console.ctrl_alt_del")),
+    ),
+  ]);
+}
 
 function show(state: State, why: string | null = null): void {
   said.textContent = t(`console.${state}`);
@@ -83,6 +98,7 @@ async function connect(): Promise<void> {
         if (socket.readyState !== WebSocket.OPEN) return;
         view = openScreen(stage, channel, hello.password, {
           connected: () => show("connected"),
+          confirmRestart,
           refused: (reason) => {
             failure = reason;
           },
@@ -99,7 +115,9 @@ async function connect(): Promise<void> {
 if (valid) {
   void connect();
   call<GuestView>("GET", guest).then(
-    ({ status }) => {
+    (guest) => {
+      const { status } = guest;
+      known = guest;
       title.textContent = status.name;
       document.title = `${status.name} · Rookery`;
     },

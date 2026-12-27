@@ -2,6 +2,7 @@ import { call } from "./api.ts";
 import { checkbox, field, h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
 import { t } from "./i18n.ts";
+import { TOKEN_COMMANDS } from "./token-commands.ts";
 import type { Mode, PveNode, SavedNode } from "./types.ts";
 
 interface Probe {
@@ -9,12 +10,6 @@ interface Probe {
   port: number;
   fingerprint: string;
 }
-
-const TOKEN_COMMANDS = `pveum role add Rookery --privs "Sys.Audit Sys.PowerMgmt Sys.Syslog VM.Audit Datastore.Audit"
-pveum user add rookery@pve
-pveum acl modify / --users rookery@pve --roles Rookery
-pveum user token add rookery@pve panel --privsep 1
-pveum acl modify / --tokens 'rookery@pve!panel' --roles Rookery`;
 
 export function addNode(): void {
   openDialog(t("form.add_title"), (close) => {

@@ -128,6 +128,7 @@ An action that goes wrong stays on the page until you put it away. Rookery never
 - Whoever is logged in to Rookery can open it. Log out of the guest when you finish: closing the tab leaves its login open.
 - The traffic goes through Rookery, so the browser never needs to reach the node.
 - At most 8 consoles can be open together. Logging out of Rookery closes them within 20 seconds.
+- **Send Ctrl+Alt+Del** restarts many systems at once, so Rookery asks first.
 - Text cannot be pasted into the screen of a VM. Use a terminal or SSH for that.
 - Behind a reverse proxy, forward WebSocket connections and the original address, in the `Host` or `X-Forwarded-Host` header. The proxy must use HTTPS both with the browser and with Rookery.
 

@@ -34,6 +34,19 @@ async fn probe_reads_the_fingerprint() {
 }
 
 #[tokio::test]
+async fn probe_names_the_port_that_is_closed() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let port = fake.endpoint().port;
+    fake.stop();
+    let host = json!({ "host": format!("127.0.0.1:{port}") });
+    let (status, body) = admin.send(Method::POST, "/api/nodes/probe", host).await;
+    assert_eq!(status, 502);
+    assert_eq!(body["error"]["code"], "no_node_there");
+    assert_eq!(body["error"]["message"], format!("127.0.0.1:{port}"));
+}
+
+#[tokio::test]
 async fn adds_a_standalone_node() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let admin = server.set_up().await;
