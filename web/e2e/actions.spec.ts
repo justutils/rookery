@@ -200,7 +200,7 @@ test("an old token disables the buttons and says why", async ({ page }) => {
   await command('answer 0 //access/permissions {"/":{"Sys.Audit":1,"Sys.PowerMgmt":1,"Sys.Syslog":1,"VM.Audit":1,"Datastore.Audit":1}}');
   await openGuest(page);
   await expect(page.getByRole("button", { name: "Shut down" })).toBeDisabled();
-  await expect(page.getByText('--privs "VM.PowerMgmt"')).toBeVisible();
+  await expect(page.getByText('--privs "VM.PowerMgmt VM.Console"')).toBeVisible();
 });
 
 test("a guest that is gone says so", async ({ page }) => {

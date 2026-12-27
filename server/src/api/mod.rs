@@ -102,10 +102,18 @@ async fn unknown() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "not_found", "No such address")
 }
 
+/// The terminal and the screen set their styles from code, and draw the pointer from data.
+const CONSOLE_POLICY: &str =
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:";
+
 async fn security_headers(request: Request, next: Next) -> Response {
+    let policy = match request.uri().path() {
+        "/console.html" => CONSOLE_POLICY,
+        _ => "default-src 'self'",
+    };
     let mut response = next.run(request).await;
     for (name, value) in [
-        ("content-security-policy", "default-src 'self'"),
+        ("content-security-policy", policy),
         ("x-frame-options", "DENY"),
         ("x-content-type-options", "nosniff"),
         ("referrer-policy", "no-referrer"),

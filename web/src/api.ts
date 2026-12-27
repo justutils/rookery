@@ -38,8 +38,12 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
     // Not one of Rookery's own errors: the status line is all there is.
   }
   if (response.status === 401) onLoggedOut();
-  const key = `error.${error.code}`;
-  throw new ApiError(error.code, isKey(key) ? t(key, { message: error.message }) : error.message);
+  throw toError(error);
+}
+
+export function toError({ code, message }: { code: string; message: string }): ApiError {
+  const key = `error.${code}`;
+  return new ApiError(code, isKey(key) ? t(key, { message }) : message);
 }
 
 export function messageOf(error: unknown): string {

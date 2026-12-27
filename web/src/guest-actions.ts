@@ -27,7 +27,7 @@ export function lastJob(store: Store, node: number, vmid: number): Job | undefin
   return store.jobs.filter((job) => job.node_id === node && job.vmid === vmid).at(-1);
 }
 
-/** What can be done to a guest now, what is being done, and what went wrong. `compact` has one button. */
+/** What can be done to a guest now, what is being done, and what went wrong. `compact` has only the main one. */
 export function guestActions(row: Row, store: Store, { compact }: { compact: boolean }): HTMLElement {
   const { node, guest } = row;
   const id = guestKey(node.node.id, guest.status.vmid);
@@ -97,6 +97,10 @@ export function guestActions(row: Row, store: Store, { compact }: { compact: boo
       parts.push(button("start", undefined, lacking));
     }
     if (lacking) parts.push(h("p", { class: "hint" }, t("action.lacks", { names: "VM.PowerMgmt" })));
+  }
+  if (isOn(node) && guest.status.running && !lacks(node, "VM.Console")) {
+    const href = `/console.html?node=${node.node.id}&guest=${guest.status.vmid}`;
+    parts.push(h("a", { class: "page-link", href, target: "_blank", "data-focus": `${id}-console` }, t("console.open")));
   }
   if (job && job.step === "done" && job.outcome !== "ok") parts.push(outcome(job, id, refuse));
   return h("div", { class: "guest-actions" }, ...parts, refusal);

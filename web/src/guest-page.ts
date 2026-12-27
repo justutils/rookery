@@ -143,7 +143,7 @@ function factsCard(row: Row, store: Store): HTMLElement {
       ...facts.filter(([, value]) => value !== null).map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value))),
     ),
     guestActions(row, store, { compact: false }),
-    privilegeHint(node, ["VM.PowerMgmt", ...(guest.address_problem === "missing_privilege" ? ["VM.GuestAgent.Audit"] : [])]),
+    privilegeHint(node, ["VM.PowerMgmt", "VM.Console", ...(guest.address_problem === "missing_privilege" ? ["VM.GuestAgent.Audit"] : [])]),
   );
 }
 

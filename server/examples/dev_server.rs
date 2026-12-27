@@ -38,6 +38,7 @@ async fn main() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = support::config(dir.path());
     config.timing.poll = Duration::from_millis(300);
+    config.timing.keep_alive = Duration::from_secs(2);
     config.timing.follow = Duration::from_millis(100);
     // The fake nodes ignore the wake-up packet. It must not leave this computer.
     let state = AppState::open(config).await.unwrap();
@@ -109,6 +110,11 @@ async fn main() {
             "accept" => fake.respond("POST", &path, 200, json!(data)),
             "accept_delete" => fake.respond("DELETE", &path, 200, json!(data)),
             "accept_put" => fake.respond("PUT", &path, 200, json!(data)),
+            "refuse_post" => {
+                let reason = data;
+                fake.respond("POST", &path, 500, json!(reason));
+            }
+            "close_consoles" => fake.consoles().close_all(),
             "refuse_put" => fake.respond("PUT", &path, 500, json!(data)),
             "answer" => {
                 let data = serde_json::from_str(data).expect("JSON after the path");

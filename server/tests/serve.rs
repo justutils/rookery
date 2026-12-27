@@ -16,7 +16,16 @@ async fn serves_https() {
     );
     assert_eq!(health.text().await.unwrap(), r#"{"ok":true}"#);
 
+    // Only the page of the console can set styles from code, and none can run inline code.
+    let console = server.get("/console.html").await;
+    assert_eq!(console.status(), 200);
+    assert_eq!(
+        console.headers()["content-security-policy"],
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+    );
     let page = server.get("/").await;
+    let policy = &page.headers()["content-security-policy"];
+    assert_eq!(policy, "default-src 'self'");
     assert_eq!(page.status(), 200);
     assert!(page.text().await.unwrap().contains(r#"<div id="app">"#));
 }
