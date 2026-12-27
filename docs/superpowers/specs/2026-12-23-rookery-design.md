@@ -128,6 +128,7 @@ Each guest has the same choice as a server: "always on" or "on demand". New gues
 | Disk | Used space per storage |
 | Network | Traffic in and out |
 | VMs and containers | List with status and quick actions |
+| Web pages | One button per saved link, grouped by node |
 | Updates | Pending packages and required reboots, per node and per guest |
 | Recent tasks | Latest tasks, with failures highlighted |
 | Logs | Latest journal messages, filtered by level: info, warning, error |
@@ -176,6 +177,18 @@ First version:
 - **Windows VMs:** guided creation is not in the first version. It needs a TPM and a second ISO with drivers. Existing Windows VMs are managed like any other.
 
 Downloading templates and ISOs stays in the Proxmox interface.
+
+### Web pages of guests
+
+Many guests have their own web page, for example to configure them. Each guest can have one or more links, and each link is a button that opens the page in a new tab.
+
+- **Where:** in the list of VMs and containers, and in the "Web pages" widget, which gathers the buttons of every node.
+- **What is saved:** a name, `http` or `https`, a port and an optional path. The host is the guest's current IP address, so the button survives an address change. The user can write a fixed host name instead, for example behind a reverse proxy.
+- **Suggestions:** Proxmox does not know which guests have a web page. On request, Rookery tries a short list of common ports on that guest and proposes what answers. It saves only what the user confirms, and never scans by itself.
+- **When it cannot open:** the button is grey if the guest or its node is off, or if the address is unknown. It says why.
+- Rookery only opens the page. It does not relay it and does not fill in passwords.
+
+The node's own page has a button on its card, "Open Proxmox".
 
 ### Privileged containers
 
@@ -231,7 +244,7 @@ The Proxmox API does not know the packages inside guests, and it has no command 
 - **Snapshot before updating:** offered and on by default when the storage allows it. If it fails, the update does not start. Rookery never deletes these snapshots by itself, but it shows them.
 - **Result:** full text and the real outcome. If the guest does not answer within 30 minutes, the outcome is "unknown", not "succeeded".
 - **Changed configuration files:** the existing version is kept and reported.
-- **Supported systems:** Debian and Ubuntu. Others show "not supported", not "up to date". For systems that update themselves, such as Home Assistant OS, the user can save a link on the guest.
+- **Supported systems:** Debian and Ubuntu. Others show "not supported", not "up to date". For systems that update themselves, such as Home Assistant OS, the user can save the guest's own web page as a link.
 - **Stated limit:** only what a source checks is visible. Rookery lists the active sources of each guest.
 - Without the agent, a guest shows "not checked".
 
@@ -315,7 +328,7 @@ Some guests provide DNS or DHCP to the whole network. Stopping or updating them 
 
 1. **Base:** login, server management, status, power on and off.
 2. **Dashboard:** grid, widgets, logs with levels, last value of stopped nodes, read-only node updates with the icon in the top bar.
-3. **Management:** list, alarm choice per guest, actions, start on a stopped node, full logs, snapshots, console.
+3. **Management:** list, alarm choice per guest, links to web pages with their widget, actions, start on a stopped node, full logs, snapshots, console.
 4. **Creation:** disk and network changes, creation and deletion, privileged containers.
 5. **Updates:** installation on nodes, agent for VMs and containers, `apt` and `pihole` sources, DNS and DHCP detection.
 
