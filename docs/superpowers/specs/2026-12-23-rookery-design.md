@@ -153,6 +153,13 @@ Charts use the history Proxmox already keeps. Rookery stores no metrics of its o
 
 One list, filtered by node, type, status, name and tag. Guests of a stopped node stay visible in grey.
 
+Each row shows the MAC and IP addresses of the guest, one line per network card. Both can be searched and copied.
+
+- **MAC:** read from the configuration, so it is there even when the guest is off.
+- **Container IP:** read from the running container. When it is off, a fixed address from its configuration is shown. With DHCP, the last address seen is shown in grey with its time.
+- **VM IP:** needs the QEMU guest agent running in the VM and the `VM.GuestAgent.Audit` privilege. Without the agent, the row says "IP unknown: guest agent not running". The last address seen stays in grey when the VM is off.
+- Loopback and link-local addresses are hidden. So are interfaces created inside the guest, for example by Docker, unless the user expands the row.
+
 First version:
 
 - **Power:** start, clean shutdown, forced stop, reboot.
