@@ -215,10 +215,12 @@ my %harmless = map { $_ => 1 } qw(
 sub clean_option {
     my ($key, $value) = @_;
     return clean($key, $value) if ref $value || !defined $value;
-    return clean_card($value) if $key =~ /^(?:net|ipconfig)\d+$/;
-    return $value if $harmless{$key} && $value =~ /^[\w.-]+$/;
-    return $value if $key eq 'vga' && $value =~ /^(?:serial\d|std|qxl|virtio|none)$/;
-    return $value if $key eq 'agent' && $value =~ /^(?:enabled=)?[01]$/;
+    # Some versions of Perl write a number as text once an expression has read it, so they read a copy.
+    my $text = $value;
+    return clean_card($text) if $key =~ /^(?:net|ipconfig)\d+$/;
+    return $value if $harmless{$key} && $text =~ /^[\w.-]+$/;
+    return $value if $key eq 'vga' && $text =~ /^(?:serial\d|std|qxl|virtio|none)$/;
+    return $value if $key eq 'agent' && $text =~ /^(?:enabled=)?[01]$/;
     return 'redacted';
 }
 
