@@ -1,0 +1,238 @@
+import { expect, type Page, test } from "@playwright/test";
+
+import { add, card, command, layout, overflow, setUp, useServer, widget } from "./support.ts";
+
+useServer();
+
+const UPID = "UPID:node-a:0000000A:00000001:6B49D200:vzstart:102:user@pve!panel:";
+const MAC = "02:00:00:00:00:01";
+
+const list = (status: string) =>
+  command(`answer 0 /lxc [{"vmid":102,"name":"proxy","status":"${status}","uptime":90,"cpus":2,"maxmem":536870912}]`);
+const task = (status: object) => command(`answer 0 /tasks/${UPID}/status ${JSON.stringify(status)}`);
+const accept = async () => {
+  for (const action of ["start", "shutdown", "stop", "reboot"]) await command(`accept 0 /lxc/102/status/${action} ${UPID}`);
+};
+const row = (page: Page, name: string) => page.getByRole("listitem", { name, exact: true });
+
+async function open(page: Page): Promise<void> {
+  await page.getByRole("link", { name: /^VMs and containers/ }).first().click();
+}
+
+async function openGuest(page: Page): Promise<void> {
+  await open(page);
+  await page.getByRole("link", { name: "proxy" }).click();
+  await expect(page.getByRole("heading", { name: "proxy", level: 1 })).toBeVisible();
+}
+
+test("a guest starts and stops from the widget", async ({ page }) => {
+  await setUp(page);
+  await accept();
+  await list("stopped");
+  await task({ status: "running" });
+  await add(page, 0, "node-a");
+  await layout(page, [{ kind: "guests" }]);
+  await page.getByRole("link", { name: "Dashboard" }).click();
+  const item = widget(page, "VMs and containers").getByRole("listitem").filter({ hasText: "proxy" });
+  await item.getByRole("button", { name: "Start" }).click();
+  await expect(item.getByText("Starting")).toBeVisible();
+  await expect(item.getByRole("button")).toHaveCount(0);
+  await list("running");
+  await task({ status: "stopped", exitstatus: "OK" });
+  await item.getByRole("button", { name: "Shut down" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Shut down proxy?");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(item.getByText("running")).toBeVisible();
+  // The keyboard is where it was.
+  await expect(item.getByRole("button", { name: "Shut down" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await task({ status: "running" });
+  await dialog.getByRole("button", { name: "Shut down" }).click();
+  await expect(item.getByText("Shutting down")).toBeVisible();
+  await list("stopped");
+  await task({ status: "stopped", exitstatus: "OK" });
+  await expect(item.getByText("stopped by you")).toBeVisible();
+});
+
+test("a guest that serves the network has a warning", async ({ page }) => {
+  await setUp(page);
+  await list("running");
+  await add(page, 0, "node-a");
+  await openGuest(page);
+  // The answer to the first choice is slow, and the second must not undo it.
+  await page.route("**/api/nodes/*/guests/102", async (route) => {
+    if (route.request().method() === "PUT") await new Promise((done) => setTimeout(done, 300));
+    await route.continue();
+  });
+  await page.getByLabel("DNS").check();
+  const both = page.waitForResponse((response) => response.request().postData()?.includes('"dns","dhcp"') ?? false);
+  await page.getByLabel("DHCP").check();
+  await both;
+  const one = page.waitForResponse((response) => response.request().postData()?.includes('["dns"]') ?? false);
+  await page.getByLabel("DHCP").uncheck();
+  await one;
+  await page.getByRole("button", { name: "Reboot" }).click();
+  await expect(page.getByRole("dialog")).toContainText("It provides DNS to the network");
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(page.getByLabel("DNS")).toBeChecked();
+  // So does its server.
+  await page.getByRole("link", { name: "Servers", exact: true }).click();
+  await card(page, "node-a").getByRole("button", { name: "Shut down" }).click();
+  await expect(page.getByRole("dialog")).toContainText("It provides DNS to the network");
+});
+
+test("a server that is off is turned on after a yes", async ({ page }) => {
+  await setUp(page);
+  await accept();
+  await list("stopped");
+  await task({ status: "running" });
+  await add(page, 0, "node-a", { mac: MAC });
+  await openGuest(page);
+  await command("stop 0");
+  await expect(page.getByText("was stopped")).toBeVisible();
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("dialog")).toContainText("node-a is off. Turn it on and start proxy?");
+  await page.getByRole("button", { name: "Turn on node-a and start" }).click();
+  await expect(page.getByText("Turning on node-a")).toBeVisible();
+  await command("resume 0");
+  await expect(page.getByText("Starting")).toBeVisible();
+  await list("running");
+  await task({ status: "stopped", exitstatus: "OK" });
+  await expect(page.getByText("running", { exact: true })).toBeVisible();
+});
+
+test("a setting decides about the server that is off", async ({ page }) => {
+  await setUp(page);
+  await list("stopped");
+  await add(page, 0, "node-a", { mac: MAC });
+  await openGuest(page);
+  await command("stop 0");
+  await expect(page.getByText("was stopped")).toBeVisible();
+  const settings = page.getByRole("link", { name: "Settings" });
+  await settings.click();
+  await expect(page.getByLabel(/^Ask me/)).toBeChecked();
+  await page.getByLabel(/^Do nothing/).check();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  await open(page);
+  await expect(row(page, "proxy").getByRole("button", { name: "Start" })).toBeDisabled();
+  await expect(row(page, "proxy")).toContainText("node-a cannot be reached. Turn it on first.");
+  await settings.click();
+  await page.getByLabel(/^Turn on the server too/).check();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  await open(page);
+  await row(page, "proxy").getByRole("button", { name: "Turn on node-a and start" }).click();
+  await expect(row(page, "proxy")).toContainText("Turning on node-a");
+});
+
+test("a server without a MAC address cannot be turned on", async ({ page }) => {
+  await setUp(page);
+  await list("stopped");
+  await add(page, 0, "node-a");
+  await openGuest(page);
+  await command("stop 0");
+  await expect(page.getByText("Rookery needs its MAC address")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start" })).toBeDisabled();
+});
+
+test("a failure stays until it is put away", async ({ page }) => {
+  page.on("dialog", () => expect(true, "script ran").toBe(false));
+  await setUp(page);
+  await accept();
+  await list("stopped");
+  await task({ status: "stopped", exitstatus: "no space <img src=x onerror=alert(1)>" });
+  await command(`answer 0 /tasks/${UPID}/log [{"n":1,"t":"first line"},{"n":2,"t":"second line"}]`);
+  await add(page, 0, "node-a");
+  await openGuest(page);
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByText("Start: failed. no space <img")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Start: failed. no space <img")).toBeVisible();
+  await page.getByRole("button", { name: "Show the full text" }).click();
+  await expect(page.getByRole("dialog")).toContainText("second line");
+  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.getByText("Start: failed")).toHaveCount(0);
+});
+
+test("a guest that should be on is an alarm, unless you stopped it", async ({ page }) => {
+  await setUp(page);
+  await accept();
+  await list("running");
+  await task({ status: "running" });
+  await add(page, 0, "node-a");
+  await openGuest(page);
+  await page.getByLabel("It is an alarm").check();
+  await expect(page.getByLabel("It is an alarm")).toBeChecked();
+  await list("stopped");
+  await expect(page.getByText("stopped, should be on")).toBeVisible();
+  await list("running");
+  await page.getByRole("button", { name: "Force stop" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Data that is not saved is lost");
+  await page.getByRole("dialog").getByRole("button", { name: "Force stop" }).click();
+  await expect(page.getByText("Stopping")).toBeVisible();
+  await list("stopped");
+  await task({ status: "stopped", exitstatus: "OK" });
+  await expect(page.getByText("stopped by you")).toBeVisible();
+});
+
+test("a shutdown that waits can be forced", async ({ page }) => {
+  await setUp(page);
+  await accept();
+  await list("running");
+  await task({ status: "running" });
+  await add(page, 0, "node-a");
+  await openGuest(page);
+  await page.getByRole("button", { name: "Shut down" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Shut down" }).click();
+  await expect(page.getByText("Shutting down")).toBeVisible();
+  await page.getByRole("button", { name: "Force stop" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Force stop" }).click();
+  await expect(page.getByText("Stopping")).toBeVisible();
+});
+
+test("an old token disables the buttons and says why", async ({ page }) => {
+  await setUp(page);
+  await list("running");
+  await add(page, 0, "node-a");
+  await command('answer 0 //access/permissions {"/":{"Sys.Audit":1,"Sys.PowerMgmt":1,"Sys.Syslog":1,"VM.Audit":1,"Datastore.Audit":1}}');
+  await openGuest(page);
+  await expect(page.getByRole("button", { name: "Shut down" })).toBeDisabled();
+  await expect(page.getByText('--privs "VM.PowerMgmt"')).toBeVisible();
+});
+
+test("a guest that is gone says so", async ({ page }) => {
+  await setUp(page);
+  await list("running");
+  await add(page, 0, "node-a");
+  await openGuest(page);
+  await command("answer 0 /lxc []");
+  await expect(page.getByText("does not exist any more")).toBeVisible();
+  await page.getByRole("link", { name: "VMs and containers" }).last().click();
+  await expect(row(page, "guest-101")).toBeVisible();
+});
+
+test("the guest page fits a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 900 });
+  await setUp(page);
+  await list("running");
+  await add(page, 0, "node-a");
+  await openGuest(page);
+  await expect(page.getByText("192.0.2.20", { exact: true })).toBeVisible();
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  if (process.env.SHOTS) {
+    await page.screenshot({ path: `${process.env.SHOTS}/guest-phone.png`, fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.screenshot({ path: `${process.env.SHOTS}/guest.png` });
+    await open(page);
+    await page.screenshot({ path: `${process.env.SHOTS}/guests.png` });
+    await page.getByRole("link", { name: "Settings" }).click();
+    await page.screenshot({ path: `${process.env.SHOTS}/settings.png` });
+    await layout(page, [{ kind: "guests", w: 5 }]);
+    await page.getByRole("link", { name: "Dashboard" }).click();
+    await expect(widget(page, "VMs and containers")).toBeVisible();
+    await page.screenshot({ path: `${process.env.SHOTS}/dash.png`, fullPage: true });
+  }
+});

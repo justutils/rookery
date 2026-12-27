@@ -1,4 +1,5 @@
 import { h } from "../dom.ts";
+import { restoreFocus } from "../form.ts";
 import type { Store } from "../store.ts";
 import type { NodeView, Readings, Widget } from "../types.ts";
 import { isOn, nodesOf, staleText, type WidgetView } from "./scope.ts";
@@ -32,6 +33,7 @@ export function groups(
           ...content,
         );
       });
+      const focused = document.activeElement?.closest(".groups") === element && document.activeElement?.getAttribute("data-focus");
       const now = parts.map((part) => part.outerHTML);
       if (now.length !== shown.length) element.replaceChildren(...parts);
       else {
@@ -40,6 +42,7 @@ export function groups(
         });
       }
       shown = now;
+      if (focused) restoreFocus(focused, element);
     },
     close: () => {},
   };

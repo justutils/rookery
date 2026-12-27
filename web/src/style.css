@@ -313,3 +313,22 @@ main > .notes { margin-bottom: 1rem; }
   .networks { grid-column: auto; }
 }
 @media (max-width: 699px) { .bar nav { flex-wrap: wrap; } .bar nav a { padding: 0 0.55rem; } }
+
+.guest-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; min-width: 0; }
+.guest-list .guest-actions { grid-column: 1 / -1; }
+.guest-actions .alert, .guest-actions .notice { flex-basis: 100%; }
+.guest-actions .state { font-size: 0.9375rem; }
+.groups .guest-actions:has(.alert:not([hidden]), .notice, .hint) { flex-basis: 100%; margin-bottom: 0.2rem; }
+.groups .guest-actions button, .guest-list .guest-actions button { min-height: 2.1rem; padding: 0.1rem 0.75rem; font-size: 0.875rem; }
+.outcome { display: grid; gap: 0.4rem; }
+.outcome .actions button { background: none; border-color: currentColor; color: inherit; }
+.sections { display: grid; gap: 1rem; }
+.sections > .card > h2 { margin-bottom: 0.2rem; }
+.values-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 0.7rem 1.25rem; margin: 0; }
+.values-list dt { color: var(--soft); font-size: 0.875rem; }
+.values-list dd { margin: 0; font-weight: 550; overflow-wrap: anywhere; }
+.back { display: inline-block; margin-bottom: 0.4rem; }
+fieldset > .hint { margin: 0.25rem 0 0; }
+.check .hint { display: block; }
+.log-text { max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 699px) { .bar .updates { margin-left: auto; } }

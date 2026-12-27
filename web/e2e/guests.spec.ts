@@ -111,7 +111,7 @@ test("a missing address has a reason", async ({ page }) => {
   await command('answer 0 //access/permissions {"/":{"Sys.Audit":1,"VM.Audit":1}}');
   await open(page);
   await expect(row(page, "guest-101")).toContainText("the token cannot read it");
-  await expect(page.getByText('--privs "VM.GuestAgent.Audit"')).toBeVisible();
+  await expect(page.getByText(/--privs "(VM.PowerMgmt )?VM.GuestAgent.Audit( VM.PowerMgmt)?"/)).toBeVisible();
 });
 
 test("addresses are copied from the keyboard", async ({ page, context }) => {

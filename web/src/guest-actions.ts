@@ -1,0 +1,183 @@
+import { call, messageOf } from "./api.ts";
+import { h } from "./dom.ts";
+import { cancelButton, openDialog, taskForm } from "./form.ts";
+import type { Row } from "./guest-state.ts";
+import { type Key, t } from "./i18n.ts";
+import { networkWarning } from "./power-dialog.ts";
+import { lacks } from "./privilege.ts";
+import type { Store } from "./store.ts";
+import type { GuestAction, Job } from "./types.ts";
+import { isOn } from "./widgets/scope.ts";
+
+/** Names a guest in `data-focus`, where a dash has its own meaning. */
+export function guestKey(node: number, vmid: number): string {
+  return `g${node}_${vmid}`;
+}
+
+export function guestAddress(node: number, vmid: number): string {
+  return `#/guests/${node}/${vmid}`;
+}
+
+/** Refusals of the last click, so that a row that is drawn again still shows them. */
+const refusals = new Map<string, string>();
+
+/** The last thing that Rookery did to a guest. The older ones no longer matter. */
+export function lastJob(store: Store, node: number, vmid: number): Job | undefined {
+  return store.jobs.filter((job) => job.node_id === node && job.vmid === vmid).at(-1);
+}
+
+/** What can be done to a guest now, what is being done, and what went wrong. `compact` has one button. */
+export function guestActions(row: Row, store: Store, { compact }: { compact: boolean }): HTMLElement {
+  const { node, guest } = row;
+  const id = guestKey(node.node.id, guest.status.vmid);
+  const path = `/nodes/${node.node.id}/guests/${guest.status.vmid}`;
+  const refusal = h("p", { class: "alert", role: "alert", hidden: !refusals.has(id) }, refusals.get(id));
+  const refuse = (message: string | null) => {
+    if (message === null) refusals.delete(id);
+    else refusals.set(id, message);
+    refusal.textContent = message;
+    refusal.hidden = message === null;
+  };
+
+  // A part that looks the same is not drawn again, so what it knew can be old.
+  const present = (): Row => {
+    const view = store.nodes?.find((view) => view.node.id === node.node.id) ?? node;
+    const guests = store.guests.get(node.node.id)?.guests;
+    return { node: view, guest: guests?.find(({ status }) => status.vmid === guest.status.vmid) ?? guest };
+  };
+  const start = async (button: HTMLButtonElement) => {
+    refuse(null);
+    const row = present();
+    if (!isOn(row.node) && store.settings.node_off === "ask") return confirmNode(row, path);
+    button.disabled = true;
+    try {
+      await call("POST", `${path}/start`, {});
+    } catch (error) {
+      refuse(messageOf(error));
+    } finally {
+      button.disabled = false;
+    }
+  };
+  const button = (action: GuestAction, label = t(`action.${action}`), disabled = false) => {
+    const element = h(
+      "button",
+      {
+        class: action === "start" ? "primary" : null,
+        "data-focus": `${id}-${action}`,
+        disabled,
+        onclick: () => {
+          refuse(null);
+          if (action === "start") void start(element);
+          else confirmAction(present(), action, path);
+        },
+      },
+      label,
+    );
+    return element;
+  };
+
+  const parts: (HTMLElement | null)[] = [];
+  const job = lastJob(store, node.node.id, guest.status.vmid);
+  const lacking = lacks(node, "VM.PowerMgmt");
+  if (job && job.step !== "done") {
+    parts.push(h("span", { class: "state busy", role: "status" }, stepText(job, node.node.name)));
+    if (job.action === "shutdown" && !compact) parts.push(button("stop", undefined, lacking));
+  } else if (!guest.status.template) {
+    const name = node.node.name;
+    if (!isOn(node)) {
+      const choice = store.settings.node_off;
+      const refused = choice === "never" ? t("action.node_off", { node: name }) : node.node.mac ? null : t("action.no_mac", { node: name });
+      const label = choice === "automatic" && refused === null ? t("action.start_with", { node: name }) : undefined;
+      parts.push(button("start", label, refused !== null || lacking), refused === null ? null : h("p", { class: "hint" }, refused));
+    } else if (guest.status.running) {
+      const all: GuestAction[] = compact ? ["shutdown"] : ["shutdown", "reboot", "stop"];
+      parts.push(...all.map((action) => button(action, undefined, lacking)));
+    } else {
+      parts.push(button("start", undefined, lacking));
+    }
+    if (lacking) parts.push(h("p", { class: "hint" }, t("action.lacks", { names: "VM.PowerMgmt" })));
+  }
+  if (job && job.step === "done" && job.outcome !== "ok") parts.push(outcome(job, id, refuse));
+  return h("div", { class: "guest-actions" }, ...parts, refusal);
+}
+
+function stepText(job: Job, node: string): string {
+  if (job.step === "waiting_for_node") return t("job.waiting_for_node", { node });
+  return t(`job.${job.action}`, { detail: job.detail });
+}
+
+function actionName(job: Job): string {
+  const key: Key = job.action.startsWith("snapshot_") ? `job.${job.action}` : `action.${job.action as GuestAction}`;
+  return t(key, { detail: job.detail });
+}
+
+/** An action that did not end well. It stays until someone puts it away. */
+function outcome(job: Job, id: string, refuse: (message: string) => void): HTMLElement {
+  const message = [job.reason && t(`job.${job.reason}`), job.message].filter(Boolean).join(" ");
+  const action = actionName(job);
+  const text = t(`job.done_${job.outcome as "warning" | "failed" | "unknown"}`, { action, message });
+  const dismiss = () => call("DELETE", `/jobs/${job.id}`).catch((error) => refuse(messageOf(error)));
+  const failed = job.outcome === "failed";
+  return h(
+    "div",
+    { class: `outcome ${failed ? "alert" : "notice"}`, role: failed ? "alert" : "status" },
+    h("p", {}, text),
+    h(
+      "div",
+      { class: "actions" },
+      job.upid !== null && h("button", { "data-focus": `${id}-log`, onclick: () => showLog(job) }, t("job.log")),
+      h("button", { "data-focus": `${id}-dismiss`, onclick: () => void dismiss() }, t("job.dismiss")),
+    ),
+  );
+}
+
+function showLog(job: Job): void {
+  openDialog(t("job.log_title", { action: actionName(job), name: job.guest_name }), (close) => {
+    const text = h("pre", { class: "log-text", tabindex: 0 }, t("app.working"));
+    call<string[]>("GET", `/jobs/${job.id}/log`).then(
+      (lines) => {
+        text.textContent = lines.length > 0 ? lines.join("\n") : t("job.log_empty");
+      },
+      (error) => {
+        text.textContent = messageOf(error);
+      },
+    );
+    return [h("div", {}, text, h("div", { class: "buttons" }, cancelButton(close, t("app.close"))))];
+  });
+}
+
+function confirmNode({ node, guest }: Row, path: string): void {
+  const names = { node: node.node.name, name: guest.status.name };
+  openDialog(t("confirm.node_title", names), (close) => {
+    const { form } = taskForm(
+      [h("p", {}, t("confirm.node", names))],
+      t("action.start_with", names),
+      async () => {
+        await call("POST", `${path}/start`, { turn_on_node: true });
+        close();
+      },
+      [cancelButton(close)],
+    );
+    return [form];
+  });
+}
+
+function confirmAction({ node, guest }: Row, action: Exclude<GuestAction, "start">, path: string): void {
+  openDialog(t(`confirm.${action}_title`, { name: guest.status.name }), (close) => {
+    const { form } = taskForm(
+      [
+        h("p", {}, t(`confirm.${action}`)),
+        ...guest.labels.map(networkWarning),
+        ...(node.node.hosts_panel ? [h("p", { class: "notice" }, t("confirm.panel"))] : []),
+      ],
+      t(`action.${action}`),
+      async () => {
+        await call("POST", `${path}/${action}`);
+        close();
+      },
+      [cancelButton(close)],
+      "danger",
+    );
+    return [form];
+  });
+}

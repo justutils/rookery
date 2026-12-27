@@ -234,7 +234,7 @@ export interface Guest {
 }
 
 export interface ShutdownPreview {
-  running: Guest[] | null;
+  running: (Guest & { labels: Label[] })[] | null;
   hosts_panel: boolean;
 }
 

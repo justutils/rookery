@@ -6,6 +6,7 @@ use serde::Serialize;
 use super::nodes::find;
 use super::{Admin, ApiError};
 use crate::AppState;
+use crate::guests::Label;
 use crate::nodes::SaveError;
 use crate::poller::{Acting, NodeView};
 use crate::power::{self, PowerError};
@@ -53,8 +54,16 @@ pub async fn dismiss(_: Admin, State(state): State<AppState>, Path(id): Path<i64
 #[derive(Serialize)]
 pub struct Preview {
     /// Missing when the token cannot see every guest.
-    running: Option<Vec<Guest>>,
+    running: Option<Vec<Running>>,
     hosts_panel: bool,
+}
+
+#[derive(Serialize)]
+pub struct Running {
+    #[serde(flatten)]
+    guest: Guest,
+    /// What the network loses.
+    labels: Vec<Label>,
 }
 
 /// What a shutdown would stop.
@@ -67,7 +76,13 @@ pub async fn preview(
     let client = state.nodes.client(id).await?;
     // Proxmox silently leaves out the guests that the token cannot see.
     let running = if client.permissions().await?.has("/vms", "VM.Audit") {
-        Some(client.running_guests(&node.pve_node).await?)
+        let guests = client.running_guests(&node.pve_node).await?.into_iter();
+        let labelled = guests.map(|guest| {
+            let known = state.guests.get(id, guest.vmid);
+            let labels = known.map(|view| view.labels).unwrap_or_default();
+            Running { guest, labels }
+        });
+        Some(labelled.collect())
     } else {
         None
     };

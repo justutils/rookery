@@ -199,8 +199,8 @@ async fn preview_lists_running_guests() {
         body,
         json!({
             "running": [
-                { "vmid": 101, "name": "guest-101", "kind": "vm" },
-                { "vmid": 102, "name": "guest-102", "kind": "container" },
+                { "vmid": 101, "name": "guest-101", "labels": [], "kind": "vm" },
+                { "vmid": 102, "name": "guest-102", "labels": [], "kind": "container" },
             ],
             "hosts_panel": true,
         })

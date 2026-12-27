@@ -2,8 +2,10 @@ import { messageOf } from "./api.ts";
 import { dashboardPage } from "./dashboard.ts";
 import { h, icon } from "./dom.ts";
 import { counted, t } from "./i18n.ts";
+import { guestPage } from "./guest-page.ts";
 import { guestsPage } from "./guests-page.ts";
 import { nodesPage } from "./nodes.ts";
+import { settingsPage } from "./settings-page.ts";
 import type { Store } from "./store.ts";
 import { serversWithUpdates } from "./updates.ts";
 import { updatesPage } from "./updates-page.ts";
@@ -21,8 +23,17 @@ const PAGES: Record<string, (store: Store, query: string) => Page> = {
   "#/servers": nodesPage,
   "#/guests": guestsPage,
   "#/updates": updatesPage,
+  "#/settings": settingsPage,
 };
 
+/** The page of an address, and the link of the top bar that it belongs to. */
+function pageOf(address: string): { link: string; open: (store: Store, query: string) => Page } | null {
+  const guest = /^#\/guests\/(\d+)\/(\d+)$/.exec(address);
+  if (guest) return { link: "#/guests", open: (store) => guestPage(store, Number(guest[1]), Number(guest[2])) };
+  return Object.hasOwn(PAGES, address) ? { link: address, open: PAGES[address]! } : null;
+}
+
+const SLIDERS = "M4 7h9m5 0h2M4 17h2m5 0h9M13 4.5v5M6 14.5v5";
 const DOWNLOAD = "M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 20h14";
 
 /** The top bar, and below it the page that the address asks for. */
@@ -48,7 +59,8 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
   links.push(guests);
   const count = h("span", { class: "count", hidden: true });
   const updates = h("a", { class: "updates", href: "#/updates" }, icon(DOWNLOAD), count);
-  links.push(updates);
+  const settings = h("a", { href: "#/settings", "aria-label": t("nav.settings"), title: t("nav.settings") }, icon(SLIDERS));
+  links.push(updates, settings);
   const outlet = h("div", { class: "outlet" });
   const element = h(
     "div",
@@ -74,17 +86,18 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
   let shown = "";
   const show = (address: string, query: string) => {
     page?.close();
-    page = PAGES[address]!(store, query);
+    const { link: current, open } = pageOf(address)!;
+    page = open(store, query);
     shown = address;
     outlet.replaceChildren(page.element);
     for (const link of links) {
-      if (link.getAttribute("href") === address) link.setAttribute("aria-current", "page");
+      if (link.getAttribute("href") === current) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
   };
   const route = async () => {
     const [address = "", query = ""] = location.hash.split("?");
-    const wanted = Object.hasOwn(PAGES, address) ? address : "#/";
+    const wanted = pageOf(address) ? address : "#/";
     if (page?.leave) {
       if (wanted === shown) return;
       const from = shown;

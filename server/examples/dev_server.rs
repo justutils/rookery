@@ -3,7 +3,8 @@
 //! It prints one line of JSON with the addresses and the setup code. Then it reads
 //! commands and answers each with `ok`. The number is the node:
 //! `stop 0`, `resume 0`, `certificate 0`, `cpu 0 0.5`, `version 0 9.2.4`, `hang 0 /journal`,
-//! `refuse 0 /journal`, `answer 0 /tasks []`. Paths are of the node,
+//! `refuse 0 /journal`, `answer 0 /tasks []`,
+//! `accept 0 /lxc/102/status/start UPID:...` for a POST. Paths are of the node,
 //! except those with two slashes, such as `//access/permissions`.
 
 #[path = "../tests/support/mod.rs"]
@@ -105,6 +106,7 @@ async fn main() {
                 fake.respond_after(never, "GET", &path, 200, Value::Null);
             }
             "refuse" => fake.respond("GET", &path, 403, json!("Permission check failed")),
+            "accept" => fake.respond("POST", &path, 200, json!(data)),
             "answer" => {
                 let data = serde_json::from_str(data).expect("JSON after the path");
                 fake.respond("GET", &path, 200, data);

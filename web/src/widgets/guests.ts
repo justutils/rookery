@@ -1,4 +1,5 @@
 import { h } from "../dom.ts";
+import { guestActions, guestAddress, guestKey } from "../guest-actions.ts";
 import { describeGuest } from "../guest-state.ts";
 import { t } from "../i18n.ts";
 import { privilegeHint } from "../privilege.ts";
@@ -22,11 +23,12 @@ export function guestsWidget(widget: Widget, store: Store): WidgetView {
       const { label, tone } = describeGuest(guest);
       return h(
         "li",
-        {},
+        { "data-focus": `${guestKey(view.node.id, status.vmid)}-card`, tabindex: -1 },
         h("span", { class: "mono" }, String(status.vmid)),
-        h("span", { class: "guest" }, status.name),
+        h("a", { class: "guest", href: guestAddress(view.node.id, status.vmid) }, status.name),
         h("span", { class: "hint" }, t(`power.${status.kind}`)),
         h("span", { class: `state ${tone}` }, t(label)),
+        guestActions({ node: view, guest }, store, { compact: true }),
       );
     });
     return { at, content: [h("ul", { class: "guests" }, ...items)] };

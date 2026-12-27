@@ -2,7 +2,7 @@ import { call, messageOf } from "./api.ts";
 import { h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
 import { t } from "./i18n.ts";
-import type { PveNode, ShutdownPreview } from "./types.ts";
+import type { Label, PveNode, ShutdownPreview } from "./types.ts";
 
 export function confirmPower(node: PveNode, action: "shutdown" | "reboot"): void {
   const title = t(action === "reboot" ? "power.reboot_title" : "power.shutdown_title", {
@@ -36,6 +36,11 @@ export function confirmPower(node: PveNode, action: "shutdown" | "reboot"): void
   });
 }
 
+/** Some guests give the network a service that it needs. */
+export function networkWarning(label: Label): HTMLElement {
+  return h("p", { class: "notice" }, t(`warning.${label}`));
+}
+
 function guestList({ running }: ShutdownPreview): HTMLElement[] {
   if (running === null) return [h("p", { class: "notice" }, t("power.unknown"))];
   if (running.length === 0) return [h("p", {}, t("power.none"))];
@@ -48,5 +53,6 @@ function guestList({ running }: ShutdownPreview): HTMLElement[] {
       h("span", { class: "hint" }, t(`power.${guest.kind}`)),
     ),
   );
-  return [h("p", {}, t("power.running")), h("ul", { class: "guests" }, ...items)];
+  const lost = [...new Set(running.flatMap((guest) => guest.labels))];
+  return [h("p", {}, t("power.running")), h("ul", { class: "guests" }, ...items), ...lost.map(networkWarning)];
 }

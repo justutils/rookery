@@ -64,11 +64,12 @@ export async function add(page: Page, index: number, name: string, options: Opti
   await dialog.getByLabel("Token secret").fill(info.token_secret);
   if (options.mode) await dialog.getByLabel(options.mode).check();
   if (options.mac) await dialog.getByLabel("MAC address").fill(options.mac);
-  if (options.hostsPanel) {
+  if (options.mac || options.hostsPanel) {
     await dialog.getByText("Advanced").click();
+    // A wake-up packet must not leave this computer.
     await dialog.getByLabel("Broadcast address").fill("127.0.0.1");
-    await dialog.getByLabel("Rookery runs on this server").check();
   }
+  if (options.hostsPanel) await dialog.getByLabel("Rookery runs on this server").check();
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
 }

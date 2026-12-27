@@ -1,11 +1,24 @@
 import { choice, field, h } from "./dom.ts";
 import { restoreFocus } from "./form.ts";
+import { guestActions, guestAddress, guestKey } from "./guest-actions.ts";
 import { addressNote, describeGuest, type Filter, filterOf, matches, type Row, sorted, STATES, textOf } from "./guest-state.ts";
 import { counted, t } from "./i18n.ts";
 import { privilegeHint } from "./privilege.ts";
 import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
 import type { GuestState, GuestView, Network } from "./types.ts";
+
+/** Copies a text, and says it in `said`. */
+export function copier(said: HTMLElement): (text: string) => Promise<void> {
+  return async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      said.textContent = t("guests.copied", { text });
+    } catch {
+      said.textContent = t("guests.not_copied");
+    }
+  };
+}
 
 export function rowsOf(store: Store): Row[] {
   return (store.nodes ?? []).flatMap((node) =>
@@ -95,7 +108,7 @@ export function guestsPage(store: Store, query: string): Page {
     const elements = shown.map((row) => {
       const key = `${row.node.node.id}/${row.guest.status.vmid}`;
       keys.add(key);
-      const fresh = guestRow(row, copy);
+      const fresh = guestRow(row, store, copy);
       const content = fresh.outerHTML;
       const old = rows.get(key);
       if (old?.content === content) return old.element;
@@ -111,21 +124,15 @@ export function guestsPage(store: Store, query: string): Page {
     const needed = store.nodes.flatMap((node) => {
       const own = all.filter((row) => row.node === node);
       const agent = own.some(({ guest }) => guest.address_problem === "missing_privilege");
-      const hint = own.length === 0 ? privilegeHint(node, "VM.Audit") : agent && privilegeHint(node, "VM.GuestAgent.Audit");
+      const wanted = agent ? ["VM.PowerMgmt", "VM.GuestAgent.Audit"] : "VM.PowerMgmt";
+      const hint = privilegeHint(node, own.length === 0 ? "VM.Audit" : wanted);
       return hint ? [h("section", { "aria-label": node.node.name }, h("b", {}, node.node.name), hint)] : [];
     });
     const text = needed.map((one) => one.outerHTML).join("");
     if (text !== hinted) hints.replaceChildren(...needed);
     hinted = text;
   };
-  const copy = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      said.textContent = t("guests.copied", { text });
-    } catch {
-      said.textContent = t("guests.not_copied");
-    }
-  };
+  const copy = copier(said);
   search.value = filter.text;
   show();
   return { element, close: store.onChange(show) };
@@ -137,10 +144,10 @@ function stateName(state: GuestState) {
   return state === "stopped_by_user" ? "state.stopped_by_user" : (`guests.${state}` as const);
 }
 
-function guestRow({ node, guest }: Row, copy: (text: string) => void): HTMLElement {
+function guestRow({ node, guest }: Row, store: Store, copy: (text: string) => void): HTMLElement {
   const { status } = guest;
   const { label, tone } = describeGuest(guest);
-  const key = `g${node.node.id}_${status.vmid}`;
+  const key = guestKey(node.node.id, status.vmid);
   return h(
     "li",
     {
@@ -152,7 +159,7 @@ function guestRow({ node, guest }: Row, copy: (text: string) => void): HTMLEleme
     h(
       "div",
       { class: "guest-name" },
-      h("h2", {}, status.name),
+      h("h2", {}, h("a", { href: guestAddress(node.node.id, status.vmid) }, status.name)),
       h(
         "p",
         { class: "facts" },
@@ -164,6 +171,7 @@ function guestRow({ node, guest }: Row, copy: (text: string) => void): HTMLEleme
     ),
     h("span", { class: `state ${tone}` }, t(label)),
     networkList(guest, key, copy),
+    guestActions({ node, guest }, store, { compact: true }),
   );
 }
 
