@@ -1,5 +1,3 @@
-import type { NodeView } from "./types.ts";
-
 export interface Live {
   close: () => void;
 }
@@ -8,9 +6,9 @@ export interface Live {
 const SILENCE = 45_000;
 const RETRY = 5_000;
 
-/** Follows the list of nodes, and reconnects after errors, refusals and silence. */
+/** Follows what the server sends, by the name of each event, and reconnects after errors, refusals and silence. */
 export function follow(
-  onNodes: (nodes: NodeView[]) => void,
+  handlers: Record<string, (data: unknown) => void>,
   onConnection: (connected: boolean) => void,
   onRefused: () => Promise<void>,
 ): Live {
@@ -32,12 +30,13 @@ export function follow(
     heard();
     const current = new EventSource("/api/events");
     source = current;
-    current.addEventListener("nodes", (event) => {
-      heard();
-      onConnection(true);
-      onNodes(JSON.parse((event as MessageEvent<string>).data) as NodeView[]);
-    });
-    current.addEventListener("ping", heard);
+    for (const [name, handle] of Object.entries(handlers)) {
+      current.addEventListener(name, (event) => {
+        heard();
+        onConnection(true);
+        handle(JSON.parse((event as MessageEvent<string>).data));
+      });
+    }
     current.addEventListener("error", async () => {
       onConnection(false);
       // Otherwise the browser reconnects by itself.

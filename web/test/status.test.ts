@@ -12,7 +12,7 @@ function node(view: View, mac: string | null = "02:00:00:00:00:01"): NodeView {
       fingerprint: "AA", token_id: "user@pve!panel", mode: "always", mac,
       broadcast: null, hosts_panel: false,
     },
-    view, last_seen: null, uptime: null, pve_version: null,
+    view, last_seen: null, uptime: null, pve_version: null, missing_privileges: [],
   };
 }
 

@@ -1,0 +1,110 @@
+import { messageOf } from "./api.ts";
+import { dashboardPage } from "./dashboard.ts";
+import { h, icon } from "./dom.ts";
+import { t } from "./i18n.ts";
+import { nodesPage } from "./nodes.ts";
+import type { Store } from "./store.ts";
+
+export interface Page {
+  element: HTMLElement;
+  close: () => void;
+  /** Asks before unsaved changes are lost. False means that the user stays. */
+  leave?: () => Promise<boolean>;
+}
+
+const PAGES: Record<string, (store: Store) => Page> = {
+  "#/": dashboardPage,
+  "#/servers": nodesPage,
+};
+
+const DOWNLOAD = "M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 20h14";
+
+/** The top bar, and below it the page that the address asks for. */
+export function openShell(store: Store, logout: () => Promise<void>): { element: HTMLElement; close: () => void } {
+  const offline = h("p", { class: "offline", role: "status", hidden: true }, t("app.offline"));
+  const failure = h("p", { class: "alert banner", role: "alert", hidden: true });
+  const tryLogout = async () => {
+    failure.hidden = true;
+    try {
+      await logout();
+    } catch (error) {
+      failure.textContent = t("app.logout_failed", { message: messageOf(error) });
+      failure.hidden = false;
+    }
+  };
+  const links = [
+    h("a", { href: "#/" }, t("nav.dashboard")),
+    h("a", { href: "#/servers" }, t("nav.servers")),
+  ];
+  const count = h("span", { class: "count", hidden: true });
+  const updates = h("a", { class: "updates", href: "#/updates" }, icon(DOWNLOAD), count);
+  links.push(updates);
+  const outlet = h("div", { class: "outlet" });
+  const element = h(
+    "div",
+    {},
+    h(
+      "header",
+      { class: "bar" },
+      h(
+        "a",
+        { class: "brand", href: "#/" },
+        h("img", { src: "/rookery.svg", alt: "", width: 28, height: 28 }),
+        h("span", {}, "Rookery"),
+      ),
+      h("nav", { "aria-label": t("nav.label") }, ...links),
+      h("button", { class: "quiet", onclick: tryLogout }, t("app.logout")),
+    ),
+    offline,
+    failure,
+    outlet,
+  );
+
+  let page: Page | undefined;
+  let shown = "";
+  const show = (address: string) => {
+    page?.close();
+    page = PAGES[address]!(store);
+    shown = address;
+    outlet.replaceChildren(page.element);
+    for (const link of links) {
+      if (link.getAttribute("href") === address) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+  };
+  const route = async () => {
+    const wanted = Object.hasOwn(PAGES, location.hash) ? location.hash : "#/";
+    if (wanted === shown) return;
+    if (page?.leave) {
+      const from = shown;
+      history.replaceState(null, "", from);
+      if (!(await page.leave())) return;
+      history.replaceState(null, "", wanted);
+    }
+    show(wanted);
+  };
+
+  const refresh = () => {
+    offline.hidden = store.connected;
+    outlet.classList.toggle("stale", !store.connected);
+    const servers = store.updates.filter((node) => node.count > 0).length;
+    count.textContent = String(servers);
+    count.hidden = servers === 0;
+    const text = t(servers === 1 ? "count.server.one" : "count.server.other", { count: servers });
+    const label = servers === 0 ? t("nav.updates") : t("nav.updates_count", { count: text });
+    updates.setAttribute("aria-label", label);
+    updates.title = label;
+  };
+  const stop = store.onChange(refresh);
+  refresh();
+  void route();
+  addEventListener("hashchange", route);
+  return {
+    element,
+    close: () => {
+      removeEventListener("hashchange", route);
+      stop();
+      page?.close();
+    },
+  };
+}

@@ -1,7 +1,9 @@
 //! Rookery with two fake Proxmox nodes and an empty database, for the browser tests.
 //!
 //! It prints one line of JSON with the addresses and the setup code. Then it reads
-//! commands: `stop 0`, `resume 0`, `certificate 0`. It answers each with `ok`.
+//! commands and answers each with `ok`. The number is the node:
+//! `stop 0`, `resume 0`, `certificate 0`, `cpu 0 0.5`, `hang 0 /journal`,
+//! `refuse 0 /journal`, `answer 0 /tasks []`. Paths without a node are of that node.
 
 #[path = "../tests/support/mod.rs"]
 mod support;
@@ -11,7 +13,7 @@ use std::net::TcpListener;
 use std::time::Duration;
 
 use rookery::AppState;
-use serde_json::json;
+use serde_json::{Value, json};
 use support::fake_pve::{FakePve, SECRET};
 
 #[tokio::main]
@@ -44,8 +46,14 @@ async fn main() {
         }
     });
     while let Some(line) = commands.recv().await {
-        let (command, index) = line.split_once(' ').expect("command and node");
-        let fake = &mut nodes[index.parse::<usize>().unwrap()];
+        let mut words = line.splitn(4, ' ');
+        let mut word = || words.next().unwrap_or_default();
+        let (command, index, value, data) = (word(), word(), word(), word());
+        let fake = &mut nodes[index.parse::<usize>().expect("the node")];
+        let path = match value {
+            "/version" => value.to_owned(),
+            _ => format!("/nodes/node-a{value}"),
+        };
         match command {
             "stop" => fake.stop(),
             "resume" => fake.resume().await,
@@ -53,6 +61,21 @@ async fn main() {
                 fake.stop();
                 fake.change_certificate();
                 fake.resume().await;
+            }
+            "cpu" => {
+                let text = include_str!("../tests/fixtures/pve/node-status.json");
+                let mut status: Value = serde_json::from_str(text).unwrap();
+                status["cpu"] = json!(value.parse::<f64>().unwrap());
+                fake.respond("GET", "/nodes/node-a/status", 200, status);
+            }
+            "hang" => {
+                let never = Duration::from_secs(3600);
+                fake.respond_after(never, "GET", &path, 200, Value::Null);
+            }
+            "refuse" => fake.respond("GET", &path, 403, json!("Permission check failed")),
+            "answer" => {
+                let data = serde_json::from_str(data).expect("JSON after the path");
+                fake.respond("GET", &path, 200, data);
             }
             _ => panic!("unknown command: {command}"),
         }

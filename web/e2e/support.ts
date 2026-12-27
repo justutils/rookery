@@ -1,0 +1,80 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { createInterface, type Interface } from "node:readline";
+
+import { expect, type Page, test } from "@playwright/test";
+
+export interface Info {
+  url: string;
+  code: string;
+  token_secret: string;
+  nodes: { host: string; fingerprint: string }[];
+}
+
+export const PASSWORD = "correct horse battery";
+export let server: ChildProcess;
+let lines: Interface;
+export let info: Info;
+
+const nextLine = () => new Promise<string>((resolve) => lines.once("line", resolve));
+
+export async function command(text: string): Promise<void> {
+  const answer = nextLine();
+  server.stdin!.write(`${text}\n`);
+  expect(await answer).toBe("ok");
+}
+
+/** Every test has its own Rookery. */
+export function useServer(): void {
+  test.beforeEach(async () => {
+    server = spawn("../target/debug/examples/dev_server", { stdio: ["pipe", "pipe", "inherit"] });
+    lines = createInterface({ input: server.stdout! });
+    info = JSON.parse(await nextLine());
+  });
+  test.afterEach(() => {
+    server.kill();
+  });
+}
+
+export async function setUp(page: Page): Promise<void> {
+  await page.goto(info.url);
+  await page.getByLabel("Code").fill(info.code);
+  await page.getByLabel("New password").fill(PASSWORD);
+  await page.getByLabel("Repeat the password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Set password" }).click();
+  await expect(page.getByRole("heading", { name: "No servers yet" })).toBeVisible();
+  await page.getByRole("link", { name: "Servers" }).click();
+}
+
+interface Options {
+  mac?: string;
+  mode?: RegExp;
+  hostsPanel?: boolean;
+}
+
+export async function add(page: Page, index: number, name: string, options: Options = {}): Promise<void> {
+  const node = info.nodes[index]!;
+  await page.getByRole("button", { name: "Add server" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Address").fill(`https://${node.host}/`);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByText(node.fingerprint)).toBeVisible();
+  await dialog.getByLabel("The fingerprint is the same").check();
+  await dialog.getByLabel("Name").fill(name);
+  await dialog.getByLabel("Token ID").fill("user@pve!panel");
+  await dialog.getByLabel("Token secret").fill(info.token_secret);
+  if (options.mode) await dialog.getByLabel(options.mode).check();
+  if (options.mac) await dialog.getByLabel("MAC address").fill(options.mac);
+  if (options.hostsPanel) {
+    await dialog.getByText("Advanced").click();
+    await dialog.getByLabel("Broadcast address").fill("127.0.0.1");
+    await dialog.getByLabel("Rookery runs on this server").check();
+  }
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+}
+
+export const card = (page: Page, name: string) => page.getByRole("article", { name, exact: true });
+
+/** Pixels that make the page scroll sideways. */
+export const overflow = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

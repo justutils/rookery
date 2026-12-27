@@ -31,6 +31,77 @@ export interface NodeView {
   last_seen: number | null;
   uptime: number | null;
   pve_version: string | null;
+  missing_privileges: MissingPrivilege[];
+}
+
+export interface MissingPrivilege {
+  path: string;
+  privilege: string;
+}
+
+export interface Storage {
+  name: string;
+  kind: string;
+  shared: boolean;
+  used: number;
+  total: number;
+}
+
+export interface GuestStatus extends Guest {
+  running: boolean;
+}
+
+/** The last values of a node. What is null was never read. */
+export interface Readings {
+  at: number;
+  /** From 0 to 1, over all the cores. */
+  cpu: number;
+  cores: number;
+  memory_used: number;
+  memory_total: number;
+  root_used: number;
+  root_total: number;
+  slow: {
+    at: number;
+    storages: Storage[] | null;
+    guests: GuestStatus[] | null;
+    net_in: number | null;
+    net_out: number | null;
+  } | null;
+}
+
+export interface UpdateSummary {
+  node_id: number;
+  read_at: number;
+  checked_at: number | null;
+  count: number;
+  waiting_kernel: string | null;
+}
+
+export type Kind = "status" | "cpu" | "memory" | "disk" | "network" | "guests" | "updates" | "tasks" | "log";
+export type Range = "hour" | "day" | "week" | "month" | "year";
+export type Level = "error" | "warning" | "info";
+
+export interface Widget {
+  id: string;
+  kind: Kind;
+  /** Empty when the page names it. */
+  title: string;
+  /** Null for all the servers. */
+  node: number | null;
+  total: boolean;
+  range: Range;
+  level: Level;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Dashboard {
+  revision: number;
+  /** Null until someone edits it. */
+  widgets: Widget[] | null;
 }
 
 export interface Session {
@@ -52,5 +123,5 @@ export interface ShutdownPreview {
 
 export interface SavedNode {
   node: PveNode;
-  missing_privileges: { path: string; privilege: string }[];
+  missing_privileges: MissingPrivilege[];
 }

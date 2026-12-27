@@ -67,10 +67,10 @@ export function openDialog(title: string, build: (close: () => void) => HTMLElem
  * Gives the keyboard back its place when the focused control was replaced.
  * Keys look like "3-edit". Without that control, its card takes the focus.
  */
-export function restoreFocus(key: string): void {
+export function restoreFocus(key: string, root: ParentNode = document): void {
   if (document.activeElement && document.activeElement !== document.body) return;
   for (const candidate of [key, `${key.split("-")[0]}-card`, "add"]) {
-    const element = document.querySelector<HTMLElement>(`[data-focus="${candidate}"]`);
+    const element = root.querySelector<HTMLElement>(`[data-focus="${candidate}"]`);
     if (element) return element.focus();
   }
 }

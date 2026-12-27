@@ -1,0 +1,151 @@
+import { call, messageOf } from "./api.ts";
+import { h } from "./dom.ts";
+import { cancelButton, openDialog, restoreFocus, taskForm } from "./form.ts";
+import { duration, moment, t } from "./i18n.ts";
+import { addressOf, editNode } from "./node-form.ts";
+import { confirmPower } from "./power-dialog.ts";
+import { type Action, actions, describe, needsNewCertificate } from "./status.ts";
+import type { NodeView } from "./types.ts";
+
+interface Card {
+  element: HTMLElement;
+  content: string;
+  /** When the node started, in this browser's clock, so the uptime keeps growing. */
+  startedAt: number | null;
+}
+
+export interface CardList {
+  element: HTMLElement;
+  show: (nodes: NodeView[]) => void;
+  close: () => void;
+}
+
+/** The cards of some nodes. In a widget they are `small`: only status and power. */
+export function cardList(small: boolean): CardList {
+  const element = h("div", { class: small ? "cards small" : "cards" });
+  const cards = new Map<number, Card>();
+  const timer = setInterval(() => {
+    for (const { element, startedAt } of cards.values()) {
+      const uptime = element.querySelector(".uptime");
+      if (uptime && startedAt !== null) uptime.textContent = uptimeText(startedAt);
+    }
+  }, 30_000);
+
+  const show = (nodes: NodeView[]) => {
+    const active = document.activeElement;
+    const focused = element.contains(active) ? active?.getAttribute("data-focus") : null;
+    for (const id of cards.keys()) {
+      if (!nodes.some(({ node }) => node.id === id)) cards.delete(id);
+    }
+    for (const view of nodes) {
+      const startedAt = view.uptime === null ? null : Date.now() / 1000 - view.uptime;
+      const content = JSON.stringify([view.node, view.view, view.pve_version, view.missing_privileges]);
+      if (cards.get(view.node.id)?.content === content) continue;
+      cards.set(view.node.id, { element: card(view, startedAt, small), content, startedAt });
+    }
+    const wanted = nodes.map(({ node }) => cards.get(node.id)!.element);
+    if (wanted.length !== element.children.length || wanted.some((card, i) => element.children[i] !== card)) {
+      element.replaceChildren(...wanted);
+    }
+    // A rebuilt card must not take the keyboard away from who is using it.
+    if (focused) restoreFocus(focused, element);
+  };
+  return { element, show, close: () => clearInterval(timer) };
+}
+
+function uptimeText(startedAt: number): string {
+  return t("nodes.uptime", { duration: duration(Date.now() / 1000 - startedAt) });
+}
+
+function card(view: NodeView, startedAt: number | null, small: boolean): HTMLElement {
+  const { node } = view;
+  const { label, tone, detail } = describe(view.view);
+  const failure = h("p", { class: "alert", role: "alert", hidden: true });
+  const message = "message" in view.view ? (view.view.message ?? "") : "";
+  const online = view.view.state === "online";
+  const facts = online
+    ? [
+        view.pve_version && h("span", {}, t("nodes.version", { version: view.pve_version })),
+        startedAt !== null && h("span", { class: "uptime" }, uptimeText(startedAt)),
+      ]
+    : [view.last_seen !== null && h("span", {}, t("nodes.last_seen", { moment: moment(view.last_seen) }))];
+
+  const run = async (action: Action, button: HTMLButtonElement) => {
+    if (action === "shutdown" || action === "reboot") return confirmPower(node, action);
+    failure.hidden = true;
+    button.disabled = true;
+    try {
+      await call("POST", `/nodes/${node.id}/${action}`);
+    } catch (error) {
+      failure.textContent = messageOf(error);
+      failure.hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  };
+  const buttons = actions(view).map((action) => {
+    const button = h(
+      "button",
+      {
+        class: action === "start" ? "primary" : null,
+        "data-focus": `${node.id}-${action}`,
+        onclick: () => void run(action, button),
+      },
+      t(`nodes.${action}`),
+    );
+    return button;
+  });
+  if (needsNewCertificate(view)) {
+    const check = () => editNode(node, true);
+    buttons.push(h("button", { "data-focus": `${node.id}-certificate`, onclick: check }, t("nodes.check_certificate")));
+  }
+  const host = node.host.includes(":") ? `[${node.host}]` : node.host;
+  const isOff = view.view.state === "off" || view.view.state === "stopped_by_user";
+
+  return h(
+    "article",
+    { class: `card ${tone}`, "aria-label": node.name, "data-focus": `${node.id}-card`, tabindex: -1 },
+    h(
+      "div",
+      { class: "head" },
+      h(small ? "h3" : "h2", {}, node.name),
+      h("span", { class: `state ${tone}` }, t(label)),
+    ),
+    h("p", { class: "facts" }, h("span", { class: "mono" }, addressOf(node)), ...facts),
+    detail && h("p", { class: "detail" }, t(detail, { message })),
+    isOff && !node.mac && h("p", { class: "hint" }, t("nodes.no_mac")),
+    failure,
+    h(
+      "div",
+      { class: "foot" },
+      h("div", { class: "actions" }, ...buttons),
+      h(
+        "div",
+        { class: "links" },
+        h(
+          "a",
+          { href: `https://${host}:${node.port}/`, target: "_blank", rel: "noreferrer" },
+          t("nodes.open"),
+        ),
+        !small && h("button", { class: "quiet", "data-focus": `${node.id}-edit`, onclick: () => editNode(node, false) }, t("nodes.edit")),
+        !small && h("button", { class: "quiet", "data-focus": `${node.id}-remove`, onclick: () => confirmRemoval(view) }, t("nodes.remove")),
+      ),
+    ),
+  );
+}
+
+function confirmRemoval({ node }: NodeView): void {
+  openDialog(t("remove.title", { name: node.name }), (close) => {
+    const { form } = taskForm(
+      [h("p", {}, t("remove.text"))],
+      t("nodes.remove"),
+      async () => {
+        await call("DELETE", `/nodes/${node.id}`);
+        close();
+      },
+      [cancelButton(close)],
+      "danger",
+    );
+    return [form];
+  });
+}

@@ -1,76 +1,8 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import { createInterface, type Interface } from "node:readline";
+import { expect, test } from "@playwright/test";
 
-import { expect, type Page, test } from "@playwright/test";
+import { add, card, command, info, overflow, PASSWORD, server, setUp, useServer } from "./support.ts";
 
-interface Info {
-  url: string;
-  code: string;
-  token_secret: string;
-  nodes: { host: string; fingerprint: string }[];
-}
-
-const PASSWORD = "correct horse battery";
-let server: ChildProcess;
-let lines: Interface;
-let info: Info;
-
-const nextLine = () => new Promise<string>((resolve) => lines.once("line", resolve));
-
-async function command(text: string): Promise<void> {
-  const answer = nextLine();
-  server.stdin!.write(`${text}\n`);
-  expect(await answer).toBe("ok");
-}
-
-test.beforeEach(async () => {
-  server = spawn("../target/debug/examples/dev_server", { stdio: ["pipe", "pipe", "inherit"] });
-  lines = createInterface({ input: server.stdout! });
-  info = JSON.parse(await nextLine());
-});
-
-test.afterEach(() => {
-  server.kill();
-});
-
-async function setUp(page: Page): Promise<void> {
-  await page.goto(info.url);
-  await page.getByLabel("Code").fill(info.code);
-  await page.getByLabel("New password").fill(PASSWORD);
-  await page.getByLabel("Repeat the password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Set password" }).click();
-  await expect(page.getByRole("heading", { name: "Servers", exact: true })).toBeVisible();
-}
-
-interface Options {
-  mac?: string;
-  mode?: RegExp;
-  hostsPanel?: boolean;
-}
-
-async function add(page: Page, index: number, name: string, options: Options = {}): Promise<void> {
-  const node = info.nodes[index]!;
-  await page.getByRole("button", { name: "Add server" }).first().click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Address").fill(`https://${node.host}/`);
-  await dialog.getByRole("button", { name: "Continue" }).click();
-  await expect(dialog.getByText(node.fingerprint)).toBeVisible();
-  await dialog.getByLabel("The fingerprint is the same").check();
-  await dialog.getByLabel("Name").fill(name);
-  await dialog.getByLabel("Token ID").fill("user@pve!panel");
-  await dialog.getByLabel("Token secret").fill(info.token_secret);
-  if (options.mode) await dialog.getByLabel(options.mode).check();
-  if (options.mac) await dialog.getByLabel("MAC address").fill(options.mac);
-  if (options.hostsPanel) {
-    await dialog.getByText("Advanced").click();
-    await dialog.getByLabel("Broadcast address").fill("127.0.0.1");
-    await dialog.getByLabel("Rookery runs on this server").check();
-  }
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog).toBeHidden();
-}
-
-const card = (page: Page, name: string) => page.getByRole("article", { name, exact: true });
+useServer();
 
 test("first start, logout and login", async ({ page }) => {
   await setUp(page);
@@ -282,9 +214,7 @@ test("works on a phone", async ({ browser }) => {
   const page = await context.newPage();
   await page.goto(info.url);
   await expect(page.getByRole("heading", { name: "Imposta la password" })).toBeVisible();
-  const overflow = () =>
-    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  expect(await overflow()).toBe(0);
+  expect(await overflow(page)).toBe(0);
   await page.getByLabel("Codice").fill(info.code);
   await page.getByLabel("Nuova password").fill(PASSWORD);
   await page.getByLabel("Ripeti la password").fill(PASSWORD);
@@ -295,6 +225,6 @@ test("works on a phone", async ({ browser }) => {
   await expect(page.getByText("Impronta del certificato")).toBeVisible();
   const dialog = page.getByRole("dialog");
   expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
-  expect(await overflow()).toBe(0);
+  expect(await overflow(page)).toBe(0);
   await context.close();
 });

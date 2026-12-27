@@ -18,6 +18,23 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
+/** Builds a drawing. */
+export function svg<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  props: Record<string, string | number> = {},
+  ...children: Node[]
+): SVGElementTagNameMap[K] {
+  const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(props)) element.setAttribute(name, String(value));
+  element.append(...children);
+  return element;
+}
+
+/** A line drawing on a grid of 24 by 24. The text beside it, or its button, says what it means. */
+export function icon(path: string): SVGElement {
+  return svg("svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" }, svg("path", { d: path }));
+}
+
 let nextId = 0;
 
 /** A labelled control with an optional hint, tied together for screen readers. */
