@@ -20,7 +20,7 @@ The administrator creates a token in Rookery, gives it permissions, and calls Ro
 
 | Approach | For | Against |
 | --- | --- | --- |
-| **A. One address, and the node's name chooses the node** (chosen) | Works like a Proxmox with several nodes. One address for everything | Two nodes can have the same VMID. A tool that searches by VMID alone finds two guests |
+| **A. One address, and the node's name chooses the node** (chosen) | Works like a Proxmox with several nodes. One address for everything | Two nodes can have the same VMID, so Rookery must make the IDs unique |
 | B. One address for each node | No VMID is ever double | Many addresses. Some tools accept only a host name and a port |
 | C. Only Rookery's own API | Simplest to build | Nothing written for Proxmox can use it |
 
@@ -54,6 +54,24 @@ The form shows when the node's token lacks a privilege that is being given.
 - Lists show only what the token can read.
 - Parameters are listed too, and the others are refused. Each option of a configuration needs its own privilege, as in Proxmox.
 
+### IDs of the guests
+Proxmox gives each guest an ID that is unique in its cluster. Rookery's nodes are independent, so two of them can both have a guest 100. Tools for Proxmox expect one number for one guest.
+
+- Every node has a **prefix**, a number from 1 to 999. The ID in the API is the prefix followed by the real ID in six digits: guest 100 of node 2 is `2000100`. It is a valid Proxmox ID, because those go up to 999999999.
+- Rookery gives the next free prefix when a node is added. The form of the node shows it and can change it, with a warning: scripts that use the old IDs stop working. The prefix of a removed node is not given to another one by itself.
+- Every answer has the ID with the prefix: in the lists, in `id` such as `lxc/2000100`, and in the task IDs.
+- Requests take the same ID. The prefix must be the one of the node in the address, or the answer is an error: a mistake never reaches another guest.
+- When the address names the node, the real ID works too: `/nodes/node-b/lxc/100` and `/nodes/node-b/lxc/2000100` are the same guest.
+- The page of each guest shows its ID for the API.
+- The names of the disks, such as `vm-100-disk-0`, keep the real ID, because that is their name on the node.
+- A guest whose real ID is 1000000 or more is left out of the API, and its page says so.
+
+| Considered | Why not |
+| --- | --- |
+| Real IDs, with the node always required | Tools that search by ID alone could act on the wrong guest |
+| A new ID only for the double ones | An ID could change when a guest is made on another node |
+| A prefix with letters | Proxmox accepts only numbers, so its tools would refuse it |
+
 ### Names of the nodes
 - The name in the address is the one that Proxmox gives to the node.
 - When two nodes have the same one, for example `pve`, Rookery asks for a different API name. Until then the API does not serve the second node.
@@ -83,8 +101,6 @@ The form shows when the node's token lacks a privilege that is being given.
 | `PUT .../{vmid}/config`: name, notes, tags, start at boot, cores, RAM, swap | `VM.Config.Options`, `.CPU`, `.Memory`, `.Network`, by option |
 
 `GET /version` gives the oldest version among the nodes, so a tool never expects more than all of them have.
-
-`GET /cluster/resources` can hold the same VMID twice, on two nodes. The guide says it.
 
 ## Census of the privileges
 
