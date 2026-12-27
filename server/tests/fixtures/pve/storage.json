@@ -1,0 +1,37 @@
+[
+    {
+        "storage": "local",
+        "type": "dir",
+        "content": "redacted",
+        "active": 1,
+        "enabled": 1,
+        "shared": 0,
+        "used": 20000000000,
+        "avail": 80000000000,
+        "total": 100000000000,
+        "used_fraction": 0.2
+    },
+    {
+        "storage": "local-lvm",
+        "type": "lvmthin",
+        "content": "redacted",
+        "active": 1,
+        "enabled": 1,
+        "shared": 0,
+        "used": 475000000000,
+        "avail": 25000000000,
+        "total": 500000000000,
+        "used_fraction": 0.95
+    },
+    {
+        "storage": "storage-1",
+        "type": "nfs",
+        "content": "redacted",
+        "active": 0,
+        "enabled": 1,
+        "shared": 1,
+        "used": 0,
+        "avail": 0,
+        "total": 0
+    }
+]

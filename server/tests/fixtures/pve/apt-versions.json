@@ -1,0 +1,24 @@
+[
+    {
+        "Package": "proxmox-ve",
+        "OldVersion": "9.1.0",
+        "Version": "9.1.0",
+        "Origin": "Proxmox",
+        "CurrentState": "Installed",
+        "RunningKernel": "6.17.2-1-pve"
+    },
+    {
+        "Package": "proxmox-kernel-6.17.2-1-pve-signed",
+        "OldVersion": "6.17.2-1",
+        "Version": "6.17.2-1",
+        "Origin": "Proxmox",
+        "CurrentState": "Installed"
+    },
+    {
+        "Package": "proxmox-kernel-6.17",
+        "OldVersion": "6.17.2-1",
+        "Version": "6.17.10-1",
+        "Origin": "Proxmox",
+        "CurrentState": "Installed"
+    }
+]

@@ -85,6 +85,80 @@ sub clean_permissions {
     return \%clean;
 }
 
+my %storages = map { $_ => $_ } qw(local local-lvm local-zfs);
+my $storage_count = 0;
+
+sub clean_storages {
+    my ($storages) = @_;
+    my $clean = clean('', $storages);
+    for my $i (0 .. $#$storages) {
+        my $name = $storages->[$i]->{storage};
+        $storages{$name} //= 'storage-' . ++$storage_count;
+        $clean->[$i]->{storage} = $storages{$name};
+    }
+    return $clean;
+}
+
+# The error text of a task can name anything, so only the known outcomes are kept.
+sub clean_tasks {
+    my ($tasks) = @_;
+    my $clean = clean('', $tasks);
+    for my $i (0 .. $#$tasks) {
+        my ($task, $new) = ($tasks->[$i], $clean->[$i]);
+        my $id = $task->{id} // '';
+        $new->{id} = $id =~ /^\d+$/ ? "$id" : '';
+        $new->{user} = 'user@pve';
+        my $status = $task->{status};
+        $new->{status} = 'redacted' if defined $status && $status !~ /^(?:OK|RUNNING|WARNINGS: \d+)$/;
+        $new->{upid} = sprintf('UPID:%s:%08X:%08X:%08X:%s:%s:user@pve:',
+            $new->{node}, @$task{qw(pid pstart starttime)}, $task->{type}, $new->{id});
+    }
+    return $clean;
+}
+
+sub clean_journal {
+    my ($lines) = @_;
+    my @clean = @$lines;
+    $_ = 'cursor' for grep { defined } @clean[0, -1];
+    for my $line (@clean) {
+        next if $line eq 'cursor' || $line eq '-- Reboot --';
+        my ($date) = $line =~ /^(\w{3} [\d ]\d \d\d:\d\d:\d\d) /;
+        $line = ($date // 'Jan 01 00:00:00') . ' node-a service[1]: message';
+    }
+    return \@clean;
+}
+
+sub clean_records {
+    my ($records) = @_;
+    my %text = (c => 'cursor', h => 'node-a', id => 'service', msg => 'message');
+    my @clean;
+    for my $record (@$records) {
+        my %new;
+        for my $key (keys %$record) {
+            if (exists $text{$key}) {
+                $new{$key} = $text{$key};
+            } elsif ($key =~ /^(?:t|p|pid)$/) {
+                $new{$key} = $record->{$key} + 0;
+            } elsif ($key eq 'ty') {
+                $new{$key} = $record->{$key};
+            } else {
+                $new{$key} = 'redacted';
+            }
+        }
+        push @clean, \%new;
+    }
+    return \@clean;
+}
+
+sub clean_packages {
+    my ($packages) = @_;
+    my @kept = qw(Package Version OldVersion Origin CurrentState RunningKernel);
+    return [
+        map { my $package = $_; +{ map { $_ => $package->{$_} } grep { defined $package->{$_} } @kept } }
+            @$packages
+    ];
+}
+
 my $cluster = fetch('/cluster/status');
 my ($local) = map { $_->{name} } grep { $_->{type} eq 'node' && $_->{local} } @$cluster;
 die "Cannot find the name of this node.\n" if !defined $local;
@@ -100,7 +174,19 @@ my %files = (
     'permissions' => clean_permissions(
         fetch('/access/permissions', $userid ? ('--userid', $userid) : ()),
     ),
+    'storage' => clean_storages(fetch("/nodes/$local/storage")),
+    'rrddata-hour' => clean('', fetch("/nodes/$local/rrddata", '--timeframe', 'hour')),
+    'tasks' => clean_tasks(fetch("/nodes/$local/tasks", '--source', 'all', '--limit', '20')),
+    'journal' => clean_journal(fetch("/nodes/$local/journal", '--lastentries', '20')),
+    'apt-update' => clean_packages(fetch("/nodes/$local/apt/update")),
+    'apt-versions' => clean_packages(fetch("/nodes/$local/apt/versions")),
 );
+my $records = eval { fetch("/nodes/$local/journal", '--lastentries', '20', '--structured', '1') };
+if ($records) {
+    $files{'journal-structured'} = clean_records($records);
+} else {
+    print "This node has no log levels. They need Proxmox VE 9.2.4 or newer.\n";
+}
 
 mkdir $out or die "Cannot create '$out': $!\n";
 for my $name (sort keys %files) {

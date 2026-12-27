@@ -1,0 +1,19 @@
+[
+    {
+        "Package": "bash",
+        "OldVersion": "5.2.37-2",
+        "Version": "5.2.37-2+deb13u1",
+        "Origin": "Debian"
+    },
+    {
+        "Package": "proxmox-kernel-6.17.10-1-pve-signed",
+        "Version": "6.17.10-1",
+        "Origin": "Proxmox"
+    },
+    {
+        "Package": "pve-manager",
+        "OldVersion": "9.1.2",
+        "Version": "9.1.4",
+        "Origin": "Proxmox"
+    }
+]

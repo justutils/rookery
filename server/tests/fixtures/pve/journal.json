@@ -1,0 +1,7 @@
+[
+    "cursor",
+    "Dec 23 22:14:05 node-a service[1]: message",
+    "-- Reboot --",
+    "Dec 23 22:15:05 node-a service[1]: message",
+    "cursor"
+]

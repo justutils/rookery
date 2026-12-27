@@ -1,0 +1,49 @@
+[
+    {
+        "upid": "UPID:node-a:00000005:00000032:6B49D1F6:vzdump::user@pve:",
+        "node": "node-a",
+        "pid": 5,
+        "pstart": 50,
+        "starttime": 1799999990,
+        "type": "vzdump",
+        "id": "",
+        "user": "user@pve",
+        "status": "RUNNING"
+    },
+    {
+        "upid": "UPID:node-a:00000004:00000028:6B49D0D4:qmstart:101:user@pve:",
+        "node": "node-a",
+        "pid": 4,
+        "pstart": 40,
+        "starttime": 1799999700,
+        "type": "qmstart",
+        "id": "101",
+        "user": "user@pve",
+        "endtime": 1799999710,
+        "status": "OK"
+    },
+    {
+        "upid": "UPID:node-a:00000003:0000001E:6B49CFA8:aptupdate::user@pve:",
+        "node": "node-a",
+        "pid": 3,
+        "pstart": 30,
+        "starttime": 1799999400,
+        "type": "aptupdate",
+        "id": "",
+        "user": "user@pve",
+        "endtime": 1799999500,
+        "status": "WARNINGS: 2"
+    },
+    {
+        "upid": "UPID:node-a:00000002:00000014:6B49CE7C:vzstart:102:user@pve:",
+        "node": "node-a",
+        "pid": 2,
+        "pstart": 20,
+        "starttime": 1799999100,
+        "type": "vzstart",
+        "id": "102",
+        "user": "user@pve",
+        "endtime": 1799999101,
+        "status": "redacted"
+    }
+]

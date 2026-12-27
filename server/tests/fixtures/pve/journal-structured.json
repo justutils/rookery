@@ -1,0 +1,37 @@
+[
+    {
+        "ty": "cursor",
+        "c": "cursor"
+    },
+    {
+        "ty": "host",
+        "h": "node-a"
+    },
+    {
+        "t": 1799999880000000,
+        "id": "service",
+        "pid": 1,
+        "p": 3,
+        "msg": "message"
+    },
+    {
+        "ty": "reboot",
+        "t": 1799999910000000
+    },
+    {
+        "t": 1799999940000000,
+        "id": "service",
+        "pid": 1,
+        "p": 4,
+        "msg": "message"
+    },
+    {
+        "t": 1799999970000000,
+        "id": "service",
+        "msg": "message"
+    },
+    {
+        "ty": "cursor",
+        "c": "cursor"
+    }
+]
