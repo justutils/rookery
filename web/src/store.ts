@@ -1,4 +1,4 @@
-import type { Dashboard, NodeGuests, NodeView, Readings, UpdateSummary } from "./types.ts";
+import type { Dashboard, Job, NodeGuests, NodeView, Readings, Settings, UpdateSummary } from "./types.ts";
 
 /** What the server says, shared by the open page and its widgets. */
 export interface Store {
@@ -6,6 +6,8 @@ export interface Store {
   nodes: NodeView[] | null;
   readings: Map<number, Readings>;
   guests: Map<number, NodeGuests>;
+  jobs: Job[];
+  settings: Settings;
   updates: UpdateSummary[];
   dashboard: Dashboard | null;
   connected: boolean;
@@ -30,6 +32,8 @@ export function createStore(): StoreFeed {
     nodes: null,
     readings: new Map(),
     guests: new Map(),
+    jobs: [],
+    settings: { node_off: "ask" },
     updates: [],
     dashboard: null,
     connected: true,
@@ -61,6 +65,14 @@ export function createStore(): StoreFeed {
     guests: (data: unknown) => {
       const guests = data as NodeGuests;
       store.guests.set(guests.node_id, guests);
+      changed();
+    },
+    jobs: (data: unknown) => {
+      store.jobs = data as Job[];
+      changed();
+    },
+    settings: (data: unknown) => {
+      store.settings = data as Settings;
       changed();
     },
     updates: (data: unknown) => {

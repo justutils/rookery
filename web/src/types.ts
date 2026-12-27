@@ -96,6 +96,33 @@ export interface GuestView {
   address_problem: "no_agent" | "agent_silent" | "missing_privilege" | "never_seen" | null;
 }
 
+export type GuestAction = "start" | "shutdown" | "stop" | "reboot";
+
+/** Something that Rookery asked Proxmox to do to a guest. */
+export interface Job {
+  id: number;
+  node_id: number;
+  vmid: number;
+  kind: "vm" | "container";
+  guest_name: string;
+  action: GuestAction | "snapshot_create" | "snapshot_rollback" | "snapshot_delete";
+  /** The name of a snapshot. Empty for the rest. */
+  detail: string;
+  step: "waiting_for_node" | "sending" | "running" | "done";
+  upid: string | null;
+  started: number;
+  ended: number | null;
+  outcome: "ok" | "warning" | "failed" | "unknown" | null;
+  /** Why it ended, when Proxmox did not say it. */
+  reason: "node_timeout" | "interrupted" | "no_answer" | "task_forgotten" | "guest_gone" | null;
+  message: string;
+}
+
+export interface Settings {
+  /** What to do when a guest is started and its server is off. */
+  node_off: "ask" | "automatic" | "never";
+}
+
 export interface NodeGuests {
   node_id: number;
   /** Null if the list was never read. */

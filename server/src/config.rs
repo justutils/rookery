@@ -33,6 +33,8 @@ pub struct Timing {
     pub addresses: Duration,
     /// How often the last values are written while a node is on.
     pub save: Duration,
+    /// How often a running action is looked at.
+    pub follow: Duration,
     /// How often an open page is checked and kept connected.
     pub keep_alive: Duration,
 }
@@ -45,6 +47,7 @@ impl Default for Timing {
             updates: Duration::from_secs(3600),
             addresses: Duration::from_secs(300),
             save: Duration::from_secs(600),
+            follow: Duration::from_secs(1),
             keep_alive: Duration::from_secs(20),
         }
     }

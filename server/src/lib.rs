@@ -8,12 +8,14 @@ pub mod db;
 pub mod guest_reader;
 pub mod guest_store;
 pub mod guests;
+pub mod jobs;
 pub mod nodes;
 pub mod poller;
 pub mod power;
 pub mod pve;
 pub mod readings;
 pub mod secrets;
+pub mod settings;
 pub mod state;
 mod tls;
 pub mod updates;
@@ -33,9 +35,11 @@ use crate::config::Config;
 use crate::dashboard::DashboardStore;
 use crate::db::Db;
 use crate::guest_store::Guests;
+use crate::jobs::Jobs;
 use crate::nodes::NodeStore;
 use crate::poller::Poller;
 use crate::secrets::SecretBox;
+use crate::settings::SettingsStore;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -49,6 +53,8 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
     pub cache: Cache<api::ApiError>,
     pub dashboard: DashboardStore,
+    pub jobs: Jobs,
+    pub settings: SettingsStore,
 }
 
 impl AppState {
@@ -94,6 +100,8 @@ impl AppState {
             poller,
             secrets,
             auth,
+            jobs: Jobs::new(db.clone(), clock.clone()),
+            settings: SettingsStore::new(db.clone()),
             clock,
             cache: Cache::default(),
             dashboard: DashboardStore::new(db.clone()),
@@ -115,12 +123,13 @@ fn check_owner(db_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Stops the polls when the server ends, whatever the reason.
-struct StopPolls(Poller);
+/// Stops the polls and the actions when the server ends, whatever the reason.
+struct StopAll(Poller, Jobs);
 
-impl Drop for StopPolls {
+impl Drop for StopAll {
     fn drop(&mut self) {
         self.0.stop();
+        self.1.stop();
     }
 }
 
@@ -128,8 +137,9 @@ impl Drop for StopPolls {
 pub async fn serve(state: AppState, listener: TcpListener) -> Result<()> {
     listener.set_nonblocking(true)?;
     let tls = RustlsConfig::from_config(tls::server_config(&state).await?);
-    let _stop = StopPolls(state.poller.clone());
+    let _stop = StopAll(state.poller.clone(), state.jobs.clone());
     state.poller.start().await?;
+    state.jobs.resume(&state).await?;
     let app = api::router(state).into_make_service_with_connect_info::<SocketAddr>();
     axum_server::from_tcp_rustls(listener, tls)?
         .serve(app)

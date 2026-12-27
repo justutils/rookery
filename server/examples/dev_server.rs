@@ -37,6 +37,7 @@ async fn main() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = support::config(dir.path());
     config.timing.poll = Duration::from_millis(300);
+    config.timing.follow = Duration::from_millis(100);
     // The fake nodes ignore the wake-up packet. It must not leave this computer.
     let state = AppState::open(config).await.unwrap();
     let listener = TcpListener::bind(state.config.listen).unwrap();

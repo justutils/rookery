@@ -1,0 +1,583 @@
+//! Actions on guests. Each is sent once and followed to its end.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use anyhow::Result;
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use tokio::sync::{Mutex as AsyncMutex, watch};
+use tokio::task::AbortHandle;
+
+use crate::AppState;
+use crate::clock::Clock;
+use crate::db::Db;
+use crate::guests::GuestView;
+use crate::power::{self, PowerError};
+use crate::pve::{GuestCommand, GuestId, GuestKind, Outcome, PveClient, PveError, TaskState};
+use crate::settings::NodeOff;
+use crate::state::View;
+
+/// Seconds allowed for a node to turn on.
+const NODE_LIMIT: i64 = 300;
+/// How long an ended job stays in the list.
+const KEEP: i64 = 24 * 3600;
+/// A task is followed closely at first, then five times more slowly.
+const QUICK_LOOKS: u32 = 30;
+/// Answers in a row that do not know the task.
+const MOST_ERRORS: u32 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Start,
+    Shutdown,
+    Stop,
+    Reboot,
+    SnapshotCreate,
+    SnapshotRollback,
+    SnapshotDelete,
+}
+
+impl From<GuestCommand> for Action {
+    fn from(command: GuestCommand) -> Action {
+        match command {
+            GuestCommand::Start => Action::Start,
+            GuestCommand::Shutdown => Action::Shutdown,
+            GuestCommand::Stop => Action::Stop,
+            GuestCommand::Reboot => Action::Reboot,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    WaitingForNode,
+    Sending,
+    Running,
+    Done,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobOutcome {
+    Ok,
+    Warning,
+    Failed,
+    /// Nobody can tell. The present state of the guest is what counts.
+    Unknown,
+}
+
+/// Why a job ended, when Proxmox did not say it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    NodeTimeout,
+    /// Rookery stopped while it was sending.
+    Interrupted,
+    /// Proxmox did not answer to the request.
+    NoAnswer,
+    TaskForgotten,
+    GuestGone,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Job {
+    pub id: i64,
+    pub node_id: i64,
+    pub vmid: u32,
+    pub kind: GuestKind,
+    pub guest_name: String,
+    pub action: Action,
+    /// The name of a snapshot. Empty for the rest.
+    pub detail: String,
+    pub step: Step,
+    pub upid: Option<String>,
+    pub started: i64,
+    pub ended: Option<i64>,
+    pub outcome: Option<JobOutcome>,
+    pub reason: Option<Reason>,
+    /// What Proxmox wrote.
+    pub message: String,
+}
+
+/// How a job ends.
+struct End(JobOutcome, Option<Reason>, String);
+
+impl End {
+    fn failed(message: impl ToString) -> End {
+        End(JobOutcome::Failed, None, message.to_string())
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum JobError {
+    #[error("Another action on this guest is not finished")]
+    Busy,
+    #[error("This guest is already running")]
+    AlreadyRunning,
+    #[error("This guest is not running")]
+    NotRunning,
+    #[error("The server is not on")]
+    NodeOff,
+    #[error("This action does not exist any more")]
+    NotFound,
+}
+
+#[derive(Clone)]
+pub struct Jobs {
+    db: Db,
+    clock: Arc<dyn Clock>,
+    jobs: Arc<Mutex<BTreeMap<i64, Job>>>,
+    tasks: Arc<Mutex<HashMap<i64, AbortHandle>>>,
+    /// Held while a new job is accepted, so two cannot be at the same time.
+    accepting: Arc<AsyncMutex<()>>,
+    changes: watch::Sender<u64>,
+}
+
+impl Jobs {
+    pub fn new(db: Db, clock: Arc<dyn Clock>) -> Jobs {
+        Jobs {
+            db,
+            clock,
+            jobs: Arc::default(),
+            tasks: Arc::default(),
+            accepting: Arc::default(),
+            changes: watch::Sender::new(0),
+        }
+    }
+
+    /// The running ones, and those that ended in the last day.
+    pub fn snapshot(&self) -> Vec<Job> {
+        lock(&self.jobs).values().cloned().collect()
+    }
+
+    pub fn get(&self, id: i64) -> Result<Job, JobError> {
+        lock(&self.jobs).get(&id).cloned().ok_or(JobError::NotFound)
+    }
+
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    /// Takes an ended job out of the list.
+    pub async fn dismiss(&self, id: i64) -> Result<()> {
+        if self.get(id)?.step != Step::Done {
+            return Err(JobError::Busy.into());
+        }
+        self.forget(vec![id]).await
+    }
+
+    /// The database has already dropped the jobs of a removed node.
+    pub fn remove_node(&self, node_id: i64) {
+        let mut gone = Vec::new();
+        lock(&self.jobs).retain(|id, job| {
+            let keep = job.node_id != node_id;
+            if !keep {
+                gone.push(*id);
+            }
+            keep
+        });
+        for id in gone {
+            if let Some(task) = lock(&self.tasks).remove(&id) {
+                task.abort();
+            }
+        }
+        self.tell();
+    }
+
+    pub fn stop(&self) {
+        for (_, task) in lock(&self.tasks).drain() {
+            task.abort();
+        }
+    }
+
+    /// Goes on with what was running when Rookery stopped. Nothing is sent again.
+    pub async fn resume(&self, state: &AppState) -> Result<()> {
+        let rows = self.db.call(|connection| {
+            let mut statement = connection.prepare("SELECT data FROM jobs")?;
+            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        });
+        let saved = rows.await?;
+        let saved = saved
+            .iter()
+            .filter_map(|text| serde_json::from_str(text).ok());
+        let saved: Vec<Job> = saved.collect();
+        *lock(&self.jobs) = saved.iter().map(|job| (job.id, job.clone())).collect();
+        self.forget_old().await?;
+        for job in saved.into_iter().filter(|job| job.step != Step::Done) {
+            if job.step == Step::Sending {
+                // Nobody knows if Proxmox got it. Sending it again could undo what came after.
+                let end = End(
+                    JobOutcome::Unknown,
+                    Some(Reason::Interrupted),
+                    String::new(),
+                );
+                self.end(job.id, end).await?;
+            } else {
+                self.spawn(state, job.id, None);
+            }
+        }
+        self.tell();
+        Ok(())
+    }
+
+    /// Accepts a job if the guest is free. `may` says which running action does not matter.
+    async fn accept(
+        &self,
+        node_id: i64,
+        guest: &GuestView,
+        action: Action,
+        detail: &str,
+        step: Step,
+        may: impl Fn(Action) -> bool,
+    ) -> Result<Job> {
+        let _accepting = self.accepting.lock().await;
+        self.forget_old().await?;
+        let vmid = guest.status.vmid;
+        let busy = lock(&self.jobs).values().any(|job| {
+            let same = job.node_id == node_id && job.vmid == vmid;
+            same && job.step != Step::Done && !may(job.action)
+        });
+        if busy {
+            return Err(JobError::Busy.into());
+        }
+        let mut job = Job {
+            id: 0,
+            node_id,
+            vmid,
+            kind: guest.status.kind,
+            guest_name: guest.status.name.clone(),
+            action,
+            detail: detail.to_owned(),
+            step,
+            upid: None,
+            started: self.clock.now(),
+            ended: None,
+            outcome: None,
+            reason: None,
+            message: String::new(),
+        };
+        let insert = move |connection: &mut rusqlite::Connection| {
+            let transaction = connection.transaction()?;
+            let sql = "INSERT INTO jobs (node_id, data) VALUES (?1, '')";
+            transaction.execute(sql, [node_id])?;
+            job.id = transaction.last_insert_rowid();
+            let text = serde_json::to_string(&job)?;
+            let sql = "UPDATE jobs SET data = ?1 WHERE id = ?2";
+            transaction.execute(sql, params![text, job.id])?;
+            transaction.commit()?;
+            Ok(job)
+        };
+        let job = self.db.call(insert).await?;
+        lock(&self.jobs).insert(job.id, job.clone());
+        self.tell();
+        Ok(job)
+    }
+
+    fn spawn(&self, state: &AppState, id: i64, request: Option<Request>) {
+        let (jobs, state) = (self.clone(), state.clone());
+        // The handle is stored before the task can end and take it away.
+        let mut tasks = lock(&self.tasks);
+        let task = tokio::spawn(async move {
+            if let Err(error) = run(&state, id, request).await {
+                tracing::error!("job {id}: {error:#}");
+            }
+            lock(&jobs.tasks).remove(&id);
+        });
+        tasks.insert(id, task.abort_handle());
+    }
+
+    async fn change(&self, id: i64, change: impl FnOnce(&mut Job)) -> Result<()> {
+        let mut job = self.get(id)?;
+        change(&mut job);
+        let text = serde_json::to_string(&job)?;
+        self.db
+            .call(move |connection| {
+                let sql = "UPDATE jobs SET data = ?1 WHERE id = ?2";
+                connection.execute(sql, params![text, id])?;
+                Ok(())
+            })
+            .await?;
+        if let Some(old) = lock(&self.jobs).get_mut(&id) {
+            *old = job;
+        }
+        self.tell();
+        Ok(())
+    }
+
+    async fn end(&self, id: i64, End(outcome, reason, message): End) -> Result<()> {
+        let now = self.clock.now();
+        self.change(id, |job| {
+            job.step = Step::Done;
+            job.ended = Some(now);
+            job.outcome = Some(outcome);
+            job.reason = reason;
+            job.message = message;
+        })
+        .await
+    }
+
+    async fn forget_old(&self) -> Result<()> {
+        let limit = self.clock.now() - KEEP;
+        let old = |job: &&Job| job.ended.is_some_and(|ended| ended < limit);
+        let ids: Vec<_> = lock(&self.jobs)
+            .values()
+            .filter(old)
+            .map(|job| job.id)
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.forget(ids).await
+    }
+
+    async fn forget(&self, ids: Vec<i64>) -> Result<()> {
+        let gone = ids.clone();
+        self.db
+            .call(move |connection| {
+                for id in gone {
+                    connection.execute("DELETE FROM jobs WHERE id = ?1", [id])?;
+                }
+                Ok(())
+            })
+            .await?;
+        lock(&self.jobs).retain(|id, _| !ids.contains(id));
+        self.tell();
+        Ok(())
+    }
+
+    fn tell(&self) {
+        self.changes.send_modify(|count| *count += 1);
+    }
+}
+
+/// What a job sends to Proxmox.
+enum Request {
+    Power(GuestCommand),
+}
+
+impl Request {
+    async fn send(
+        &self,
+        client: &PveClient,
+        node: &str,
+        guest: GuestId,
+    ) -> Result<String, PveError> {
+        match self {
+            Request::Power(command) => client.guest_command(node, guest, *command).await,
+        }
+    }
+}
+
+/// Starts or stops a guest. `turn_on_node` is the user's yes to turning on its node too.
+pub async fn power(
+    state: &AppState,
+    node_id: i64,
+    vmid: u32,
+    command: GuestCommand,
+    turn_on_node: bool,
+) -> Result<Job> {
+    let guest = state.guests.get(node_id, vmid)?;
+    let jobs = &state.jobs;
+    // A forced stop ends a shutdown that is waiting.
+    let may = |running| command == GuestCommand::Stop && running == Action::Shutdown;
+    if state.poller.online_node(node_id).is_none() {
+        if command != GuestCommand::Start {
+            return Err(JobError::NodeOff.into());
+        }
+        return start_with_node(state, node_id, &guest, turn_on_node).await;
+    }
+    // Someone may have changed it a moment ago in Proxmox. If this fails, Proxmox decides.
+    let _ = state.poller.read_guests(node_id).await;
+    let guest = state.guests.get(node_id, vmid)?;
+    match command {
+        GuestCommand::Start if guest.status.running => Err(JobError::AlreadyRunning)?,
+        GuestCommand::Start => {}
+        _ if !guest.status.running => Err(JobError::NotRunning)?,
+        _ => {}
+    }
+    let step = Step::Sending;
+    let job = jobs.accept(node_id, &guest, command.into(), "", step, may);
+    let job = job.await?;
+    jobs.spawn(state, job.id, Some(Request::Power(command)));
+    Ok(job)
+}
+
+async fn start_with_node(
+    state: &AppState,
+    node_id: i64,
+    guest: &GuestView,
+    turn_on_node: bool,
+) -> Result<Job> {
+    let allowed = match state.settings.get().await?.node_off {
+        NodeOff::Ask => turn_on_node,
+        NodeOff::Automatic => true,
+        NodeOff::Never => false,
+    };
+    if !allowed {
+        return Err(JobError::NodeOff.into());
+    }
+    let acting = state.poller.act(node_id).await.ok_or(JobError::NodeOff)?;
+    let coming = matches!(acting.view(), View::Starting | View::Rebooting);
+    match acting.view() {
+        _ if acting.node().mac.is_none() && !coming => Err(PowerError::NoMac)?,
+        // It turned on at this very moment, so there is only the guest to start.
+        View::Online { .. } | View::Starting | View::Rebooting | View::Off => {}
+        View::StoppedByUser => {}
+        View::Error(crate::state::ErrorReason::Problem(_)) => Err(JobError::NodeOff)?,
+        View::Error(_) => {}
+        View::Checking | View::Stopping => Err(JobError::NodeOff)?,
+    }
+    let online = matches!(acting.view(), View::Online { .. });
+    let jobs = &state.jobs;
+    let step = Step::WaitingForNode;
+    let job = jobs.accept(node_id, guest, Action::Start, "", step, |_| false);
+    let job = job.await?;
+    if !coming
+        && !online
+        && let Err(error) = power::start(state, acting).await
+    {
+        jobs.end(job.id, End::failed(format!("{error:#}"))).await?;
+        return Err(error);
+    }
+    jobs.spawn(state, job.id, None);
+    Ok(job)
+}
+
+/// Takes a job from its present step to the end.
+async fn run(state: &AppState, id: i64, request: Option<Request>) -> Result<()> {
+    let jobs = &state.jobs;
+    let job = jobs.get(id)?;
+    let mut request = request;
+    if job.step == Step::WaitingForNode {
+        match wait_for_node(state, &job).await {
+            Wait::Start => {}
+            Wait::Running => {
+                return finish(state, id, End(JobOutcome::Ok, None, String::new())).await;
+            }
+            Wait::Failed(reason) => {
+                let end = End(JobOutcome::Failed, Some(reason), String::new());
+                return finish(state, id, end).await;
+            }
+        }
+        request = Some(Request::Power(GuestCommand::Start));
+    }
+    if let Some(request) = request {
+        jobs.change(id, |job| job.step = Step::Sending).await?;
+        let guest = GuestId {
+            kind: job.kind,
+            vmid: job.vmid,
+        };
+        let sent = match state.poller.online_node(job.node_id) {
+            Some(node) => {
+                let client = state.nodes.client(job.node_id).await?;
+                request.send(&client, &node, guest).await
+            }
+            None => Err(PveError::Unreachable("the server is not on".into())),
+        };
+        let upid = match sent {
+            Ok(upid) => upid,
+            // Proxmox may have got it.
+            Err(PveError::Unreachable(message)) => {
+                let end = End(JobOutcome::Unknown, Some(Reason::NoAnswer), message);
+                return finish(state, id, end).await;
+            }
+            Err(error) => return finish(state, id, End::failed(error)).await,
+        };
+        jobs.change(id, |job| {
+            job.step = Step::Running;
+            job.upid = Some(upid);
+        })
+        .await?;
+    }
+    let upid = jobs.get(id)?.upid.unwrap_or_default();
+    let end = follow(state, job.node_id, &upid).await?;
+    finish(state, id, end).await
+}
+
+enum Wait {
+    /// The guest is off and its node is on.
+    Start,
+    /// It started by itself with the node.
+    Running,
+    Failed(Reason),
+}
+
+async fn wait_for_node(state: &AppState, job: &Job) -> Wait {
+    loop {
+        if state.poller.online_node(job.node_id).is_some()
+            && state.poller.read_guests(job.node_id).await.is_ok()
+        {
+            return match state.guests.get(job.node_id, job.vmid) {
+                Ok(guest) if guest.status.running => Wait::Running,
+                Ok(_) => Wait::Start,
+                Err(_) => Wait::Failed(Reason::GuestGone),
+            };
+        }
+        if state.clock.now() - job.started > NODE_LIMIT {
+            return Wait::Failed(Reason::NodeTimeout);
+        }
+        tokio::time::sleep(state.config.timing.follow).await;
+    }
+}
+
+async fn follow(state: &AppState, node_id: i64, upid: &str) -> Result<End> {
+    let every = state.config.timing.follow;
+    let client = state.nodes.client(node_id).await?;
+    let (mut looks, mut errors) = (0, 0);
+    loop {
+        // While the node is off there is nothing to ask. Its tasks are still there afterwards.
+        if let Some(node) = state.poller.online_node(node_id) {
+            match client.task_state(&node, upid).await {
+                Ok(TaskState::Running) => errors = 0,
+                Ok(TaskState::Ended { outcome, message }) => {
+                    let outcome = match outcome {
+                        Outcome::Ok => JobOutcome::Ok,
+                        Outcome::Warning => JobOutcome::Warning,
+                        Outcome::Failed | Outcome::Running => JobOutcome::Failed,
+                    };
+                    return Ok(End(outcome, None, message));
+                }
+                Err(PveError::Unreachable(_)) => {}
+                Err(error) => {
+                    errors += 1;
+                    if errors >= MOST_ERRORS {
+                        let reason = Some(Reason::TaskForgotten);
+                        return Ok(End(JobOutcome::Unknown, reason, error.to_string()));
+                    }
+                }
+            }
+        }
+        looks += 1;
+        let slower = if looks < QUICK_LOOKS { 1 } else { 5 };
+        tokio::time::sleep(every * slower).await;
+    }
+}
+
+/// Reads the guests again before the end, so the pages never show the old state.
+async fn finish(state: &AppState, id: i64, mut end: End) -> Result<()> {
+    let job = state.jobs.get(id)?;
+    let good = matches!(end.0, JobOutcome::Ok | JobOutcome::Warning);
+    if good && matches!(job.action, Action::Shutdown | Action::Stop) {
+        state.guests.mark_stopped(job.node_id, job.vmid).await;
+    }
+    let limit = Duration::from_secs(10);
+    let _ = tokio::time::timeout(limit, state.poller.read_guests(job.node_id)).await;
+    let guest = state.guests.get(job.node_id, job.vmid);
+    let running = guest.is_ok_and(|guest| guest.status.running);
+    // It started by itself between the check and the request.
+    if job.action == Action::Start && job.upid.is_some() && end.0 == JobOutcome::Failed && running {
+        end.0 = JobOutcome::Ok;
+    }
+    let (outcome, action) = (end.0, job.action);
+    tracing::info!("guest {}: {action:?} ended: {outcome:?}", job.vmid);
+    state.jobs.end(id, end).await
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}

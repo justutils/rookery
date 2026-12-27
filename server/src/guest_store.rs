@@ -436,6 +436,18 @@ impl Guests {
         .await
     }
 
+    /// Remembers that the user stopped it. A list asked for before that must not undo it.
+    pub(crate) async fn mark_stopped(&self, node_id: i64, vmid: u32) {
+        let Some(reading) = self.reading_lock(node_id) else {
+            return;
+        };
+        let _reading = reading.lock().await;
+        let marked = self.decide(node_id, vmid, |choices| choices.stopped_by_user = true);
+        if let Err(error) = marked.await {
+            tracing::error!("guest {vmid}: cannot save that it was stopped: {error:#}");
+        }
+    }
+
     /// Saves before it tells the pages, so they never see what a restart would lose.
     async fn decide(
         &self,

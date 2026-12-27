@@ -8,6 +8,7 @@ use serde_json::json;
 
 use crate::dashboard::DashboardError;
 use crate::guest_store::GuestNotFound;
+use crate::jobs::JobError;
 use crate::nodes::SaveError;
 use crate::power::PowerError;
 use crate::pve::PveError;
@@ -42,6 +43,9 @@ impl From<anyhow::Error> for ApiError {
         }
         if error.is::<GuestNotFound>() {
             return GuestNotFound.into();
+        }
+        if let Some(error) = error.downcast_ref::<JobError>() {
+            return error.into();
         }
         if let Some(error) = error.downcast_ref::<DashboardError>() {
             return error.into();

@@ -41,6 +41,10 @@ CREATE TABLE guests (
   labels TEXT NOT NULL DEFAULT '[]', links TEXT NOT NULL DEFAULT '[]',
   last TEXT NOT NULL,
   PRIMARY KEY (node_id, vmid));
+CREATE TABLE jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  node_id INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
+  data TEXT NOT NULL);
 ",
 ];
 

@@ -245,7 +245,9 @@ async fn migrates_a_stage_1_database() {
     // Back to what stage 1 wrote.
     let connection = Connection::open(path).unwrap();
     connection
-        .execute_batch("DROP TABLE readings; DROP TABLE updates; DROP TABLE guests;")
+        .execute_batch(
+            "DROP TABLE readings; DROP TABLE updates; DROP TABLE guests; DROP TABLE jobs;",
+        )
         .unwrap();
     connection.pragma_update(None, "user_version", 1).unwrap();
     drop(connection);

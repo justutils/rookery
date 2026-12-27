@@ -301,7 +301,9 @@ async fn old_readings_still_load() {
     });
     // Back to what stage 2 wrote.
     let connection = Connection::open(path).unwrap();
-    connection.execute_batch("DROP TABLE guests;").unwrap();
+    connection
+        .execute_batch("DROP TABLE guests; DROP TABLE jobs;")
+        .unwrap();
     connection
         .execute("UPDATE readings SET data = ?1", [old.to_string()])
         .unwrap();

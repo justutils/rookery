@@ -23,6 +23,10 @@ pub async fn events(
     let mut readings = state.poller.subscribe_readings();
     let mut dashboard = state.dashboard.subscribe();
     let mut updates = state.poller.subscribe_updates();
+    let mut jobs = state.jobs.subscribe();
+    let mut settings = state.settings.subscribe();
+    jobs.mark_changed();
+    settings.mark_changed();
     let mut guests = state.guests.subscribe();
     guests.mark_changed();
     nodes.mark_changed();
@@ -40,6 +44,8 @@ pub async fn events(
         dashboard,
         updates,
         guests,
+        jobs,
+        settings,
         sent: HashMap::new(),
         sent_guests: HashMap::new(),
         checks,
@@ -59,6 +65,8 @@ struct Page {
     dashboard: watch::Receiver<u64>,
     updates: watch::Receiver<u64>,
     guests: watch::Receiver<u64>,
+    jobs: watch::Receiver<u64>,
+    settings: watch::Receiver<u64>,
     /// The number of the last readings sent, for each node.
     sent: HashMap<i64, u64>,
     /// The same for the guests.
@@ -101,6 +109,16 @@ impl Page {
                             self.send("guests", guests)?;
                         }
                     }
+                }
+                result = self.jobs.changed() => {
+                    result.ok()?;
+                    let jobs = self.state.jobs.snapshot();
+                    self.send("jobs", jobs)?;
+                }
+                result = self.settings.changed() => {
+                    result.ok()?;
+                    let settings = self.state.settings.get().await;
+                    self.send("settings", settings.ok()?)?;
                 }
                 result = self.updates.changed() => {
                     result.ok()?;

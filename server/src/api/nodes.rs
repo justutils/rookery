@@ -164,6 +164,7 @@ pub async fn remove(
         return Err(anyhow::Error::from(SaveError::NotFound).into());
     }
     state.poller.remove(id).await;
+    state.jobs.remove_node(id);
     state.cache.forget(id);
     tracing::info!("server {id} removed");
     Ok(StatusCode::NO_CONTENT)

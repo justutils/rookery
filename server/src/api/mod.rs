@@ -6,6 +6,7 @@ mod dashboard;
 mod error;
 mod events;
 mod guests;
+mod jobs;
 mod nodes;
 mod power;
 mod reads;
@@ -15,7 +16,7 @@ use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
@@ -44,6 +45,13 @@ pub fn router(state: AppState) -> Router {
             "/nodes/{id}/guests/{vmid}",
             get(guests::get).put(guests::choose),
         )
+        .route("/nodes/{id}/guests/{vmid}/start", post(jobs::start))
+        .route("/nodes/{id}/guests/{vmid}/shutdown", post(jobs::shutdown))
+        .route("/nodes/{id}/guests/{vmid}/stop", post(jobs::stop))
+        .route("/nodes/{id}/guests/{vmid}/reboot", post(jobs::reboot))
+        .route("/jobs/{id}", delete(jobs::dismiss))
+        .route("/jobs/{id}/log", get(jobs::log))
+        .route("/settings", get(jobs::settings).put(jobs::save_settings))
         .route("/nodes/{id}/start", post(power::start))
         .route("/nodes/{id}/shutdown", post(power::shutdown))
         .route("/nodes/{id}/shutdown-preview", get(power::preview))
