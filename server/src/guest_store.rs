@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex as AsyncMutex, Notify, Semaphore, watch};
 
 use crate::db::Db;
+use crate::guest_settings::listed_name;
 use crate::guests::{
     AddressProblem, GuestMode, GuestView, Label, Link, Network, NodeGuests, READINGS_BEFORE_ALARM,
     is_same_guest, networks, next_state,
@@ -462,6 +463,14 @@ impl Guests {
             let Some(entry) = book.entries.get_mut(&guest.vmid) else {
                 return;
             };
+            // A new guest can take the ID between the list and this. With its cards here, the
+            // next list would take it for the old one.
+            let last = &entry.last;
+            let old = (last.status.kind, last.known_as.as_str(), &*last.networks);
+            let name = listed_name(guest.id(), config);
+            if !is_same_guest(old, (guest.kind, &name, config)) {
+                return;
+            }
             let problem = live.as_ref().err().copied();
             let problem = problem.unwrap_or(AddressProblem::NeverSeen);
             let live = live.ok();

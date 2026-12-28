@@ -317,7 +317,7 @@ async fn missing_addresses_have_a_reason() {
     .enumerate()
     {
         let net0 = card.replace("01:01", &format!("0{number}:77"));
-        let answer = json!({ "agent": agent_on, "net0": net0 });
+        let answer = json!({ "name": "guest-101", "agent": agent_on, "net0": net0 });
         fake.respond("GET", config, 200, answer);
         fake.respond("GET", agent, status, json!("no"));
         // Opening the page reads the addresses at once.

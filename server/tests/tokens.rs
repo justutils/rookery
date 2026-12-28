@@ -305,6 +305,9 @@ async fn permission_does_not_pass_to_another_guest() {
 
     // Another one with its ID.
     fake.respond("GET", &path, 200, config("mail", "02:00:00:00:00:88"));
+    // Its page reads the configuration before the list shows that it is another one.
+    let page = format!("/api/nodes/{id}/guests/102");
+    assert_eq!(admin.get(&page).await.0, 200);
     fake.respond("GET", LXC, 200, container("mail"));
     wait(|| named("mail")).await;
     assert!(!allowed());

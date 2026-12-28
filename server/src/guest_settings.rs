@@ -70,6 +70,16 @@ fn name_option(guest: GuestId) -> &'static str {
     }
 }
 
+/// The name that the lists of Proxmox show.
+pub fn listed_name(guest: GuestId, config: &GuestConfig) -> String {
+    let name = config.values.get(name_option(guest));
+    let name = name.filter(|name| !name.is_empty()).cloned();
+    name.unwrap_or_else(|| match guest.kind {
+        GuestKind::Container => format!("CT{}", guest.vmid),
+        GuestKind::Vm => format!("VM {}", guest.vmid),
+    })
+}
+
 pub fn settings(guest: GuestId, config: &GuestConfig) -> Settings {
     let text = |name: &str| config.values.get(name).cloned().unwrap_or_default();
     let number = |name: &str| config.values.get(name).and_then(|text| text.parse().ok());
