@@ -44,7 +44,7 @@ export function guestsPage(store: Store, query: string): Page {
   const element = h(
     "main",
     {},
-    h("div", { class: "title" }, h("h1", {}, t("kind.guests")), count),
+    h("div", { class: "title" }, h("h1", {}, t("kind.guests")), count, h("a", { class: "page-link", href: "#/new" }, t("create.open"))),
     filters,
     hints,
     said,

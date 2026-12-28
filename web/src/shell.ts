@@ -1,4 +1,5 @@
 import { messageOf } from "./api.ts";
+import { createPage } from "./create-page.ts";
 import { dashboardPage } from "./dashboard.ts";
 import { h, icon } from "./dom.ts";
 import { counted, t } from "./i18n.ts";
@@ -33,6 +34,7 @@ const PAGES: Record<string, (store: Store, query: string) => Page> = {
 function pageOf(address: string): { link: string; open: (store: Store, query: string) => Page } | null {
   const guest = /^#\/guests\/(\d+)\/(\d+)$/.exec(address);
   if (guest) return { link: "#/guests", open: (store) => guestPage(store, Number(guest[1]), Number(guest[2])) };
+  if (address === "#/new") return { link: "#/guests", open: createPage };
   if (address === "#/settings/tokens") return { link: "#/settings", open: tokensPage };
   return Object.hasOwn(PAGES, address) ? { link: address, open: PAGES[address]! } : null;
 }

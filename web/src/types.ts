@@ -147,8 +147,9 @@ export interface Job {
   vmid: number;
   kind: "vm" | "container";
   guest_name: string;
-  action: GuestAction | "snapshot_create" | "snapshot_rollback" | "snapshot_delete";
-  /** The name of a snapshot. Empty for the rest. */
+  action: GuestAction | "snapshot_create" | "snapshot_rollback" | "snapshot_delete"
+    | "create" | "clone" | "delete" | "disk_add" | "disk_grow";
+  /** The name of a snapshot or of a disk. Empty for the rest. */
   detail: string;
   step: "waiting_for_node" | "sending" | "running" | "done";
   upid: string | null;
@@ -182,6 +183,45 @@ export interface Configuration {
   sockets: number | null;
   disks: { name: string; value: string }[];
 }
+
+export type NewAddress =
+  | { type: "none" | "dhcp" | "auto" }
+  | { type: "static"; address: string; gateway: string | null };
+
+/** What a server offers for a new guest. */
+export interface CreateOptions {
+  free_id: number | null;
+  containers: Storage[];
+  vms: Storage[];
+  templates: Volume[];
+  images: Volume[];
+  template_storages: Storage[];
+  bridges: { name: string; vlan_aware: boolean; comment: string }[];
+  vm_templates: VmTemplate[];
+  problems: string[];
+}
+
+export interface Volume {
+  id: string;
+  size: number;
+}
+
+export interface VmTemplate {
+  vmid: number;
+  name: string;
+  cloud_init: boolean;
+  disk: { name: string; size: string } | null;
+}
+
+/** A template that Proxmox offers for download. */
+export interface OfficialTemplate {
+  name: string;
+  os: string;
+  section: string;
+  headline: string;
+}
+
+export type NewGuest = { type: "container" | "vm" | "clone"; vmid: number } & Record<string, unknown>;
 
 export interface Snapshot {
   name: string;

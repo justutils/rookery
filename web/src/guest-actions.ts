@@ -119,8 +119,24 @@ function stepText(job: Job, node: string): string {
 }
 
 function actionName(job: Job): string {
-  const key: Key = job.action.startsWith("snapshot_") ? `job.${job.action}` : `action.${job.action as GuestAction}`;
+  const power = ["start", "shutdown", "stop", "reboot"].includes(job.action);
+  const key: Key = power ? `action.${job.action as GuestAction}` : `job.${job.action}`;
   return t(key, { detail: job.detail });
+}
+
+/** What Rookery is doing to a guest that is not in the list, or how it went. Null if it did nothing to it. */
+export function jobOfAbsent(store: Store, node: number, vmid: number): HTMLElement | null {
+  const job = lastJob(store, node, vmid);
+  if (!job) return null;
+  const said = h("p", { class: "alert", role: "alert", hidden: true });
+  const refuse = (message: string) => {
+    said.textContent = message;
+    said.hidden = false;
+  };
+  const text = job.step !== "done" ? h("span", { class: "state busy", role: "status" }, stepText(job, ""))
+    : job.outcome !== "ok" && outcome(job, guestKey(node, vmid), refuse);
+  if (!text) return null;
+  return h("section", { class: "card", "aria-label": job.guest_name }, h("h1", {}, job.guest_name), text, said);
 }
 
 /** An action that did not end well. It stays until someone puts it away. */

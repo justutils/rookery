@@ -1,7 +1,7 @@
 import { call, messageOf } from "./api.ts";
 import { checkbox, h } from "./dom.ts";
 import { restoreFocus } from "./form.ts";
-import { guestActions, guestKey } from "./guest-actions.ts";
+import { guestActions, guestKey, jobOfAbsent } from "./guest-actions.ts";
 import { configSection } from "./guest-form.ts";
 import { tasksSection } from "./guest-tasks.ts";
 import { describeGuest, type Row } from "./guest-state.ts";
@@ -88,8 +88,9 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
     if (!view || !guest) {
       // Until the first list comes, nobody knows.
       const gone = store.nodes !== null && (!view || (guests !== undefined && guests.at !== null));
-      put(head, []);
-      put(sections, gone ? draw("gone", h("div", { class: "empty" }, h("p", {}, t("guest.gone")))) : []);
+      const job = jobOfAbsent(store, node, vmid);
+      put(head, draw("head", job));
+      put(sections, gone && !job ? draw("gone", h("div", { class: "empty" }, h("p", {}, t("guest.gone")))) : []);
       return;
     }
     const focused = document.activeElement?.getAttribute("data-focus");

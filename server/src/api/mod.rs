@@ -4,6 +4,7 @@ mod assets;
 mod auth;
 mod config;
 mod console;
+mod create;
 mod dashboard;
 mod error;
 mod events;
@@ -47,6 +48,13 @@ pub fn router(state: AppState) -> Router {
         .route("/nodes/{id}/history", get(reads::history))
         .route("/nodes/{id}/tasks", get(reads::tasks))
         .route("/nodes/{id}/log", get(reads::log))
+        .route("/nodes/{id}/create-options", get(create::options))
+        .route("/nodes/{id}/guests", post(create::create))
+        .route(
+            "/nodes/{id}/official-templates",
+            get(create::official).post(create::download),
+        )
+        .route("/nodes/{id}/task-state", get(create::task_state))
         .route(
             "/nodes/{id}/guests/{vmid}",
             get(guests::get).put(guests::choose),

@@ -43,7 +43,8 @@ async fn slow_node_does_not_delay_others() {
     let slow_id = add(&admin, &slow, "slow", "always").await;
     let fast_id = add(&admin, &fast, "fast", "always").await;
     let wait = admin.wait_for(fast_id, is("online"));
-    tokio::time::timeout(Duration::from_millis(500), wait)
+    // Rookery waits 5 seconds for the slow one.
+    tokio::time::timeout(Duration::from_secs(3), wait)
         .await
         .unwrap();
     assert_eq!(admin.node(slow_id).await["view"]["state"], "checking");

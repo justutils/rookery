@@ -450,3 +450,7 @@ fieldset > .hint { margin: 0.25rem 0 0; }
 .secrets .section-head { margin: 0; }
 .secret { white-space: pre-wrap; overflow-wrap: anywhere; }
 .sections > section > button { margin-top: 0.7rem; }
+
+.config .cloud { display: grid; gap: 1.1rem; }
+.config .fields[hidden], .config .cloud[hidden], .field[hidden] { display: none; }
+.config .field + .fields { margin-top: 0.8rem; }
