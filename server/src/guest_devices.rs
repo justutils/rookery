@@ -62,7 +62,10 @@ fn devices(config: &GuestConfig) -> impl Iterator<Item = (&str, &str)> {
     all.into_iter().map(|(_, name, path)| (name, path))
 }
 
-/// What to send to Proxmox: the new values, and the options to delete. A device that stays
+/// The new values, and the options to delete.
+pub type Changes = (Vec<(String, String)>, Vec<String>);
+
+/// What to send to Proxmox. A device that stays
 /// keeps its owner and its rights, and features that Rookery does not know stay too.
 /// `taken` are the options that wait for a restart.
 pub fn changes(
@@ -70,7 +73,7 @@ pub fn changes(
     taken: &[String],
     wanted: &[String],
     features: &[Feature],
-) -> Result<(Vec<(String, String)>, Vec<String>), Wrong> {
+) -> Result<Changes, Wrong> {
     let before = hardware(config);
     let (mut set, mut delete) = (Vec::new(), Vec::new());
     if wanted != before.devices {

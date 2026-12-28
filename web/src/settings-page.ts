@@ -1,4 +1,5 @@
 import { call, messageOf } from "./api.ts";
+import { authoritySettings } from "./authority-section.ts";
 import { h } from "./dom.ts";
 import { t } from "./i18n.ts";
 import type { Page } from "./shell.ts";
@@ -54,6 +55,7 @@ export function settingsPage(store: Store): Page {
       failure,
       said,
     ),
+    authoritySettings(),
   );
   show();
   return { element, close: store.onChange(show) };

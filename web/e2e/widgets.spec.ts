@@ -173,7 +173,7 @@ test("values fit on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await openWith(page, 2, [A, { ...B, style: "rings" }, { kind: "server" }, { kind: "guests" }]);
   await expect(charts(page, "node-a").first()).toBeVisible();
-  await widget(page, "node-b").getByText("CPU").first().scrollIntoViewIfNeeded();
+  await widget(page, "node-b").getByText("CPU").first().evaluate((one) => one.scrollIntoView());
   await expect(charts(page, "node-b").first()).toBeVisible();
   expect(await overflow(page)).toBe(0);
   const wide = await page.locator(".content").evaluateAll((all) =>

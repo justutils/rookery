@@ -185,8 +185,18 @@ export interface Configuration {
   sockets: number | null;
   disks: DiskView[];
   networks: Card[];
+  /** The kind of system, for example `debian`. */
+  system: string | null;
   /** Only for containers. */
   hardware: Hardware | null;
+}
+
+/** The public certificate of an authority of the user. */
+export interface Authority {
+  pem: string;
+  name: string;
+  expires: number;
+  fingerprint: string;
 }
 
 export type Feature = "keyctl" | "fuse" | "mknod";

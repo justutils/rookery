@@ -2,6 +2,7 @@
 
 mod assets;
 mod auth;
+mod authority;
 mod config;
 mod console;
 mod create;
@@ -106,6 +107,12 @@ pub fn router(state: AppState) -> Router {
         .route("/nodes/{id}/task-list", get(logs::tasks))
         .route("/nodes/{id}/task-log", get(logs::task_text))
         .route("/nodes/{id}/journal", get(logs::journal))
+        .route(
+            "/settings/authority",
+            get(authority::get)
+                .put(authority::save)
+                .delete(authority::remove),
+        )
         .route("/settings", get(jobs::settings).put(jobs::save_settings))
         .route("/tokens", get(tokens::list).post(tokens::create))
         .route("/tokens/actions", get(tokens::actions))

@@ -1,5 +1,6 @@
 pub mod api;
 pub mod auth;
+pub mod authority;
 pub mod cache;
 pub mod clock;
 pub mod config;

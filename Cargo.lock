@@ -1699,6 +1699,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hex",
  "hyper",
+ "pem",
  "rcgen",
  "reqwest",
  "rusqlite",
@@ -1715,6 +1716,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "x509-parser",
 ]
 
 [[package]]

@@ -1,5 +1,6 @@
 import { ApiError, call, messageOf } from "./api.ts";
 import { fieldOf, fileName, filled } from "./create-rules.ts";
+import { offerTrust } from "./authority-section.ts";
 import { deviceFields } from "./devices-section.ts";
 import { checkbox, choice, field, h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
@@ -10,7 +11,7 @@ import { askRoot, type Proof } from "./password-dialog.ts";
 import { privilegeHint } from "./privilege.ts";
 import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
-import type { CreateOptions, Job, NewGuest, NodeView, OfficialTemplate, Storage, VmTemplate } from "./types.ts";
+import type { Authority, CreateOptions, Job, NewGuest, NodeView, OfficialTemplate, Storage, VmTemplate } from "./types.ts";
 import { isOn } from "./widgets/scope.ts";
 
 type Kind = NewGuest["type"];
@@ -30,6 +31,8 @@ interface Form {
   values: () => Record<string, unknown>;
   /** What needs the password of root@pam, in words. */
   special?: () => string[];
+  /** Whether its page then shows how to trust the authority. */
+  trusts?: () => boolean;
 }
 
 /** Creates a VM or a container on one of the servers that are on. */
@@ -91,6 +94,7 @@ export function createPage(store: Store, query: string): Page {
           const wanted = filled({ type: chosen, vmid: id.valueAsNumber, name: name.value.trim(), ...made.values() });
           const send = async (proof?: Proof) => {
             const job = await call<Job>("POST", `/nodes/${node.node.id}/guests`, proof ? { ...wanted, proof } : wanted);
+            if (made.trusts?.()) offerTrust(job.node_id, job.vmid);
             if (!closed) location.hash = guestAddress(job.node_id, job.vmid);
           };
           const special = made.special?.() ?? [];
@@ -224,6 +228,13 @@ function containerForm(options: CreateOptions, node: NodeView, again: () => Prom
   const v6 = addressFields("v6", [NONE(), DHCP(), AUTO(), FIXED()], "none");
   const [boot, start, nesting, privileged] = [tick(false), tick(true), tick(true), tick(false)];
   const hardware = deviceFields({ devices: [], features: [] });
+  const trust = tick(false);
+  const trustField = h("div", { hidden: true });
+  call<Authority | null>("GET", "/settings/authority").then((found) => {
+    if (!found) return;
+    trustField.append(checkbox(t("authority.trust", { name: found.name }), trust), h("p", { class: "hint" }, t("authority.trust_hint")));
+    trustField.hidden = false;
+  }, () => {});
   return {
     main: [
       templateField,
@@ -234,6 +245,7 @@ function containerForm(options: CreateOptions, node: NodeView, again: () => Prom
       bridgeElement,
       v4.element,
       h("div", {}, checkbox(t("config.boot"), boot), checkbox(t("create.start_container"), start)),
+      trustField,
     ],
     advanced: [
       h("div", { class: "fields" }, field(t("config.swap"), swap), field(t("create.vlan"), vlan)),
@@ -254,6 +266,7 @@ function containerForm(options: CreateOptions, node: NodeView, again: () => Prom
       start_at_boot: boot.checked, start: start.checked, nesting: nesting.checked,
       privileged: privileged.checked, ...hardware.value(),
     }),
+    trusts: () => trust.checked,
     special: () => {
       const { devices, features } = hardware.value();
       const lines = [...devices.map((path) => t("root.device", { path })), ...features.map((one) => t(`devices.${one}`))];

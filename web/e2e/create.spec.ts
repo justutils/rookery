@@ -54,7 +54,7 @@ test("a container is created and followed", async ({ page }) => {
     type: "container", vmid: 103, name: "web", template: "local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst",
     password: "12345", ssh_keys: "", storage: "local-lvm", disk_gib: 8, cores: 1, memory: 512, swap: 512,
     net: { bridge: "vmbr0", v4: { type: "static", address: "192.0.2.21/24", gateway: "192.0.2.1" }, v6: { type: "none" } },
-    start_at_boot: false, start: true, nesting: true,
+    start_at_boot: false, start: true, nesting: true, privileged: false, devices: [], features: [],
   });
   await expect(page.getByRole("heading", { name: "web" })).toBeVisible();
   await expect(page.getByText("Creating", { exact: true })).toBeVisible();

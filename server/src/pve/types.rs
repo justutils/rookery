@@ -738,28 +738,6 @@ fn kernel_number(release: &str) -> Vec<u32> {
     numbers(release.trim_end_matches("-pve"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn versions_are_compared_as_numbers() {
-        let version = |text: &str| Version {
-            version: text.to_owned(),
-        };
-        assert!(version("9.1.2").is_at_least(&[9, 1]));
-        assert!(version("9.1").is_at_least(&[9, 1]));
-        assert!(version("9.10").is_at_least(&[9, 2]));
-        assert!(version("10.0~beta").is_at_least(&[9, 1]));
-        assert!(!version("9.0.11").is_at_least(&[9, 1]));
-        assert!(!version("8.4").is_at_least(&[9, 1]));
-        assert!(version("9.2.4").is_at_least(&[9, 2, 4]));
-        assert!(version("9.2.10").is_at_least(&[9, 2, 4]));
-        assert!(!version("9.2.3").is_at_least(&[9, 2, 4]));
-        assert!(!version("9.2").is_at_least(&[9, 2, 4]));
-    }
-}
-
 /// The answer to a login.
 #[derive(Debug)]
 pub struct Login {
@@ -811,5 +789,27 @@ impl TryFrom<LoginEntry> for Login {
             csrf,
             factors,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_are_compared_as_numbers() {
+        let version = |text: &str| Version {
+            version: text.to_owned(),
+        };
+        assert!(version("9.1.2").is_at_least(&[9, 1]));
+        assert!(version("9.1").is_at_least(&[9, 1]));
+        assert!(version("9.10").is_at_least(&[9, 2]));
+        assert!(version("10.0~beta").is_at_least(&[9, 1]));
+        assert!(!version("9.0.11").is_at_least(&[9, 1]));
+        assert!(!version("8.4").is_at_least(&[9, 1]));
+        assert!(version("9.2.4").is_at_least(&[9, 2, 4]));
+        assert!(version("9.2.10").is_at_least(&[9, 2, 4]));
+        assert!(!version("9.2.3").is_at_least(&[9, 2, 4]));
+        assert!(!version("9.2").is_at_least(&[9, 2, 4]));
     }
 }

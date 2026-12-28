@@ -1,4 +1,5 @@
 import { ApiError, call, messageOf } from "./api.ts";
+import { trustPart } from "./authority-section.ts";
 import { deviceList } from "./devices-section.ts";
 import { diskList } from "./disks-section.ts";
 import { checkbox, field, h } from "./dom.ts";
@@ -10,7 +11,7 @@ import { cardList } from "./networks-section.ts";
 import { lacks } from "./privilege.ts";
 import { drawer, type Section } from "./section.ts";
 import type { Store } from "./store.ts";
-import type { Configuration, GuestSettings } from "./types.ts";
+import type { Authority, Configuration, GuestSettings } from "./types.ts";
 import { isOn } from "./widgets/scope.ts";
 
 /** The configuration of a guest. What someone is typing is never replaced. */
@@ -24,13 +25,15 @@ export function configSection(store: Store, path: string): Section {
   let read = "";
   let present: Row | null = null;
   let known: Configuration | null = null;
+  let authority: Authority | null = null;
 
   /** Disks and cards have no fields here, so they always follow the server. */
   const showHardware = (row: Row) => {
     if (!known) return;
     const job = lastJob(store, row.node.node.id, row.guest.status.vmid);
     const busy = job !== undefined && job.step !== "done";
-    drawHardware(diskList(row, known, path, busy), cardList(row, known, path, busy, accept), deviceList(row, known, path, busy, accept));
+    drawHardware(diskList(row, known, path, busy), cardList(row, known, path, busy, accept), deviceList(row, known, path, busy, accept),
+      authority && known.hardware && !row.guest.status.template && trustPart(row.node.node.id, row.guest.status.vmid, known.system, authority));
   };
   const accept = (found: Configuration) => {
     known = found;
@@ -60,6 +63,12 @@ export function configSection(store: Store, path: string): Section {
     }
     if (present) editor?.allow(present);
   };
+
+  // Without it the rest of the page is the same.
+  call<Authority | null>("GET", "/settings/authority").then((found) => {
+    authority = found;
+    if (present) showHardware(present);
+  }, () => {});
 
   return {
     element,

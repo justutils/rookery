@@ -458,3 +458,4 @@ main > .notice { margin-bottom: 1rem; }
 .hardware li { align-items: center; }
 .hardware li > div { min-width: 0; overflow-wrap: anywhere; }
 
+.config details.help { margin-top: 1rem; }

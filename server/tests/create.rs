@@ -137,7 +137,12 @@ async fn wrong_values_name_the_field() {
         new[field] = value;
         let (status, body) = admin.send(Method::POST, &path, new).await;
         assert_eq!(body["error"]["code"], code);
-        assert_eq!(status, if code == "id_taken" { 409 } else { 422 });
+        let expected = match code {
+            "id_taken" => 409,
+            "root_password_needed" => 403,
+            _ => 422,
+        };
+        assert_eq!(status, expected);
     }
     assert_eq!(posts(&fake), 0);
 }

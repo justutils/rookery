@@ -26,6 +26,8 @@ pub struct Configuration {
     sockets: Option<u32>,
     disks: Vec<DiskView>,
     networks: Vec<Card>,
+    /// The kind of system, for example `debian`.
+    system: Option<String>,
     /// Only for containers.
     hardware: Option<Hardware>,
 }
@@ -248,6 +250,7 @@ async fn read(client: &PveClient, node: &str, guest: GuestId) -> Result<Configur
         settings: guest_settings::settings(guest, &config),
         sockets: guest_settings::sockets(guest, &config),
         disks: guest_disks::disks(&config),
+        system: config.values.get("ostype").cloned(),
         networks: guest_networks::cards(guest.kind, &config),
         hardware: (guest.kind == GuestKind::Container).then(|| guest_devices::hardware(&config)),
         pending,

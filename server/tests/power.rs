@@ -249,8 +249,16 @@ async fn a_closed_page_does_not_lose_the_shutdown() {
     let request = admin
         .request(Method::POST, &format!("/api/nodes/{id}/shutdown"))
         .send();
-    let answer = tokio::time::timeout(Duration::from_millis(100), request).await;
-    assert!(answer.is_err(), "the page left before the answer");
+    // On a busy computer the request can take a while to get there.
+    let arrived = async {
+        while !fake.requests().iter().any(|one| one.method == "POST") {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        _ = request => panic!("the page left before the answer"),
+        () = arrived => {}
+    }
 
     admin.wait_for(id, |entry| state(entry) == "stopping").await;
 }
