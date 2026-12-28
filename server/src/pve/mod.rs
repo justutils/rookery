@@ -14,6 +14,7 @@ pub use client::{
 pub use console::{Console, FRAME, NodeSocket, Screen};
 pub use fingerprint::read_fingerprint;
 pub use journal::{LogPage, LogQuery};
+pub(crate) use types::into_config;
 pub use types::{
     Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Interface, Level, LogEntry, NodeStatus,
     Outcome, Package, Permissions, Range, Sample, Snapshot, Storage, Task, TaskState, Version,

@@ -704,3 +704,50 @@ async fn node_shuts_down_with_sys_powermgmt() {
         .wait_for(id, |entry| entry["view"]["state"] == "stopping")
         .await;
 }
+
+/// The list is some seconds old, so the node is asked who has the ID now.
+#[tokio::test]
+async fn permission_for_a_guest_is_checked_with_the_node() {
+    support::POLL.with(|poll| poll.set(Duration::from_secs(3600)));
+    let start = format!("{CT}/status/start");
+    for (name, mac) in [("another", "88"), ("guest-102", "88")] {
+        let (server, fake) = (TestServer::start().await, FakePve::start().await);
+        guests(&fake, "stopped");
+        let config = |name: &str, mac: &str| json!({ "hostname": name, "digest": "d", "net0": format!("name=eth0,hwaddr=02:00:00:00:00:{mac},ip=dhcp") });
+        let path = format!("{REAL_CT}/config");
+        fake.respond("GET", &path, 200, config("guest-102", "77"));
+        let admin = server.set_up().await;
+        let id = add(&server, &admin, &fake, json!({})).await;
+        assert_eq!(
+            admin.get(&format!("/api/nodes/{id}/guests/102")).await.0,
+            200
+        );
+        let grants = json!([{ "node_id": id, "vmid": 102,
+            "privileges": ["VM.Audit", "VM.PowerMgmt", "VM.Config.Options"] }]);
+        let client = Client::with(&server, &admin, "one", grants).await;
+        assert_eq!(client.get(&format!("{CT}/config")).await.status, 200);
+
+        fake.respond("GET", &path, 200, config(name, mac));
+        accept(
+            &fake,
+            "POST",
+            &format!("{REAL_CT}/status/start"),
+            "vzstart",
+            102,
+        );
+        let refused = [
+            client.post(&start, &[]).await,
+            client
+                .send(Method::PUT, &format!("{CT}/config"), &[("onboot", "1")])
+                .await,
+            client.get(&format!("{CT}/config")).await,
+        ];
+        for reply in refused {
+            assert_eq!(reply.status, 403, "{name}: {}", reply.body);
+        }
+        assert!(sent(&fake).is_empty());
+        // Who may do it on the whole node still can.
+        let all = with(&server, &admin, &["VM.PowerMgmt"]).await;
+        assert_eq!(all.post(&start, &[]).await.status, 200);
+    }
+}

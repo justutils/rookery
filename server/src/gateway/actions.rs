@@ -54,7 +54,11 @@ impl Ask<'_> {
         if self.is_off(node) {
             return Err(Answer::error(595, "No route to host"));
         }
-        let _ = self.state.poller.read_guests(node.id).await;
+        if let Err(error) = self.state.poller.read_guests(node.id).await {
+            // Without the list nobody knows what this action would cross.
+            tracing::warn!("server {}: cannot read its guests: {error}", node.id);
+            return Err(Answer::error(595, "Connection timed out"));
+        }
         let known = self.state.guests.get(node.id, guest.vmid);
         if !known.is_ok_and(|known| known.status.kind == guest.kind) {
             // The node knows better, and says so.

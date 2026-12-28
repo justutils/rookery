@@ -264,7 +264,7 @@ async fn lost_privilege_keeps_the_choices() {
 async fn addresses_are_read_two_at_a_time() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let admin = server.set_up().await;
-    let slow = Duration::from_millis(300);
+    let slow = Duration::from_secs(5);
     let ids = 201..=206;
     let list: Vec<_> = ids
         .clone()
@@ -279,10 +279,21 @@ async fn addresses_are_read_two_at_a_time() {
     fake.respond("GET", "/nodes/node-a/qemu", 200, json!([]));
     let id = add(&admin, &fake).await;
     wait(&server, id, 201, Value::is_object).await;
+    let asked = || {
+        let asked = fake.requests().into_iter();
+        asked
+            .filter(|one| one.path.ends_with("/interfaces"))
+            .count()
+    };
+    for _ in 0..300 {
+        if asked() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // No third one comes while these two wait.
     tokio::time::sleep(Duration::from_millis(150)).await;
-    let asked = fake.requests();
-    let asked = asked.iter().filter(|one| one.path.ends_with("/interfaces"));
-    assert_eq!(asked.count(), 2);
+    assert_eq!(asked(), 2);
 }
 
 #[tokio::test]

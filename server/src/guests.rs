@@ -126,6 +126,26 @@ pub fn is_same_guest(
     old_kind == kind && (old_name == name || macs.any(|mac| known(&mac)))
 }
 
+/// When Proxmox made the guest. Old ones do not say it.
+pub fn born(config: &GuestConfig) -> Option<String> {
+    let meta = config.values.get("meta")?.split(',');
+    let mut meta = meta.filter_map(|part| part.split_once('='));
+    let found = meta.find(|(name, _)| *name == "ctime");
+    found.map(|(_, time)| time.to_owned())
+}
+
+/// Whether a guest with the same ID took the place of the known one, even with its name.
+/// Without the time of its birth, the network cards tell.
+pub fn is_replaced(old_born: Option<&str>, old: &[Network], config: &GuestConfig) -> bool {
+    if old_born.is_some() {
+        return old_born != born(config).as_deref();
+    }
+    let old = old.iter().filter(|network| !network.inside);
+    let old: Vec<_> = old.filter_map(|network| network.mac.as_ref()).collect();
+    let new = configured(config).into_iter().filter_map(|card| card.mac);
+    !old.is_empty() && !new.into_iter().any(|mac| old.contains(&&mac))
+}
+
 /// Joins what the configuration says with what was seen from inside. `live` is missing when
 /// nobody could look: what was seen before then stays, with its time.
 pub fn networks(

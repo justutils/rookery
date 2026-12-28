@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::auth::confirm_password;
 use super::{Admin, ApiError, Body, nodes};
 use crate::AppState;
-use crate::gateway::{Grant, Place, Privilege, is_token_name};
+use crate::gateway::{Grant, Place, Privilege, Token, is_token_name};
 
 #[derive(Deserialize)]
 pub struct TokenInput {
@@ -27,6 +27,9 @@ struct GrantInput {
     node_id: Option<i64>,
     vmid: Option<u32>,
     privileges: Vec<String>,
+    /// It was there before, so it is for the guest that it was for.
+    #[serde(default)]
+    kept: bool,
 }
 
 pub async fn list(_: Admin, State(state): State<AppState>) -> Json<Value> {
@@ -58,7 +61,7 @@ pub async fn create(
             "Start with a letter, then use letters, digits, dots, hyphens and underscores",
         ));
     }
-    let grants = read(&state, &input).await?;
+    let grants = read(&state, &input, None).await?;
     confirm_password(&state, client, input.password).await?;
     let now = state.clock.now();
     let created = state
@@ -78,7 +81,9 @@ pub async fn update(
     Path(id): Path<i64>,
     Body(input): Body<TokenInput>,
 ) -> Result<Json<Value>, ApiError> {
-    let grants = read(&state, &input).await?;
+    let tokens = state.tokens.list();
+    let old = tokens.iter().find(|token| token.id == id);
+    let grants = read(&state, &input, old).await?;
     confirm_password(&state, client, input.password).await?;
     let token = state.tokens.update(id, input.expires_at, grants).await?;
     tracing::info!("API token {} changed", token.full_name());
@@ -96,7 +101,11 @@ pub async fn revoke(
 }
 
 /// The permissions of a request, if all of them can be given.
-async fn read(state: &AppState, input: &TokenInput) -> Result<Vec<Grant>, ApiError> {
+async fn read(
+    state: &AppState,
+    input: &TokenInput,
+    old: Option<&Token>,
+) -> Result<Vec<Grant>, ApiError> {
     if input.expires_at.is_some_and(|end| end <= state.clock.now()) {
         return Err(refused("invalid_expiry", "Choose a day in the future"));
     }
@@ -126,6 +135,15 @@ async fn read(state: &AppState, input: &TokenInput) -> Result<Vec<Grant>, ApiErr
                     ));
                 }
                 let guest = state.guests.identity(node_id, vmid);
+                let guest = guest.filter(|identity| {
+                    let mut before = old.iter().flat_map(|token| &token.grants);
+                    let place = Place::Guest {
+                        node_id,
+                        vmid,
+                        identity: *identity,
+                    };
+                    !grant.kept || before.any(|grant| grant.place == place)
+                });
                 let identity = guest.ok_or(crate::guest_store::GuestNotFound)?;
                 Place::Guest {
                     node_id,

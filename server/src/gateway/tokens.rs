@@ -116,6 +116,14 @@ impl Token {
             .any(|grant| grant.privileges.contains(&privilege) && grant.holds(target, guests))
     }
 
+    /// Whether a permission is for this guest alone.
+    pub fn names(&self, node: i64, guest: u32) -> bool {
+        self.grants.iter().any(|grant| {
+            matches!(grant.place, Place::Guest { node_id, vmid, .. }
+                if (node_id, vmid) == (node, guest))
+        })
+    }
+
     /// The name that Proxmox would show.
     pub fn full_name(&self) -> String {
         format!("{OWNER}!{}", self.name)

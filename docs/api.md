@@ -15,7 +15,7 @@ The secret is shown once. Rookery keeps only its hash. To replace a secret, revo
 
 A request passes only if the token of Rookery allows it and the token of the node allows it too. The form says what the token of a node lacks.
 
-A permission for one guest ends when the guest is deleted. A new guest with the same ID does not get it. After a guest is restored under the same ID, check the token and give the permission again if it ended.
+A permission for one guest ends when the guest is deleted. A new guest with the same ID does not get it, even with the same name: before each call, Rookery asks the node when the guest was made. Older containers do not say it, and for them the network cards tell. So the permission also ends when you restore a guest from a backup, or when you replace all the network cards of an older container. Then edit the token and give it again.
 
 ## Call it
 
@@ -150,7 +150,10 @@ An address there, such as `"192.0.2.5:8006"`, moves it.
 ## Limits
 
 - No Proxmox logins and tickets, consoles, uploads, backups, or creating and deleting guests. Their privileges are in the form, closed.
-- Wrong tokens slow down the address that sends them.
+- Every wrong token waits before its answer, so guessing is slow.
+- The text of a task log is the one of the node, with its own IDs and names.
+- A token without `Sys.Audit` sees only the tasks among its last actions.
+- Rookery passes tags as they are. Give its token on the nodes only the privileges of the [installation guide](installation.md#4-create-a-token-on-each-node): with `Sys.Modify` there, a program could also set the tags that Proxmox reserves.
 - A program that asks for more than these calls may work in part. If you use one, compare the calls that it makes with this page.
 
 To compare the answers of Rookery with those of your node, see [Check the API](../scripts/README.md#check-the-api).

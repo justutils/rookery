@@ -347,3 +347,70 @@ async fn permission_for_a_guest_survives_a_restart() {
     let token = check(&server, &header).await.unwrap();
     assert!(may(&server, &token, "VM.PowerMgmt", Target::Guest(id, 102)));
 }
+
+/// A script can delete a guest and make it again between two lists.
+#[tokio::test]
+async fn permission_ends_when_only_the_cards_or_the_birth_differ() {
+    let old = "02:00:00:00:00:77";
+    let new = "02:00:00:00:00:88";
+    let born = |mac: &str, time: Option<u32>| {
+        let mut config = config("web", mac);
+        if let Some(time) = time {
+            config["meta"] = json!(format!("creation-pve=9.1,ctime={time}"));
+        }
+        config
+    };
+    for (before, after, ends) in [
+        (born(old, None), born(new, None), true),
+        (born(old, Some(1)), born(old, Some(2)), true),
+        // A new card in the same guest.
+        (born(old, Some(1)), born(new, Some(1)), false),
+    ] {
+        let (server, fake) = (TestServer::start().await, FakePve::start().await);
+        let admin = server.set_up().await;
+        let path = format!("{LXC}/102/config");
+        fake.respond("GET", LXC, 200, container("web"));
+        fake.respond("GET", &path, 200, before.clone());
+        let id = add(&server, &admin, &fake).await;
+        let page = format!("/api/nodes/{id}/guests/102");
+        assert_eq!(admin.get(&page).await.0, 200);
+        let grants = json!([{ "node_id": id, "vmid": 102, "privileges": ["VM.PowerMgmt"] }]);
+        let (_, header) = created(&admin, "one", grants).await;
+        let token = check(&server, &header).await.unwrap();
+        let allowed = || may(&server, &token, "VM.PowerMgmt", Target::Guest(id, 102));
+        assert!(allowed());
+        let choice = json!({ "mode": "always", "labels": [] });
+        let (status, _) = admin.send(Method::PUT, &page, choice).await;
+        assert_eq!(status, 200);
+        fake.respond("GET", &path, 200, after.clone());
+        // Opening the page reads the configuration.
+        let (_, guest) = admin.get(&page).await;
+        assert_eq!(allowed(), !ends, "{before} {after}");
+        // What the administrator chose for this name is not lost.
+        assert_eq!(guest["mode"], "always");
+    }
+}
+
+#[tokio::test]
+async fn saving_a_token_does_not_give_an_old_permission_to_a_new_guest() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    fake.respond("GET", LXC, 200, container("web"));
+    let id = add(&server, &admin, &fake).await;
+    let grants = |kept: bool| json!([{ "node_id": id, "vmid": 102, "privileges": ["VM.Audit"], "kept": kept }]);
+    let (token, _) = created(&admin, "one", grants(false)).await;
+    let path = format!("/api/tokens/{}", token);
+    let save = |kept| admin.send(Method::PUT, &path, input("one", grants(kept)));
+    assert_eq!(save(true).await.0, 200);
+    fake.respond("GET", LXC, 200, json!([]));
+    wait(|| server.state.guests.get(id, 102).is_err()).await;
+    fake.respond("GET", LXC, 200, container("web"));
+    wait(|| server.state.guests.get(id, 102).is_ok()).await;
+    // The page was open since before.
+    let (status, body) = save(true).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (404, &json!("guest_not_found"))
+    );
+    assert_eq!(save(false).await.0, 200);
+}

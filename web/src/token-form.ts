@@ -8,7 +8,10 @@ import type { Store } from "./store.ts";
 import { FIRST_PRIVILEGES, fitsGuest, grouped, lacking, placeOf, readPlace } from "./token-rules.ts";
 import type { ApiGrant, ApiPrivilege, ApiToken } from "./types.ts";
 
-type Grant = Pick<ApiGrant, "node_id" | "vmid" | "privileges">;
+interface Grant extends Pick<ApiGrant, "node_id" | "vmid" | "privileges"> {
+  /** It was there before, for this very place. */
+  kept?: boolean;
+}
 
 interface Editor {
   element: HTMLElement;
@@ -55,7 +58,7 @@ export function tokenDialog(store: Store, privileges: ApiPrivilege[], token: Api
     );
     // One for a guest that is gone would now go to the guest that has its ID.
     const kept = token?.grants.filter(({ ended }) => !ended);
-    for (const grant of kept ?? [{ node_id: null, vmid: null, privileges: FIRST_PRIVILEGES }]) add(grant);
+    for (const grant of kept ?? [{ node_id: null, vmid: null, privileges: FIRST_PRIVILEGES }]) add({ ...grant, kept: kept !== undefined });
     if (editors.size === 0) add({ node_id: null, vmid: null, privileges: [] });
 
     const { form } = taskForm(
@@ -110,6 +113,7 @@ function grantEditor(store: Store, privileges: ApiPrivilege[], grant: Grant, cha
     );
   }
   place.value = placeOf(grant);
+  let moved = false;
   const boxes = new Map<string, HTMLInputElement>();
   const box = ({ name, open }: ApiPrivilege) => {
     const input = h("input", { type: "checkbox", value: name, disabled: !open, checked: open && grant.privileges.includes(name), onchange: changed });
@@ -132,6 +136,7 @@ function grantEditor(store: Store, privileges: ApiPrivilege[], grant: Grant, cha
     }
   };
   place.addEventListener("change", () => {
+    moved = true;
     show();
     changed();
   });
@@ -150,6 +155,7 @@ function grantEditor(store: Store, privileges: ApiPrivilege[], grant: Grant, cha
     element,
     read: () => ({
       ...readPlace(place.value),
+      kept: grant.kept === true && !moved,
       privileges: [...boxes].filter(([, input]) => input.checked).map(([name]) => name),
     }),
   };

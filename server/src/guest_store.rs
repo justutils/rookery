@@ -13,9 +13,9 @@ use crate::db::Db;
 use crate::guest_settings::listed_name;
 use crate::guests::{
     AddressProblem, GuestMode, GuestView, Label, Link, Network, NodeGuests, READINGS_BEFORE_ALARM,
-    is_same_guest, networks, next_state,
+    born, is_replaced, is_same_guest, networks, next_state,
 };
-use crate::pve::{GuestConfig, GuestKind, GuestStatus, Interface};
+use crate::pve::{GuestConfig, GuestId, GuestKind, GuestStatus, Interface};
 use crate::secrets::random;
 
 /// Guests turn on one after the other after their node.
@@ -104,9 +104,27 @@ struct Last {
     status: GuestStatus,
     networks: Vec<Network>,
     address_problem: Option<AddressProblem>,
+    /// When Proxmox made it, if it says so.
+    #[serde(default)]
+    born: Option<String>,
 }
 
 impl Entry {
+    /// Permissions end when another guest took the place of this one. What the
+    /// administrator chose stays, because a restored guest is one of these too.
+    fn recognise(&mut self, config: &GuestConfig) {
+        let last = &mut self.last;
+        if is_replaced(last.born.as_deref(), &last.networks, config) {
+            self.choices.identity = new_identity();
+            last.networks = networks(config, None, &[], last.at);
+            self.next_addresses = None;
+            self.unsaved = true;
+        }
+        let born = born(config);
+        self.unsaved |= last.born != born;
+        last.born = born;
+    }
+
     fn new(status: GuestStatus, at: i64) -> Entry {
         Entry {
             choices: Choices::default(),
@@ -117,6 +135,7 @@ impl Entry {
                 status,
                 networks: Vec::new(),
                 address_problem: None,
+                born: None,
             },
             stopped_readings: 0,
             next_addresses: None,
@@ -426,6 +445,9 @@ impl Guests {
                     entry.last.known_as = status.name.clone();
                     entry.unsaved = true;
                 }
+                if let Some(config) = config {
+                    entry.recognise(config);
+                }
                 entry.update(status, now, book.settled && counts);
             }
             book.at = Some(now);
@@ -447,6 +469,26 @@ impl Guests {
             }
         }
         due
+    }
+
+    /// Compares the guest with its configuration of this moment, before a permission that is
+    /// for it alone is used. The list can be some seconds old.
+    pub(crate) fn confirm(&self, node_id: i64, guest: GuestId, config: &GuestConfig) {
+        self.change(node_id, |book| {
+            let Some(entry) = book.entries.get_mut(&guest.vmid) else {
+                return;
+            };
+            let last = &entry.last;
+            let old = (last.status.kind, last.known_as.as_str(), &*last.networks);
+            let name = listed_name(guest, config);
+            if is_same_guest(old, (guest.kind, &name, config)) {
+                entry.recognise(config);
+            } else {
+                // The next list makes room for the new one.
+                entry.choices.identity = new_identity();
+                entry.unsaved = true;
+            }
+        });
     }
 
     /// `live` is what was seen from inside the guest, or why nobody could look.
@@ -471,6 +513,7 @@ impl Guests {
             if !is_same_guest(old, (guest.kind, &name, config)) {
                 return;
             }
+            entry.recognise(config);
             let problem = live.as_ref().err().copied();
             let problem = problem.unwrap_or(AddressProblem::NeverSeen);
             let live = live.ok();

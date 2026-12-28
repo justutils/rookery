@@ -29,7 +29,9 @@ use tokio::sync::Semaphore;
 
 use crate::AppState;
 use crate::nodes::Node;
-use crate::pve::{GuestId, GuestKind, PveClient, Raw, RawError, is_snapshot_name};
+use crate::pve::{
+    GuestId, GuestKind, PveClient, Raw, RawError, guest_path, into_config, is_snapshot_name,
+};
 use crate::state::View;
 use answer::Answer;
 use calls::Work;
@@ -410,10 +412,36 @@ impl<'a> Ask<'a> {
         self.token.may(privilege, target, &self.state.guests)
     }
 
+    /// Asks the node who has the ID now, when a permission is for that guest alone. Another
+    /// guest can have taken it since the last list.
+    async fn confirm(&self, node: &Node, guest: GuestId) -> Result<(), Answer> {
+        if !self.token.names(node.id, guest.vmid) {
+            return Ok(());
+        }
+        let path = format!("{}/config", guest_path(&node.pve_node, guest));
+        let current = [("current".to_owned(), "1".to_owned())];
+        let mut body = self.send(node, &Method::GET, &path, &current).await?;
+        let options = serde_json::from_value(body["data"].take());
+        let options = options.map_err(|_| Answer::error(500, "internal error\n"))?;
+        let config = into_config(options);
+        self.state.guests.confirm(node.id, guest, &config);
+        let needed = self.call.need.privileges();
+        let target = Target::Guest(node.id, guest.vmid);
+        if needed.is_empty() || needed.iter().any(|one| self.may(*one, target)) {
+            return Ok(());
+        }
+        let id = ids::to_api(node.api_prefix, guest.vmid).unwrap_or_default();
+        let names: Vec<_> = needed.iter().map(|one| one.name()).collect();
+        Err(Answer::forbidden(&format!("/vms/{id}"), &names.join("|")))
+    }
+
     async fn answer(self) -> Result<Answer, Answer> {
         let Some(node) = &self.node else {
             return self.of_cluster().await;
         };
+        if let Some(guest) = self.guest {
+            self.confirm(node, guest).await?;
+        }
         let here = Target::Node(node.id);
         match self.call.work {
             Work::Pass => Ok(Answer::body(self.pass(node, &self.params).await?)),

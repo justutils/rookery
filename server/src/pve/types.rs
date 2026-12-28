@@ -411,7 +411,7 @@ pub(crate) fn split_tags(text: &str) -> Vec<String> {
 }
 
 /// The options can be numbers or text. Rookery only reads them and sends them back as text.
-pub(super) fn into_config(options: BTreeMap<String, Value>) -> GuestConfig {
+pub(crate) fn into_config(options: BTreeMap<String, Value>) -> GuestConfig {
     let mut values: BTreeMap<_, _> = options
         .into_iter()
         .filter_map(|(name, value)| match value {
