@@ -3,16 +3,21 @@
 //! A request goes through these steps: the token, the call, the node and the guest that
 //! the address names, the permission, the parameters, and at last the node itself.
 
+mod actions;
 mod answer;
 mod calls;
 mod cluster;
 pub mod ids;
 mod privileges;
+mod record;
 mod tokens;
 
 pub use calls::{CALLS, Call, Need};
 pub use privileges::Privilege;
+pub use record::{Entry, Record};
 pub use tokens::{Grant, Place, Target, Token, TokenError, Tokens, is_token_name};
+
+use std::collections::HashSet;
 
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
@@ -24,13 +29,18 @@ use tokio::sync::Semaphore;
 
 use crate::AppState;
 use crate::nodes::Node;
-use crate::pve::{GuestId, GuestKind, PveClient, RawError, is_snapshot_name};
+use crate::pve::{GuestId, GuestKind, PveClient, Raw, RawError, is_snapshot_name};
 use crate::state::View;
 use answer::Answer;
 use calls::Work;
 use ids::Map;
 
 const BASE: &str = "/api2";
+/// Of what the record keeps of a request.
+const LONGEST_NAME: usize = 64;
+const MOST_NAMES: usize = 40;
+/// Among which the ones of a token are looked for.
+const MOST_TASKS: usize = 5000;
 const LONGEST_BODY: usize = 64 * 1024;
 const NOT_IN_SCHEMA: &str =
     "property is not defined in schema and the schema does not allow additional properties";
@@ -51,6 +61,9 @@ struct Ask<'a> {
     guest: Option<GuestId>,
     /// The name in the address of the node, with what is after it.
     path: String,
+    /// The real one of the task in the address.
+    upid: Option<String>,
+    snapshot: Option<String>,
     params: Params,
 }
 
@@ -80,12 +93,85 @@ async fn respond(state: &AppState, request: Request) -> Result<Answer, Answer> {
     })?;
     let body = to_bytes(body, LONGEST_BODY).await;
     let body = body.map_err(|_| Answer::bare(413, "Request Entity Too Large"))?;
-    let params = read_params(&parts, &body, &places)?;
-
     let nodes = state.nodes.list().await;
     let map = Map::new(nodes.map_err(|error| Answer::internal(&error))?);
-    let ask = Ask::new(state, token, map, call, places, params)?;
-    ask.answer().await
+    let params = read_params(&parts, &body, &places);
+    if call.method == Method::GET {
+        let ask = Ask::new(state, token, map, call, places, params?)?;
+        return ask.answer().await;
+    }
+    // It goes on when the client closes, so every change has its trace.
+    let state = state.clone();
+    let change = tokio::spawn(async move {
+        let mut entry = trace(&state, &token, &map, call, &places, params.as_ref().ok());
+        let ask =
+            params.and_then(|params| Ask::new(&state, token, map.clone(), call, places, params));
+        let answer = match ask {
+            Ok(ask) => ask.answer().await,
+            Err(answer) => Err(answer),
+        };
+        let (Ok(shown) | Err(shown)) = &answer;
+        let (message, data) = shown.outcome();
+        entry.status = shown.status;
+        entry.message = message.to_owned();
+        let upid = data.and_then(|upid| map.upid_to_real(upid));
+        entry.upid = upid.map(|(_, upid)| upid);
+        tracing::info!(
+            "API token {}: {} {}: {}",
+            entry.token,
+            entry.method,
+            entry.call,
+            entry.status
+        );
+        if let Err(error) = state.record.add(entry).await {
+            tracing::error!("cannot record an action of the API: {error:#}");
+        }
+        answer
+    });
+    change
+        .await
+        .unwrap_or_else(|error| Err(Answer::internal(&error.into())))
+}
+
+/// What is known of a change before it happens.
+fn trace(
+    state: &AppState,
+    token: &Token,
+    map: &Map,
+    call: &Call,
+    places: &[(&str, String)],
+    params: Option<&Params>,
+) -> record::Entry {
+    let place = |wanted: &str| {
+        let found = places.iter().find(|(name, _)| *name == wanted);
+        found.map(|(_, value)| value.as_str()).unwrap_or_default()
+    };
+    let node = map.node(place("node"));
+    let vmid = node.and_then(|node| ids::to_real(node.api_prefix, place("vmid")));
+    let guest = node.zip(vmid);
+    let guest = guest.and_then(|(node, vmid)| state.guests.get(node.id, vmid).ok());
+    let mut options: Vec<_> = params
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| name.chars().take(LONGEST_NAME).collect())
+        .take(MOST_NAMES)
+        .collect();
+    options.dedup();
+    record::Entry {
+        time: state.clock.now(),
+        token_id: token.id,
+        token: token.name.clone(),
+        method: call.method.to_string(),
+        call: call.path.to_owned(),
+        node: place("node").chars().take(LONGEST_NAME).collect(),
+        node_id: node.map(|node| node.id),
+        vmid,
+        guest: guest.map(|guest| guest.status.name).unwrap_or_default(),
+        options,
+        status: 0,
+        message: String::new(),
+        upid: None,
+    }
 }
 
 /// The token of the request. Without a good one, the answer comes late.
@@ -256,7 +342,7 @@ impl<'a> Ask<'a> {
         let mut errors = Object::new();
         for (name, _) in &params {
             if !call.params.contains(&name.as_str()) {
-                errors.insert(name.clone(), json!(NOT_IN_SCHEMA));
+                actions::not_served(&mut errors, name);
             }
         }
         if !id.is_empty() {
@@ -279,12 +365,12 @@ impl<'a> Ask<'a> {
             );
         }
         let mut path = String::new();
+        let mut real_upid = None;
         if let Some(node) = &node {
             let upid = place("upid").map(|upid| map.upid_to_real(upid));
-            let upid = match upid {
-                Some(Some((id, upid))) if id == node.id => crate::pve::task_path(&upid).ok(),
-                _ => None,
-            };
+            real_upid = upid.flatten().filter(|(id, _)| *id == node.id);
+            let upid = real_upid.as_ref();
+            let upid = upid.and_then(|(_, upid)| crate::pve::task_path(upid).ok());
             if place("upid").is_some() && upid.is_none() {
                 errors.insert("upid".into(), json!("no such task"));
             }
@@ -305,6 +391,7 @@ impl<'a> Ask<'a> {
         if !id.is_empty() && guest.is_none() {
             return Err(Answer::no_guest(node_name, kind_name, id));
         }
+        let snapshot = place("snapname").map(str::to_owned);
         Ok(Ask {
             state,
             token,
@@ -313,6 +400,8 @@ impl<'a> Ask<'a> {
             node,
             guest,
             path,
+            upid: real_upid.map(|(_, upid)| upid),
+            snapshot,
             params,
         })
     }
@@ -351,7 +440,11 @@ impl<'a> Ask<'a> {
             }
             Work::Tasks => self.tasks(node).await,
             Work::Task => {
-                if !self.may(Privilege::SysAudit, here) {
+                let own = async || {
+                    let own = self.own_tasks(node).await?;
+                    Ok(self.upid.as_ref().is_some_and(|upid| own.contains(upid)))
+                };
+                if !self.may(Privilege::SysAudit, here) && !own().await? {
                     let path = format!("/nodes/{}", node.name_in_api());
                     return Err(Answer::forbidden(&path, "Sys.Audit"));
                 }
@@ -359,15 +452,51 @@ impl<'a> Ask<'a> {
                 self.translate(node, &mut body["data"]);
                 Ok(Answer::body(body))
             }
-            _ => self.of_cluster().await,
+            Work::Power(_)
+            | Work::CreateSnapshot
+            | Work::RollBack
+            | Work::DeleteSnapshot
+            | Work::Config
+            | Work::NodeCommand => self.act(node).await,
+            Work::Version
+            | Work::Nodes
+            | Work::Resources
+            | Work::ClusterStatus
+            | Work::Permissions => self.of_cluster().await,
         }
     }
 
+    /// The tasks that this token started.
+    async fn own_tasks(&self, node: &Node) -> Result<HashSet<String>, Answer> {
+        let own = self.state.record.tasks(self.token.id, node.id).await;
+        own.map_err(|error| Answer::internal(&error))
+    }
+
     async fn tasks(&self, node: &Node) -> Result<Answer, Answer> {
-        if !self.may(Privilege::SysAudit, Target::Node(node.id)) {
-            return Ok(Answer::data(json!([])));
-        }
         let mut params = self.params.clone();
+        let all = self.may(Privilege::SysAudit, Target::Node(node.id));
+        let own = if all {
+            HashSet::new()
+        } else {
+            self.own_tasks(node).await?
+        };
+        if !all && own.is_empty() {
+            return Ok(Answer::body(json!({ "data": [], "total": 0 })));
+        }
+        // The node counts the tasks of everyone, so the choice of the page is made here.
+        let page = |name: &str, usual: usize| {
+            let found = self.params.iter().find(|(one, _)| one == name);
+            found.map_or(Some(usual), |(_, value)| value.parse().ok())
+        };
+        let page = if all {
+            None
+        } else {
+            page("start", 0).zip(page("limit", 50))
+        };
+        if page.is_some() {
+            params.retain(|(name, _)| name != "start" && name != "limit");
+            params.push(("limit".into(), MOST_TASKS.to_string()));
+        }
         if let Some((_, id)) = params.iter_mut().find(|(name, _)| name == "vmid") {
             // The guests of the other nodes have no tasks here.
             let Some(vmid) = ids::to_real(node.api_prefix, id) else {
@@ -378,8 +507,13 @@ impl<'a> Ask<'a> {
         let mut body = self.pass(node, &params).await?;
         self.keep(&mut body, |entry| {
             let upid = entry["upid"].as_str().unwrap_or_default();
-            self.map.upid_to_api(node, upid).is_some()
+            (all || own.contains(upid)) && self.map.upid_to_api(node, upid).is_some()
         });
+        if let Some(((start, limit), list)) = page.zip(body["data"].as_array_mut()) {
+            let total = list.len();
+            *list = list.drain(..).skip(start).take(limit).collect();
+            body["total"] = json!(total);
+        }
         self.translate_all(node, &mut body);
         Ok(Answer::body(body))
     }
@@ -401,6 +535,11 @@ impl<'a> Ask<'a> {
         }
         let client = self.client(node).await?;
         let raw = client.raw(method.clone(), path, params).await;
+        self.read(node, raw)
+    }
+
+    /// The body of a good answer, or the error as the client may see it.
+    fn read(&self, node: &Node, raw: Result<Raw, RawError>) -> Result<Value, Answer> {
         let raw = raw.map_err(|RawError { status, message }| Answer::error(status, &message))?;
         if raw.status == 200 {
             return Ok(raw.body);

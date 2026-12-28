@@ -3,6 +3,7 @@
 use axum::http::Method;
 
 use super::Privilege;
+use crate::pve::{GuestCommand, GuestKind};
 use Privilege::*;
 
 pub struct Call {
@@ -57,6 +58,12 @@ pub(super) enum Work {
     Storages,
     Tasks,
     Task,
+    Power(GuestCommand),
+    CreateSnapshot,
+    RollBack,
+    DeleteSnapshot,
+    Config,
+    NodeCommand,
 }
 
 const fn get(path: &'static str, need: Need, params: &'static [&'static str], work: Work) -> Call {
@@ -69,6 +76,72 @@ const fn get(path: &'static str, need: Need, params: &'static [&'static str], wo
     }
 }
 
+/// A call that changes something.
+const fn change(
+    method: Method,
+    path: &'static str,
+    need: Need,
+    params: &'static [&'static str],
+    work: Work,
+) -> Call {
+    Call {
+        method,
+        path,
+        need,
+        params,
+        work,
+    }
+}
+
+const fn power(path: &'static str, params: &'static [&'static str], command: GuestCommand) -> Call {
+    change(Method::POST, path, POWER, params, Work::Power(command))
+}
+
+const POWER: Need = Need::Guest(&[VmPowerMgmt]);
+const SNAPSHOT: Need = Need::Guest(&[VmSnapshot]);
+const ROLL_BACK: Need = Need::Guest(&[VmSnapshot, VmSnapshotRollback]);
+/// One of these opens the call. Then each option needs its own.
+const CONFIG_CT: Need = Need::Guest(&[
+    VmConfigDisk,
+    VmConfigCpu,
+    VmConfigMemory,
+    VmConfigNetwork,
+    VmConfigOptions,
+]);
+const CONFIG_VM: Need = Need::Guest(&[
+    VmConfigDisk,
+    VmConfigCdrom,
+    VmConfigCpu,
+    VmConfigMemory,
+    VmConfigNetwork,
+    VmConfigHWType,
+    VmConfigOptions,
+    VmConfigCloudinit,
+]);
+const OPTIONS_CT: &[&str] = &[
+    "cores",
+    "delete",
+    "description",
+    "digest",
+    "hostname",
+    "memory",
+    "onboot",
+    "revert",
+    "swap",
+    "tags",
+];
+const OPTIONS_VM: &[&str] = &[
+    "cores",
+    "delete",
+    "description",
+    "digest",
+    "memory",
+    "name",
+    "onboot",
+    "revert",
+    "sockets",
+    "tags",
+];
 const SEE_NODE: Need = Need::Node(&[SysAudit]);
 const SEE_GUEST: Need = Need::Guest(&[VmAudit]);
 
@@ -230,7 +303,128 @@ pub const CALLS: &[Call] = &[
         &[],
         Work::Pass,
     ),
+    change(
+        Method::POST,
+        "/nodes/{node}/status",
+        Need::Node(&[SysPowerMgmt]),
+        &["command"],
+        Work::NodeCommand,
+    ),
+    power(
+        "/nodes/{node}/lxc/{vmid}/status/start",
+        &["debug"],
+        GuestCommand::Start,
+    ),
+    power(
+        "/nodes/{node}/lxc/{vmid}/status/shutdown",
+        &["forceStop", "timeout"],
+        GuestCommand::Shutdown,
+    ),
+    power(
+        "/nodes/{node}/lxc/{vmid}/status/stop",
+        &["overrule-shutdown"],
+        GuestCommand::Stop,
+    ),
+    power(
+        "/nodes/{node}/lxc/{vmid}/status/reboot",
+        &["timeout"],
+        GuestCommand::Reboot,
+    ),
+    change(
+        Method::POST,
+        "/nodes/{node}/lxc/{vmid}/snapshot",
+        SNAPSHOT,
+        &["description", "snapname"],
+        Work::CreateSnapshot,
+    ),
+    change(
+        Method::DELETE,
+        "/nodes/{node}/lxc/{vmid}/snapshot/{snapname}",
+        SNAPSHOT,
+        &["force"],
+        Work::DeleteSnapshot,
+    ),
+    change(
+        Method::POST,
+        "/nodes/{node}/lxc/{vmid}/snapshot/{snapname}/rollback",
+        ROLL_BACK,
+        &["start"],
+        Work::RollBack,
+    ),
+    change(
+        Method::PUT,
+        "/nodes/{node}/lxc/{vmid}/config",
+        CONFIG_CT,
+        OPTIONS_CT,
+        Work::Config,
+    ),
+    power(
+        "/nodes/{node}/qemu/{vmid}/status/start",
+        &["timeout"],
+        GuestCommand::Start,
+    ),
+    power(
+        "/nodes/{node}/qemu/{vmid}/status/shutdown",
+        &["forceStop", "timeout"],
+        GuestCommand::Shutdown,
+    ),
+    power(
+        "/nodes/{node}/qemu/{vmid}/status/stop",
+        &["overrule-shutdown", "timeout"],
+        GuestCommand::Stop,
+    ),
+    power(
+        "/nodes/{node}/qemu/{vmid}/status/reboot",
+        &["timeout"],
+        GuestCommand::Reboot,
+    ),
+    change(
+        Method::POST,
+        "/nodes/{node}/qemu/{vmid}/snapshot",
+        SNAPSHOT,
+        &["description", "snapname", "vmstate"],
+        Work::CreateSnapshot,
+    ),
+    change(
+        Method::DELETE,
+        "/nodes/{node}/qemu/{vmid}/snapshot/{snapname}",
+        SNAPSHOT,
+        &["force"],
+        Work::DeleteSnapshot,
+    ),
+    change(
+        Method::POST,
+        "/nodes/{node}/qemu/{vmid}/snapshot/{snapname}/rollback",
+        ROLL_BACK,
+        &["start", "sync-time-on-resume"],
+        Work::RollBack,
+    ),
+    change(
+        Method::PUT,
+        "/nodes/{node}/qemu/{vmid}/config",
+        CONFIG_VM,
+        OPTIONS_VM,
+        Work::Config,
+    ),
+    change(
+        Method::POST,
+        "/nodes/{node}/qemu/{vmid}/config",
+        CONFIG_VM,
+        OPTIONS_VM,
+        Work::Config,
+    ),
 ];
+
+/// The privilege for one option of a guest. Those without one are not served.
+pub(super) fn option_privilege(kind: GuestKind, option: &str) -> Option<Privilege> {
+    Some(match (kind, option) {
+        (_, "cores") | (GuestKind::Vm, "sockets") => VmConfigCpu,
+        (_, "memory") | (GuestKind::Container, "swap") => VmConfigMemory,
+        (GuestKind::Container, "hostname") => VmConfigNetwork,
+        (GuestKind::Vm, "name") | (_, "description" | "onboot" | "tags") => VmConfigOptions,
+        _ => return None,
+    })
+}
 
 /// The call for an address, and what stands in its braces.
 pub(super) fn find(

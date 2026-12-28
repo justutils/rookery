@@ -36,6 +36,14 @@ pub async fn list(_: Admin, State(state): State<AppState>) -> Json<Value> {
     Json(json!({ "tokens": tokens, "privileges": privileges.as_slice() }))
 }
 
+/// What the tokens did, the latest first.
+pub async fn actions(
+    _: Admin,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<crate::gateway::Entry>>, ApiError> {
+    Ok(Json(state.record.list().await?))
+}
+
 pub async fn create(
     _: Admin,
     State(state): State<AppState>,

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::Result;
+use axum::http::Method;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -16,7 +17,8 @@ use crate::db::Db;
 use crate::guests::GuestView;
 use crate::power::{self, PowerError};
 use crate::pve::{
-    GuestCommand, GuestId, GuestKind, Outcome, PveClient, PveError, TaskState, is_snapshot_name,
+    GuestCommand, GuestId, GuestKind, NOT_CONNECTED, Outcome, PveClient, PveError, Raw, RawError,
+    TaskState, is_snapshot_name,
 };
 use crate::settings::NodeOff;
 use crate::state::View;
@@ -124,7 +126,7 @@ impl End {
 #[derive(Debug, thiserror::Error)]
 pub enum JobError {
     #[error("Another action on this guest is not finished")]
-    Busy,
+    Busy(Action),
     #[error("This guest is already running")]
     AlreadyRunning,
     #[error("This guest is not running")]
@@ -175,8 +177,9 @@ impl Jobs {
 
     /// Takes an ended job out of the list.
     pub async fn dismiss(&self, id: i64) -> Result<()> {
-        if self.get(id)?.step != Step::Done {
-            return Err(JobError::Busy.into());
+        let job = self.get(id)?;
+        if job.step != Step::Done {
+            return Err(JobError::Busy(job.action).into());
         }
         self.forget(vec![id]).await
     }
@@ -249,12 +252,12 @@ impl Jobs {
         let _accepting = self.accepting.lock().await;
         self.forget_old().await?;
         let vmid = guest.status.vmid;
-        let busy = lock(&self.jobs).values().any(|job| {
+        let busy = lock(&self.jobs).values().find_map(|job| {
             let same = job.node_id == node_id && job.vmid == vmid;
-            same && job.step != Step::Done && !may(job.action)
+            (same && job.step != Step::Done && !may(job.action)).then_some(job.action)
         });
-        if busy {
-            return Err(JobError::Busy.into());
+        if let Some(running) = busy {
+            return Err(JobError::Busy(running).into());
         }
         let mut job = Job {
             id: 0,
@@ -383,6 +386,13 @@ enum Request {
     },
 }
 
+/// The request of a client of the API, as it came.
+pub struct ApiRequest {
+    pub method: Method,
+    pub path: String,
+    pub params: Vec<(String, String)>,
+}
+
 pub enum SnapshotRequest {
     Create { description: String, memory: bool },
     RollBack,
@@ -445,6 +455,59 @@ pub async fn power(
     let job = job.await?;
     jobs.spawn(state, job.id, Some(Request::Power(command)));
     Ok(job)
+}
+
+/// Sends the request of a client of the API and gives back the answer of Proxmox. Its task is
+/// followed like the others.
+pub async fn pass(
+    state: &AppState,
+    node_id: i64,
+    vmid: u32,
+    action: Action,
+    detail: &str,
+    ApiRequest {
+        method,
+        path,
+        params,
+    }: ApiRequest,
+) -> Result<Result<Raw, RawError>> {
+    let guest = state.guests.get(node_id, vmid)?;
+    let client = state.nodes.client(node_id).await?;
+    let jobs = &state.jobs;
+    let may = |running| action == Action::Stop && running == Action::Shutdown;
+    let job = jobs.accept(node_id, &guest, action, detail, Step::Sending, may);
+    let id = job.await?.id;
+    let answer = client.raw(method, &path, &params).await;
+    let after = match &answer {
+        Ok(raw) if raw.status == 200 => match raw.body["data"].as_str() {
+            Some(upid) => {
+                let change = jobs.change(id, |job| {
+                    job.step = Step::Running;
+                    job.upid = Some(upid.to_owned());
+                });
+                let result = change.await;
+                jobs.spawn(state, id, None);
+                result
+            }
+            None => jobs.end(id, End(JobOutcome::Ok, None, String::new())).await,
+        },
+        // Proxmox may have got it.
+        Err(error) if error.status != NOT_CONNECTED => {
+            let end = End(
+                JobOutcome::Unknown,
+                Some(Reason::NoAnswer),
+                error.message.clone(),
+            );
+            jobs.end(id, end).await
+        }
+        // Nothing happened. The client knows why, and the pages have nothing to follow.
+        Ok(_) | Err(_) => jobs.forget(vec![id]).await,
+    };
+    if let Err(error) = after {
+        // The answer is what counts for the client.
+        tracing::error!("job {id}: {error:#}");
+    }
+    Ok(answer)
 }
 
 /// Makes, deletes or goes back to a snapshot.

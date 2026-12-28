@@ -83,7 +83,7 @@ pub async fn save_settings(
 impl From<&JobError> for ApiError {
     fn from(error: &JobError) -> ApiError {
         let (status, code) = match error {
-            JobError::Busy => (StatusCode::CONFLICT, "guest_busy"),
+            JobError::Busy(_) => (StatusCode::CONFLICT, "guest_busy"),
             JobError::AlreadyRunning => (StatusCode::CONFLICT, "already_running"),
             JobError::NotRunning => (StatusCode::CONFLICT, "not_running"),
             JobError::NodeOff => (StatusCode::CONFLICT, "node_off"),

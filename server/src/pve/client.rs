@@ -62,6 +62,9 @@ pub struct Raw {
     pub body: Value,
 }
 
+/// The status for a request that did not even leave.
+pub const NOT_CONNECTED: u16 = 595;
+
 /// There was no answer. `status` is the one that Proxmox uses for that.
 #[derive(Debug)]
 pub struct RawError {
@@ -474,21 +477,23 @@ impl PveClient {
         let query = method == Method::GET || method == Method::DELETE;
         let request = self.http.request(method, format!("{}{path}", self.base));
         let request = request.timeout(SLOW_TIMEOUT);
-        let request = if params.is_empty() {
-            request
-        } else if query {
-            request.query(params)
-        } else {
-            request.form(params)
+        let request = match query {
+            true if params.is_empty() => request,
+            true => request.query(params),
+            false => request.form(params),
         };
         let request = request.header(AUTHORIZATION, self.authorization.clone());
         // Proxmox uses the same two numbers for a node of the cluster that does not answer.
         let failed = |error: reqwest::Error| {
-            let status = if error.is_connect() { 595 } else { 596 };
+            let status = if error.is_connect() {
+                NOT_CONNECTED
+            } else {
+                596
+            };
             match self.pin.refused() {
                 Some(_) => RawError::new(596, "certificate verify failed"),
                 None if error.is_timeout() => RawError::new(status, "Connection timed out"),
-                None if status == 595 => RawError::new(status, "No route to host"),
+                None if status == NOT_CONNECTED => RawError::new(status, "No route to host"),
                 None => RawError::new(status, "Connection reset by peer"),
             }
         };
@@ -592,7 +597,7 @@ async fn read_data<T: DeserializeOwned>(path: &str, response: Response) -> Resul
     Ok(envelope.data)
 }
 
-pub(super) fn guest_path(node: &str, guest: GuestId) -> String {
+pub(crate) fn guest_path(node: &str, guest: GuestId) -> String {
     let kind = match guest.kind {
         GuestKind::Vm => "qemu",
         GuestKind::Container => "lxc",

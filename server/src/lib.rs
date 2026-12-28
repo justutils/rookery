@@ -39,7 +39,7 @@ use crate::config::Config;
 use crate::console::Consoles;
 use crate::dashboard::DashboardStore;
 use crate::db::Db;
-use crate::gateway::Tokens;
+use crate::gateway::{Record, Tokens};
 use crate::guest_store::Guests;
 use crate::jobs::Jobs;
 use crate::nodes::NodeStore;
@@ -63,6 +63,7 @@ pub struct AppState {
     pub settings: SettingsStore,
     pub consoles: Consoles,
     pub tokens: Tokens,
+    pub record: Record,
 }
 
 impl AppState {
@@ -111,6 +112,7 @@ impl AppState {
             jobs: Jobs::new(db.clone(), clock.clone()),
             settings: SettingsStore::new(db.clone()),
             consoles: Consoles::default(),
+            record: Record::new(db.clone()),
             tokens: Tokens::load(db.clone()).await?,
             clock,
             cache: Cache::default(),

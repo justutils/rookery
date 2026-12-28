@@ -64,6 +64,12 @@ impl Answer {
         self
     }
 
+    /// The text of an error, and what a good answer holds if it is a text.
+    pub fn outcome(&self) -> (&str, Option<&str>) {
+        let message = self.reason.as_deref().unwrap_or_default();
+        (message.trim_end(), self.body["data"].as_str())
+    }
+
     /// Proxmox reads the configuration of a guest from this file.
     pub fn no_guest(node: &str, kind: &str, id: &str) -> Answer {
         let text = format!("Configuration file 'nodes/{node}/{kind}/{id}.conf' does not exist\n");

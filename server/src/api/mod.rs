@@ -87,6 +87,7 @@ pub fn router(state: AppState) -> Router {
         .route("/nodes/{id}/journal", get(logs::journal))
         .route("/settings", get(jobs::settings).put(jobs::save_settings))
         .route("/tokens", get(tokens::list).post(tokens::create))
+        .route("/tokens/actions", get(tokens::actions))
         .route("/tokens/{id}", put(tokens::update).delete(tokens::revoke))
         .route("/nodes/{id}/start", post(power::start))
         .route("/nodes/{id}/shutdown", post(power::shutdown))
