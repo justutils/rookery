@@ -183,7 +183,29 @@ export interface Configuration {
   /** The options that wait for a restart, as Proxmox calls them. */
   pending: string[];
   sockets: number | null;
-  disks: { name: string; value: string }[];
+  disks: DiskView[];
+  networks: Card[];
+}
+
+export interface DiskView {
+  name: string;
+  /** Empty when it is not on a storage. */
+  storage: string;
+  gib: number | null;
+  mount: string | null;
+  can_grow: boolean;
+  /** As Proxmox writes it. */
+  value: string;
+}
+
+export interface Card {
+  name: string;
+  mac: string;
+  bridge: string;
+  vlan: number | null;
+  /** Missing for a VM: the system inside has its addresses. */
+  v4: NewAddress | null;
+  v6: NewAddress | null;
 }
 
 export type NewAddress =

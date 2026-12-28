@@ -1,17 +1,17 @@
 import { ApiError, call, messageOf } from "./api.ts";
-import { addressOf, fieldOf, fileName, filled, gatewayOutside, tooLarge } from "./create-rules.ts";
+import { fieldOf, fileName, filled } from "./create-rules.ts";
 import { checkbox, choice, field, h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
+import { AUTO, addressFields, bridgeField, type Control, DHCP, diskFields, FIXED, NONE, numberInput, storageChoice, tick } from "./hardware-fields.ts";
 import { guestAddress } from "./guest-actions.ts";
 import { bytes, t } from "./i18n.ts";
-import { lacks, privilegeHint } from "./privilege.ts";
+import { privilegeHint } from "./privilege.ts";
 import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
-import type { CreateOptions, Job, NewAddress, NewGuest, NodeView, OfficialTemplate, Storage, VmTemplate } from "./types.ts";
+import type { CreateOptions, Job, NewGuest, NodeView, OfficialTemplate, Storage, VmTemplate } from "./types.ts";
 import { isOn } from "./widgets/scope.ts";
 
 type Kind = NewGuest["type"];
-type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
 const NEEDS: Record<Kind, string[]> = {
   container: ["VM.Allocate", "Datastore.AllocateSpace", "SDN.Use", "VM.Config.Disk", "VM.Config.CPU", "VM.Config.Memory", "VM.Config.Network", "VM.Config.Options"],
@@ -152,92 +152,10 @@ export function createPage(store: Store, query: string): Page {
   };
 }
 
-function numberInput(value: number | null, min: number, required = true): HTMLInputElement {
-  return h("input", { type: "number", min, step: 1, value, required });
-}
-
-/** A control with a note below that comes and goes, for what is allowed but may be a mistake. */
-function watched(element: HTMLElement, controls: Control[], text: () => string | null): HTMLElement {
-  const note = h("p", { class: "hint", role: "status", hidden: true });
-  const update = () => {
-    const now = text();
-    note.textContent = now;
-    note.hidden = now === null;
-  };
-  for (const control of controls) control.addEventListener("input", update);
-  update();
-  element.append(note);
-  return element;
-}
-
-function storageChoice(storages: Storage[]): HTMLSelectElement {
-  const items = storages.map((one): [string, string] => [
-    one.name,
-    one.total > 0 ? t("create.storage_free", { name: one.name, free: bytes(one.total - one.used) }) : one.name,
-  ]);
-  // The one with the most space is the likely one.
-  const best = [...storages].sort((a, b) => b.total - b.used - (a.total - a.used))[0];
-  const control = choice(items, best?.name ?? "");
-  control.required = true;
-  return control;
-}
-
-/** Where the disk goes and how large it is. */
-function diskFields(storages: Storage[], size: number) {
-  const storage = storageChoice(storages);
-  const disk = numberInput(size, 1);
-  const chosen = () => storages.find(({ name }) => name === storage.value);
-  const element = h(
-    "div",
-    { class: "fields" },
-    field(t("create.storage"), storage, storages.length === 0 ? t("create.no_storage") : undefined),
-    watched(field(t("create.disk"), disk), [storage, disk], () => (tooLarge(disk.valueAsNumber, chosen()) ? t("create.disk_large") : null)),
-  );
-  return { storage, disk, element };
-}
-
-function bridgeField(options: CreateOptions, node: NodeView) {
-  const items = options.bridges.map((one): [string, string] => [one.name, one.comment ? `${one.name}, ${one.comment}` : one.name]);
-  const bridge = choice(items, items[0]?.[0] ?? "");
-  bridge.required = true;
-  const none = lacks(node, "SDN.Use") ? t("create.bridge_lacks") : t("create.no_bridge");
-  return { bridge, element: field(t("create.bridge"), bridge, items.length === 0 ? none : undefined) };
-}
-
-function addressFields(version: "v4" | "v6", ways: [string, string][], selected: string) {
-  const kind = version === "v4" ? "IPv4" : "IPv6";
-  const way = choice(ways, selected);
-  const props = { autocomplete: "off", autocapitalize: "none", spellcheck: "false" };
-  const address = h("input", props);
-  const gateway = h("input", props);
-  const example = version === "v4" ? "192.0.2.21/24" : "2001:db8::21/64";
-  const typed = () => ({ address: address.value, gateway: gateway.value });
-  const fixed = h(
-    "div",
-    { class: "fields" },
-    field(t("create.address", { kind }), address, t("create.address_hint", { example })),
-    watched(field(t("create.gateway", { kind }), gateway), [address, gateway], () => (gatewayOutside(typed()) ? t("create.gateway_outside") : null)),
-  );
-  const show = () => {
-    fixed.hidden = way.value !== "static";
-    address.required = !fixed.hidden;
-  };
-  way.addEventListener("change", show);
-  show();
-  return { address, gateway, element: h("div", {}, field(t(`create.${version}`), way), fixed), value: (): NewAddress => addressOf(way.value, typed()) };
-}
-
-const NONE = (): [string, string] => ["none", t("create.address_none")];
-const DHCP = (): [string, string] => ["dhcp", t("create.address_dhcp")];
-const AUTO = (): [string, string] => ["auto", t("create.address_auto")];
-const FIXED = (): [string, string] => ["static", t("create.address_static")];
-
 function keysField() {
   const keys = h("textarea", { rows: 3, autocomplete: "off", autocapitalize: "none", spellcheck: "false" });
   return { keys, element: field(t("create.keys"), keys, t("create.keys_hint")) };
 }
-
-const tick = (checked: boolean) => h("input", { type: "checkbox", checked });
 
 function containerForm(options: CreateOptions, node: NodeView, again: () => Promise<CreateOptions | null>, closed: () => boolean): Form {
   const template = choice([], "");

@@ -636,3 +636,116 @@ async fn protected_guest_shows_the_words_of_proxmox() {
     assert!(message.contains("protection mode enabled"), "{message}");
     assert!(guest(&server, id, 102).is_object());
 }
+
+const CARD: &str =
+    "name=eth0,bridge=vmbr0,firewall=1,hwaddr=02:00:00:00:01:02,ip=dhcp,mtu=1400,type=veth";
+
+async fn with_hardware(admin: &Admin<'_>, server: &TestServer, fake: &FakePve) -> (i64, Value) {
+    let config = json!({
+        "hostname": "guest-102", "net0": CARD, "digest": "one",
+        "rootfs": "local-lvm:vm-102-disk-0,size=8G", "mp0": "tank:subvol-1,mp=/data,size=1G",
+    });
+    fake.respond("GET", CONFIG, 200, config);
+    let pending = format!("{LXC}/102/pending");
+    fake.respond(
+        "GET",
+        &pending,
+        200,
+        json!([{ "key": "mp1", "pending": "tank:5,mp=/x" }]),
+    );
+    let id = add(admin, fake).await;
+    let (_, found) = configuration(admin, server, id).await;
+    (id, found)
+}
+
+#[tokio::test]
+async fn disk_grows() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let (id, found) = with_hardware(&admin, &server, &fake).await;
+    assert_eq!(found["disks"][1]["gib"], 8.0);
+    let task = "UPID:node-a:0000000A:00000001:6B49D200:resize:102:user@pve!panel:";
+    fake.respond("PUT", &format!("{LXC}/102/resize"), 200, json!(task));
+    let done = json!({ "status": "stopped", "exitstatus": "OK" });
+    fake.respond(
+        "GET",
+        &format!("/nodes/node-a/tasks/{task}/status"),
+        200,
+        done,
+    );
+    let url = format!("/api/nodes/{id}/guests/102/disks/rootfs/grow");
+    for (path, gib, digest, code) in [
+        (url.clone(), 0, "one", "create_disk"),
+        (url.replace("rootfs", "mp7"), 5, "one", "create_disk"),
+        (url.clone(), 5, "two", "config_changed"),
+    ] {
+        let body = json!({ "gib": gib, "digest": digest });
+        let (_, body) = admin.send(Method::POST, &path, body).await;
+        assert_eq!(body["error"]["code"], code);
+    }
+    assert!(saved(&fake).is_empty());
+    let body = json!({ "gib": 5, "digest": "one" });
+    let (status, job) = admin.send(Method::POST, &url, body).await;
+    assert_eq!((status, &job["detail"]), (202, &json!("rootfs")));
+    assert_eq!(ended(&server).await, "OK");
+    assert_eq!(saved(&fake), ["disk=rootfs&size=%2B5G&digest=one"]);
+}
+
+#[tokio::test]
+async fn container_disk_waits_for_its_answer() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let (id, _) = with_hardware(&admin, &server, &fake).await;
+    fake.respond_after(SLOW, "PUT", CONFIG, 200, Value::Null);
+    let url = format!("/api/nodes/{id}/guests/102/disks");
+    let disk = |mount: &str, digest: &str| json!({ "storage": "tank", "gib": 5, "mount": mount, "backup": true, "digest": digest });
+    let (_, body) = admin.send(Method::POST, &url, disk("/data", "one")).await;
+    assert_eq!(
+        body["error"]["code"], "create_mount",
+        "another disk is there"
+    );
+    let (status, _) = admin.send(Method::POST, &url, disk("/new", "two")).await;
+    assert_eq!(status, 409);
+    let (status, job) = admin.send(Method::POST, &url, disk("/new", "one")).await;
+    assert_eq!((status, &job["step"]), (202, &json!("sending")));
+    let (status, _) = admin.send(Method::POST, &url, disk("/other", "one")).await;
+    assert_eq!(status, 409, "one at a time");
+    ended(&server).await;
+    let jobs = json!(server.state.jobs.snapshot());
+    assert_eq!(jobs[0]["outcome"], "ok");
+    // The free name also looks at what waits for a restart.
+    let sent = "mp2=tank%3A5%2Cmp%3D%2Fnew%2Cbackup%3D1&digest=one";
+    assert_eq!(saved(&fake), [sent]);
+}
+
+#[tokio::test]
+async fn network_after_restart_is_said() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let (id, found) = with_hardware(&admin, &server, &fake).await;
+    let mut card = found["networks"][0].clone();
+    assert_eq!(card["v4"], json!({ "type": "dhcp" }));
+    fake.respond("PUT", CONFIG, 200, Value::Null);
+    let pending = json!([{ "key": "net0", "value": CARD, "pending": "x" }]);
+    fake.respond("GET", &format!("{LXC}/102/pending"), 200, pending);
+    let url = format!("/api/nodes/{id}/guests/102/networks/net0");
+    card["digest"] = json!("two");
+    let (status, _) = admin.send(Method::PUT, &url, card.clone()).await;
+    assert_eq!(status, 409);
+    card["digest"] = json!("one");
+    let (_, body) = admin
+        .send(Method::PUT, &url.replace("net0", "rootfs"), card.clone())
+        .await;
+    assert_eq!(body["error"]["code"], "config_changed");
+    let (status, _) = admin.send(Method::PUT, &url, card.clone()).await;
+    assert_eq!(status, 200);
+    assert!(saved(&fake).is_empty(), "nothing changed");
+    card["vlan"] = json!(20);
+    let (status, body) = admin.send(Method::PUT, &url, card).await;
+    assert_eq!((status, &body["pending"]), (200, &json!(["net0"])));
+    let sent = &saved(&fake)[0];
+    assert!(
+        sent.contains("mtu%3D1400") && sent.contains("tag%3D20"),
+        "{sent}"
+    );
+}

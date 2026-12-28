@@ -15,6 +15,7 @@ use crate::AppState;
 use crate::clock::Clock;
 use crate::create::{Grow, NewClone, NewContainer, NewVm, Wrong};
 use crate::db::Db;
+use crate::guest_disks::{NewDisk, disks, free_name, new_disk};
 use crate::guests::GuestView;
 use crate::power::{self, PowerError};
 use crate::pve::{
@@ -136,7 +137,7 @@ pub struct Job {
     pub kind: GuestKind,
     pub guest_name: String,
     pub action: Action,
-    /// The name of a snapshot. Empty for the rest.
+    /// The name of a snapshot or of a disk. Empty for the rest.
     pub detail: String,
     pub step: Step,
     pub upid: Option<String>,
@@ -186,6 +187,8 @@ pub enum JobError {
     Replaced,
     #[error("Only root@pam can create it")]
     NeedsRoot,
+    #[error("This configuration was changed elsewhere")]
+    ConfigChanged,
     #[error("A field is not valid: {0:?}")]
     Invalid(Wrong),
 }
@@ -465,6 +468,14 @@ enum Request {
     Delete {
         purge: bool,
     },
+    AddDisk {
+        options: Vec<(String, String)>,
+        digest: String,
+    },
+    GrowDisk {
+        grow: Grow,
+        digest: String,
+    },
 }
 
 /// The request of a client of the API, as it came.
@@ -481,13 +492,14 @@ pub enum SnapshotRequest {
 }
 
 impl Request {
+    /// Answers with the task. There is none when Proxmox did it before its answer.
     async fn send(
         &self,
         client: &PveClient,
         node: &str,
         guest: GuestId,
-    ) -> Result<String, PveError> {
-        match self {
+    ) -> Result<Option<String>, PveError> {
+        let task = match self {
             Request::Power(command) => client.guest_command(node, guest, *command).await,
             Request::CreateSnapshot {
                 name,
@@ -503,8 +515,22 @@ impl Request {
             Request::Create(options) => client.create_guest(node, guest.kind, options).await,
             Request::Clone { template, options } => client.clone_vm(node, *template, options).await,
             Request::Delete { purge } => client.delete_guest(node, guest, *purge).await,
-        }
+            Request::AddDisk { options, digest } => {
+                return client.change_hardware(node, guest, options, digest).await;
+            }
+            Request::GrowDisk { grow, digest } => {
+                let Grow { disk, gib } = grow;
+                client.grow_disk(node, guest, disk, *gib, digest).await
+            }
+        };
+        task.map(Some)
     }
+}
+
+/// A change to the disks of a guest.
+pub enum DiskChange {
+    Add(NewDisk),
+    Grow(Grow),
 }
 
 /// Starts or stops a guest. `turn_on_node` is the user's yes to turning on its node too.
@@ -748,6 +774,55 @@ pub async fn delete(
     Ok(job)
 }
 
+/// Adds or grows a disk. `digest` is the one of the configuration that the user saw.
+pub async fn change_disk(
+    state: &AppState,
+    node_id: i64,
+    vmid: u32,
+    change: DiskChange,
+    digest: String,
+) -> Result<Job> {
+    let guest = state.guests.get(node_id, vmid)?;
+    let Some(node) = state.poller.online_node(node_id) else {
+        return Err(JobError::NodeOff.into());
+    };
+    let client = state.nodes.client(node_id).await?;
+    let id = guest.status.id();
+    let config = client.guest_config(&node, id).await?;
+    if config.digest != digest {
+        return Err(JobError::ConfigChanged.into());
+    }
+    let known = disks(&config);
+    let (action, detail, request) = match change {
+        DiskChange::Grow(grow) => {
+            let mut known = known.iter();
+            if grow.gib == 0 || !known.any(|disk| disk.can_grow && disk.name == grow.disk) {
+                return Err(JobError::Invalid(Wrong::Disk).into());
+            }
+            let name = grow.disk.clone();
+            (Action::DiskGrow, name, Request::GrowDisk { grow, digest })
+        }
+        DiskChange::Add(new) => {
+            let mount = new.mount.as_deref();
+            let value = new_disk(id.kind, &new.storage, new.gib, mount, new.backup);
+            let value = value.map_err(JobError::Invalid)?;
+            if mount.is_some() && known.iter().any(|disk| disk.mount.as_deref() == mount) {
+                return Err(JobError::Invalid(Wrong::Mount).into());
+            }
+            let pending = client.pending(&node, id).await?;
+            let name = free_name(id.kind, &config, &pending);
+            let name = name.ok_or(JobError::Invalid(Wrong::Disk))?;
+            let options = vec![(name.clone(), value)];
+            (Action::DiskAdd, name, Request::AddDisk { options, digest })
+        }
+    };
+    let mut asked = Asked::new(&guest, action);
+    asked.detail = &detail;
+    let job = state.jobs.accept(node_id, asked, |_| false).await?;
+    state.jobs.spawn(state, job.id, Some(request));
+    Ok(job)
+}
+
 async fn start_with_node(
     state: &AppState,
     node_id: i64,
@@ -820,7 +895,8 @@ async fn run(state: &AppState, id: i64, request: Option<Request>) -> Result<()> 
         };
         let client = state.nodes.client(job.node_id).await?;
         let upid = match request.send(&client, &node, guest).await {
-            Ok(upid) => upid,
+            Ok(Some(upid)) => upid,
+            Ok(None) => return finish(state, id, End(JobOutcome::Ok, None, String::new())).await,
             // Proxmox may have got it.
             Err(PveError::Unreachable(message)) => {
                 let end = End(JobOutcome::Unknown, Some(Reason::NoAnswer), message);

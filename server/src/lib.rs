@@ -8,6 +8,8 @@ pub mod create;
 pub mod dashboard;
 pub mod db;
 pub mod gateway;
+pub mod guest_disks;
+pub mod guest_networks;
 pub mod guest_reader;
 pub mod guest_settings;
 pub mod guest_store;

@@ -29,12 +29,6 @@ pub enum Wrong {
     Tags,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Disk {
-    pub name: String,
-    pub value: String,
-}
-
 /// A field of the page.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -105,23 +99,6 @@ pub fn sockets(guest: GuestId, config: &GuestConfig) -> Option<u32> {
     let sockets = config.values.get("sockets");
     let sockets = sockets.and_then(|text| text.parse().ok()).unwrap_or(1);
     (guest.kind == GuestKind::Vm).then_some(sockets)
-}
-
-pub fn disks(config: &GuestConfig) -> Vec<Disk> {
-    let kinds = [
-        "rootfs", "mp", "scsi", "virtio", "sata", "ide", "efidisk", "tpmstate", "unused",
-    ];
-    let is_disk = |name: &str| {
-        let kind = name.trim_end_matches(|c: char| c.is_ascii_digit());
-        kinds.contains(&kind) && (kind.len() < name.len() || kind == "rootfs")
-    };
-    let options = config.values.iter().filter(|(name, _)| is_disk(name));
-    options
-        .map(|(name, value)| Disk {
-            name: name.clone(),
-            value: value.clone(),
-        })
-        .collect()
 }
 
 /// Checks only what changed: Proxmox may hold values that these rules would refuse.
@@ -327,19 +304,5 @@ mod tests {
         assert_eq!(with(|new| new.cores = Some(0)), Err(Wrong::Cores));
         assert_eq!(with(|new| new.tags = vec!["a;b".into()]), Err(Wrong::Tags));
         assert_eq!(with(|new| new.tags = vec!["a.b+c-d".into()]), Ok(()));
-    }
-
-    #[test]
-    fn disks_are_found_by_name() {
-        let all = config(&[
-            ("rootfs", "a"),
-            ("mp0", "b"),
-            ("scsi1", "c"),
-            ("scsihw", "virtio-scsi"),
-            ("ide", "x"),
-            ("ostype", "l26"),
-        ]);
-        let names: Vec<_> = disks(&all).into_iter().map(|disk| disk.name).collect();
-        assert_eq!(names, ["mp0", "rootfs", "scsi1"]);
     }
 }

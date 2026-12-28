@@ -5,10 +5,14 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
+use super::jobs::{Accepted, accepted};
 use super::{Admin, ApiError, Body};
 use crate::AppState;
-use crate::guest_settings::{self, Disk, Field, Settings, Wrong};
-use crate::jobs::JobError;
+use crate::create::Grow;
+use crate::guest_disks::{self, DiskView, NewDisk};
+use crate::guest_networks::{self, Card};
+use crate::guest_settings::{self, Field, Settings, Wrong};
+use crate::jobs::{self, DiskChange, JobError};
 use crate::pve::{GuestId, PveClient, PveError};
 
 #[derive(Serialize)]
@@ -18,7 +22,8 @@ pub struct Configuration {
     /// The options that wait for a restart, as Proxmox calls them.
     pending: Vec<String>,
     sockets: Option<u32>,
-    disks: Vec<Disk>,
+    disks: Vec<DiskView>,
+    networks: Vec<Card>,
 }
 
 #[derive(Deserialize)]
@@ -96,6 +101,76 @@ pub async fn revert(
     Ok(Json(read(&client, &node, guest).await?))
 }
 
+#[derive(Deserialize)]
+pub struct AddDisk {
+    #[serde(flatten)]
+    disk: NewDisk,
+    digest: String,
+}
+
+pub async fn add_disk(
+    _: Admin,
+    State(state): State<AppState>,
+    Path((id, vmid)): Path<(i64, u32)>,
+    Body(AddDisk { disk, digest }): Body<AddDisk>,
+) -> Accepted {
+    let change = DiskChange::Add(disk);
+    let action = async move { jobs::change_disk(&state, id, vmid, change, digest).await };
+    accepted(tokio::spawn(action).await)
+}
+
+#[derive(Deserialize)]
+pub struct GrowDisk {
+    gib: u32,
+    digest: String,
+}
+
+pub async fn grow_disk(
+    _: Admin,
+    State(state): State<AppState>,
+    Path((id, vmid, disk)): Path<(i64, u32, String)>,
+    Body(GrowDisk { gib, digest }): Body<GrowDisk>,
+) -> Accepted {
+    let change = DiskChange::Grow(Grow { disk, gib });
+    let action = async move { jobs::change_disk(&state, id, vmid, change, digest).await };
+    accepted(tokio::spawn(action).await)
+}
+
+#[derive(Deserialize)]
+pub struct ChangeCard {
+    #[serde(flatten)]
+    card: Card,
+    digest: String,
+}
+
+pub async fn save_card(
+    _: Admin,
+    State(state): State<AppState>,
+    Path((id, vmid, name)): Path<(i64, u32, String)>,
+    Body(ChangeCard { mut card, digest }): Body<ChangeCard>,
+) -> Result<Json<Configuration>, ApiError> {
+    let (client, node, guest) = open(&state, id, vmid).await?;
+    let config = client.guest_config(&node, guest).await?;
+    let mut cards = guest_networks::cards(guest.kind, &config).into_iter();
+    let known = cards.any(|card| card.name == name);
+    let old = config.values.get(&name).filter(|_| known);
+    let Some(old) = old.filter(|_| config.digest == digest) else {
+        return Err(changed_elsewhere());
+    };
+    card.name = name;
+    let new = guest_networks::change(guest.kind, old, &card).map_err(JobError::Invalid)?;
+    if new != *old {
+        let set = [(card.name.clone(), new)];
+        client
+            .save_guest_config(&node, guest, &set, &[], &digest)
+            .await
+            .map_err(refusal)?;
+        tracing::info!("guest {vmid}: changed {:?}", card.name);
+        let _ = state.poller.read_guests(id).await;
+    }
+    Ok(Json(read(&client, &node, guest).await?))
+}
+
 async fn open(
     state: &AppState,
     id: i64,
@@ -114,7 +189,8 @@ async fn read(client: &PveClient, node: &str, guest: GuestId) -> Result<Configur
     Ok(Configuration {
         settings: guest_settings::settings(guest, &config),
         sockets: guest_settings::sockets(guest, &config),
-        disks: guest_settings::disks(&config),
+        disks: guest_disks::disks(&config),
+        networks: guest_networks::cards(guest.kind, &config),
         pending,
         digest: config.digest,
     })
@@ -131,11 +207,7 @@ fn refusal(error: PveError) -> ApiError {
 }
 
 fn changed_elsewhere() -> ApiError {
-    ApiError::new(
-        StatusCode::CONFLICT,
-        "config_changed",
-        "This configuration was changed elsewhere",
-    )
+    JobError::ConfigChanged.into()
 }
 
 impl From<Wrong> for ApiError {

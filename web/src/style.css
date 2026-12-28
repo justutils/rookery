@@ -406,7 +406,7 @@ fieldset > .hint { margin: 0.25rem 0 0; }
 .items p { margin: 0; }
 .items button { min-height: 2.1rem; padding: 0.1rem 0.75rem; font-size: 0.875rem; }
 .section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
-.section-head h2 { margin: 0; }
+.section-head h2, .section-head h3 { margin: 0; }
 
 .pages { display: flex; flex-wrap: wrap; gap: 0.5rem; list-style: none; margin: 0; padding: 0; }
 .page-link { display: inline-flex; align-items: center; min-height: 2.4rem; padding: 0.2rem 0.9rem; border: 1px solid var(--line); border-radius: 8px; font-weight: 550; text-decoration: none; overflow-wrap: anywhere; }
@@ -455,3 +455,6 @@ fieldset > .hint { margin: 0.25rem 0 0; }
 .config .fields[hidden], .config .cloud[hidden], .field[hidden] { display: none; }
 .config .field + .fields { margin-top: 0.8rem; }
 main > .notice { margin-bottom: 1rem; }
+.hardware li { align-items: center; }
+.hardware li > div { min-width: 0; overflow-wrap: anywhere; }
+

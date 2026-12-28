@@ -1,11 +1,13 @@
 import { ApiError, call, messageOf } from "./api.ts";
+import { diskList } from "./disks-section.ts";
 import { checkbox, field, h } from "./dom.ts";
 import { taskForm } from "./form.ts";
 import { lastJob } from "./guest-actions.ts";
 import type { Row } from "./guest-state.ts";
 import { t } from "./i18n.ts";
+import { cardList } from "./networks-section.ts";
 import { lacks } from "./privilege.ts";
-import type { Section } from "./section.ts";
+import { drawer, type Section } from "./section.ts";
 import type { Store } from "./store.ts";
 import type { Configuration, GuestSettings } from "./types.ts";
 import { isOn } from "./widgets/scope.ts";
@@ -14,13 +16,33 @@ import { isOn } from "./widgets/scope.ts";
 export function configSection(store: Store, path: string): Section {
   const note = h("p", { class: "hint", role: "status" });
   const body = h("div", {});
-  const element = h("section", { class: "card config", "aria-label": t("config.title") }, h("h2", {}, t("config.title")), note, body);
+  const hardware = h("div", {});
+  const drawHardware = drawer(hardware);
+  const element = h("section", { class: "card config", "aria-label": t("config.title") }, h("h2", {}, t("config.title")), note, body, hardware);
   let editor: Editor | null = null;
   let read = "";
   let present: Row | null = null;
+  let known: Configuration | null = null;
+
+  /** Disks and cards have no fields here, so they always follow the server. */
+  const showHardware = (row: Row) => {
+    if (!known) return;
+    const job = lastJob(store, row.node.node.id, row.guest.status.vmid);
+    const busy = job !== undefined && job.step !== "done";
+    drawHardware(diskList(row, known, path, busy), cardList(row, known, path, busy, accept));
+  };
+  const accept = (found: Configuration) => {
+    known = found;
+    if (present) showHardware(present);
+    if (present && !editor?.isTouched()) show(found, present);
+  };
 
   const show = (configuration: Configuration, row: Row) => {
-    editor = buildEditor(configuration, row, path, (saved) => show(saved, present ?? row), () => void load(read, true));
+    editor = buildEditor(configuration, row, path, (saved) => {
+      known = saved;
+      showHardware(present ?? row);
+      show(saved, present ?? row);
+    }, () => void load(read, true));
     body.replaceChildren(editor.element);
     editor.allow(row);
   };
@@ -30,7 +52,8 @@ export function configSection(store: Store, path: string): Section {
       const found = await call<Configuration>("GET", `${path}/config`);
       if (read !== reason || !present) return;
       note.textContent = "";
-      if (discard || !editor?.isTouched()) show(found, present);
+      accept(found);
+      if (discard) show(found, present);
     } catch (error) {
       if (read === reason) note.textContent = messageOf(error);
     }
@@ -52,6 +75,7 @@ export function configSection(store: Store, path: string): Section {
         void load(reason);
       }
       editor?.allow(row);
+      showHardware(row);
     },
   };
 }
@@ -64,7 +88,7 @@ interface Editor {
 }
 
 function buildEditor(
-  { digest, settings, pending, sockets, disks }: Configuration,
+  { digest, settings, pending, sockets }: Configuration,
   { guest }: Row,
   path: string,
   saved: (configuration: Configuration) => void,
@@ -183,9 +207,6 @@ function buildEditor(
     {},
     form,
     lacking,
-    disks.length > 0 && h("h3", {}, t("config.disks")),
-    disks.length > 0 &&
-      h("ul", { class: "items" }, ...disks.map((disk) => h("li", {}, h("span", { class: "mono" }, disk.value), h("span", { class: "hint" }, disk.name)))),
   );
   return {
     element,

@@ -89,6 +89,15 @@ pub fn router(state: AppState) -> Router {
             "/nodes/{id}/guests/{vmid}/config/revert",
             post(config::revert),
         )
+        .route("/nodes/{id}/guests/{vmid}/disks", post(config::add_disk))
+        .route(
+            "/nodes/{id}/guests/{vmid}/disks/{name}/grow",
+            post(config::grow_disk),
+        )
+        .route(
+            "/nodes/{id}/guests/{vmid}/networks/{name}",
+            put(config::save_card),
+        )
         .route("/jobs/{id}", delete(jobs::dismiss))
         .route("/nodes/{id}/task-list", get(logs::tasks))
         .route("/nodes/{id}/task-log", get(logs::task_text))
