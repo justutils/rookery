@@ -39,7 +39,7 @@ export function fileName(volume: string): string {
 
 /** The field that an error of the server is about. */
 export function fieldOf(code: string): string | null {
-  if (code === "id_taken") return "id";
+  if (code === "id_taken" || code === "id_refused") return "id";
   return code.startsWith("create_") ? code.slice("create_".length) : null;
 }
 

@@ -37,6 +37,20 @@ pub struct Options {
     problems: Vec<String>,
 }
 
+/// A part of the options, for a dialog that needs no more. A storage that hangs then does not
+/// slow down a change of a card.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Only {
+    Bridges,
+    Storages,
+}
+
+#[derive(Deserialize)]
+pub struct OptionsQuery {
+    only: Option<Only>,
+}
+
 #[derive(Serialize)]
 pub struct VmTemplate {
     vmid: u32,
@@ -58,9 +72,26 @@ pub async fn options(
     _: Admin,
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    query: Result<Query<OptionsQuery>, QueryRejection>,
 ) -> Result<Json<Options>, ApiError> {
+    let OptionsQuery { only } = query.map_err(invalid)?.0;
     let (client, node) = online(&state, id).await?;
     let node = &node.pve_node;
+    if only == Some(Only::Bridges) {
+        let bridges = client.bridges(node).await.map_err(refusal)?;
+        return Ok(Json(Options {
+            bridges,
+            ..Options::default()
+        }));
+    }
+    if only == Some(Only::Storages) {
+        let storages = client.storages(node).await.map_err(refusal)?;
+        return Ok(Json(Options {
+            containers: holding(&storages, Holds::Containers),
+            vms: holding(&storages, Holds::Vms),
+            ..Options::default()
+        }));
+    }
     let mut found = Options::default();
     let (free_id, storages, bridges, vm_templates) = tokio::join!(
         client.free_id(None),
@@ -77,14 +108,10 @@ pub async fn options(
             .extend(take(template.map(Some), &mut problems));
     }
     let storages = take(storages, &mut problems);
-    let holding = |what| -> Vec<Storage> {
-        let storages = storages.iter().filter(|storage| storage.holds(what));
-        storages.cloned().collect()
-    };
-    found.containers = holding(Holds::Containers);
-    found.vms = holding(Holds::Vms);
-    found.template_storages = holding(Holds::Templates);
-    let images = holding(Holds::Images);
+    found.containers = holding(&storages, Holds::Containers);
+    found.vms = holding(&storages, Holds::Vms);
+    found.template_storages = holding(&storages, Holds::Templates);
+    let images = holding(&storages, Holds::Images);
     // One that does not answer must not hide the others.
     let (templates, images) = tokio::join!(
         volumes(&client, node, &found.template_storages, Holds::Templates),
@@ -100,6 +127,11 @@ pub async fn options(
     problems.dedup();
     found.problems = problems;
     Ok(Json(found))
+}
+
+fn holding(storages: &[Storage], what: Holds) -> Vec<Storage> {
+    let storages = storages.iter().filter(|storage| storage.holds(what));
+    storages.cloned().collect()
 }
 
 fn take<T: Default>(result: Result<T, impl ToString>, problems: &mut Vec<String>) -> T {
@@ -157,8 +189,11 @@ fn first_disk(config: &GuestConfig) -> Option<Disk> {
             Some((name.as_str(), size?))
         })
         .collect();
-    let order = config.values.get("boot")?.strip_prefix("order=");
-    let mut order = order.unwrap_or_default().split(';');
+    // Old VMs name the disk in an option of its own, or nowhere.
+    let boot = config.values.get("boot");
+    let order = boot.and_then(|boot| boot.strip_prefix("order="));
+    let old = config.values.get("bootdisk").map_or("", String::as_str);
+    let mut order = order.unwrap_or(old).split(';');
     let first = order.find_map(|name| disks.get_key_value(name));
     let (name, size) = first.or_else(|| disks.first_key_value())?;
     Some(Disk {
@@ -224,7 +259,7 @@ pub async fn download(
     let (client, node) = online(&state, id).await?;
     let task = client.download_template(&node.pve_node, &storage, &name);
     let upid = task.await.map_err(refusal)?;
-    tracing::info!("template {name}: download requested");
+    tracing::info!("template {name:?}: download requested");
     Ok((StatusCode::ACCEPTED, Json(json!({ "upid": upid }))))
 }
 

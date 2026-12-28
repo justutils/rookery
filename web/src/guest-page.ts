@@ -84,13 +84,15 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
     parent.replaceChildren(...wanted);
   };
   let seen: string | null = null;
+  /** What was over before this guest was seen: an old deletion was of another guest. */
+  let before: number | undefined;
   const show = () => {
     const view = store.nodes?.find((view) => view.node.id === node);
     const guests = store.guests.get(node);
     const guest = guests?.guests.find(({ status }) => status.vmid === vmid);
     if (!view || !guest) {
       const last = lastJob(store, node, vmid);
-      if (seen !== null && last?.action === "delete" && last.outcome === "ok") {
+      if (seen !== null && last?.action === "delete" && last.id !== before && last.outcome === "ok") {
         sayOnList(t("delete.done", { name: seen }));
         location.hash = "#/guests";
         return;
@@ -108,6 +110,10 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
     snapshots.show(row);
     config.show(row);
     tasks.show(row);
+    if (seen === null) {
+      const last = lastJob(store, node, vmid);
+      before = last?.outcome === "ok" ? last.id : undefined;
+    }
     seen = guest.status.name;
     const [facts, links, network, remove, ...others] = parts.map(([name, build]) => draw(name, build(row)));
     put(sections, [...facts!, ...links!, ...(guest.status.template ? [] : [snapshots.element]), ...network!, ...others.flat(), config.element, tasks.element, ...remove!]);

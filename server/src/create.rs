@@ -151,6 +151,9 @@ pub enum Wrong {
     Vlan,
     Address,
     Gateway,
+    /// The same, for IPv6.
+    Address6,
+    Gateway6,
     Mount,
     Device,
     Features,
@@ -368,22 +371,26 @@ pub fn check_bridge(bridge: &str, vlan: Option<u16>) -> Result<(), Wrong> {
 
 pub fn check_addresses(v4: &Address, v6: &Address) -> Result<(), Wrong> {
     ensure(*v4 != Address::Auto, Wrong::Address)?;
-    check_address::<Ipv4Addr>(v4, 32)?;
-    check_address::<Ipv6Addr>(v6, 128)
+    check_address::<Ipv4Addr>(v4, 32, [Wrong::Address, Wrong::Gateway])?;
+    check_address::<Ipv6Addr>(v6, 128, [Wrong::Address6, Wrong::Gateway6])
 }
 
-fn check_address<T: std::str::FromStr>(address: &Address, most: u8) -> Result<(), Wrong> {
+fn check_address<T: std::str::FromStr>(
+    address: &Address,
+    most: u8,
+    [wrong, wrong_gateway]: [Wrong; 2],
+) -> Result<(), Wrong> {
     let Address::Static { address, gateway } = address else {
         return Ok(());
     };
-    let (ip, size) = address.split_once('/').ok_or(Wrong::Address)?;
+    let (ip, size) = address.split_once('/').ok_or(wrong)?;
     let digits = size.bytes().all(|b| b.is_ascii_digit());
-    let size: u8 = size.parse().map_err(|_| Wrong::Address)?;
+    let size: u8 = size.parse().map_err(|_| wrong)?;
     let good = digits && ip.parse::<T>().is_ok() && (1..=most).contains(&size);
-    ensure(good, Wrong::Address)?;
+    ensure(good, wrong)?;
     let gateway = gateway.as_deref();
     let good = gateway.is_none_or(|gateway| gateway.parse::<T>().is_ok());
-    ensure(good, Wrong::Gateway)
+    ensure(good, wrong_gateway)
 }
 
 /// The part of a card that says the addresses, with a comma before each one.

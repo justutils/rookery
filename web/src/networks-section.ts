@@ -57,7 +57,7 @@ function spell(kind: string, address: NewAddress | null): string {
 function cardDialog({ node, guest }: Row, card: Card, digest: string, path: string, saved: (configuration: Configuration) => void): void {
   openDialog(t("card.dialog", { name: card.name }), (close) => {
     const body = h("div", {}, h("p", { class: "hint", role: "status" }, t("create.loading")));
-    void withOptions(node.node.id, body, (options) => {
+    void withOptions(node.node.id, "bridges", body, (options) => {
       const { bridge, element } = bridgeField(options, node, card.bridge);
       const vlan = h("input", { type: "number", min: 1, max: 4094, step: 1, value: card.vlan });
       const fixed = card.v4 && card.v6;

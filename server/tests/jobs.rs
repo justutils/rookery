@@ -764,11 +764,49 @@ async fn hidden_guest_also_keeps_its_id() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let admin = server.set_up().await;
     let id = add(&server, &admin, &fake, None).await;
-    let taken = json!("VM 105 already exists");
+    let taken = json!("guest ID 105 is already in use");
     fake.respond("GET", "/cluster/nextid?vmid=105", 400, taken);
     let result = jobs::create(&server.state, id, container(), None).await;
     assert_eq!(refused(result), "IdTaken");
     assert!(changes(&fake).is_empty());
+}
+
+/// Proxmox can keep IDs for itself, with the settings of the next free ID.
+#[tokio::test]
+async fn refused_id_says_why() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&server, &admin, &fake, None).await;
+    let path = "/cluster/nextid?vmid=105";
+    fake.respond("GET", path, 400, json!("105 is below the lower limit"));
+    let result = jobs::create(&server.state, id, container(), None).await;
+    assert!(refused(result).contains("below the lower limit"));
+    fake.respond("GET", path, 500, json!("disk full"));
+    let result = jobs::create(&server.state, id, container(), None).await;
+    assert!(result.unwrap_err().to_string().contains("disk full"));
+    assert!(changes(&fake).is_empty());
+}
+
+#[tokio::test]
+async fn error_inside_rookery_ends_the_job() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&server, &admin, &fake, None).await;
+    accept(&fake, "POST", &format!("{NODE}/lxc"), "vzcreate", running());
+    let broken = "CREATE TRIGGER broken BEFORE UPDATE ON jobs
+        WHEN new.data NOT LIKE '%sending%'
+        BEGIN SELECT RAISE(ABORT, 'disk full'); END;";
+    let run = |sql| server.state.db.call(move |db| Ok(db.execute_batch(sql)?));
+    run(broken).await.unwrap();
+    let job = jobs::create(&server.state, id, container(), None);
+    let job = job.await.unwrap();
+    let found = wait(&server, job.id, step("done")).await;
+    assert_eq!(found["outcome"], "unknown");
+    assert!(found["message"].as_str().unwrap().contains("disk full"));
+    // The guest is free again.
+    run("DROP TRIGGER broken").await.unwrap();
+    let again = jobs::create(&server.state, id, container(), None).await;
+    assert!(again.is_ok());
 }
 
 #[tokio::test]

@@ -91,7 +91,7 @@ test("too many wrong codes need a login on Proxmox first", async ({ page }) => {
   // The waits between the attempts are too long for a test: the server's own tests cover them.
   await page.route("**/api/nodes/*/guests", async (route) => {
     const { proof } = route.request().postDataJSON();
-    if (proof.codes_work) return route.continue();
+    if (!proof || proof.codes_work) return route.continue();
     const error = proof.code === null ? { code: "root_code_needed", message: "" } : { code: "root_codes_stopped", message: "" };
     return route.fulfill({ status: 409, json: { error } });
   });
@@ -108,4 +108,19 @@ test("too many wrong codes need a login on Proxmox first", async ({ page }) => {
   await code(page).fill("314159");
   await send.click();
   await expect(page).toHaveURL(/guests\/1\/105/);
+});
+
+test("a wrong field is said before the password", async ({ page }) => {
+  await newContainer(page);
+  await page.getByLabel("ID", { exact: true }).fill("102");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("alert")).toContainText("Another guest of this server has this ID.");
+  await expect(page.getByLabel("ID", { exact: true })).toBeFocused();
+  await expect(dialog(page)).toBeHidden();
+  await page.getByLabel("ID", { exact: true }).fill("105");
+  await page.getByLabel("IPv6 address", { exact: true }).selectOption({ label: "Fixed" });
+  await page.getByLabel("IPv6: address").fill("x");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByLabel("IPv6: address")).toBeFocused();
+  await expect(page.getByRole("alert")).toContainText("2001:db8::21/64");
 });

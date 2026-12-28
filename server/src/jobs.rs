@@ -156,11 +156,20 @@ pub struct Job {
 }
 
 /// How a job ends.
+#[derive(Clone)]
 struct End(JobOutcome, Option<Reason>, String);
 
 impl End {
     fn failed(message: impl ToString) -> End {
         End(JobOutcome::Failed, None, message.to_string())
+    }
+
+    fn write(self, job: &mut Job, now: i64) {
+        job.step = Step::Done;
+        job.ended = Some(now);
+        job.outcome = Some(self.0);
+        job.reason = self.1;
+        job.message = self.2;
     }
 }
 
@@ -180,6 +189,9 @@ pub enum JobError {
     NotFound,
     #[error("Another guest of this server has this ID")]
     IdTaken,
+    /// Proxmox keeps this ID for itself, and says why.
+    #[error("{0}")]
+    IdRefused(String),
     #[error("This guest is running")]
     Running,
     #[error("The name is not the one of this guest")]
@@ -374,6 +386,7 @@ impl Jobs {
         let task = tokio::spawn(async move {
             if let Err(error) = run(&state, id, request).await {
                 tracing::error!("job {id}: {error:#}");
+                jobs.give_up(id, format!("{error:#}")).await;
             }
             lock(&jobs.tasks).remove(&id);
         });
@@ -398,16 +411,22 @@ impl Jobs {
         Ok(())
     }
 
-    async fn end(&self, id: i64, End(outcome, reason, message): End) -> Result<()> {
+    async fn end(&self, id: i64, end: End) -> Result<()> {
         let now = self.clock.now();
-        self.change(id, |job| {
-            job.step = Step::Done;
-            job.ended = Some(now);
-            job.outcome = Some(outcome);
-            job.reason = reason;
-            job.message = message;
-        })
-        .await
+        self.change(id, |job| end.write(job, now)).await
+    }
+
+    /// Ends a job after an error of Rookery itself, also when the database cannot be written.
+    /// Without this the guest would stay busy.
+    async fn give_up(&self, id: i64, message: String) {
+        let end = End(JobOutcome::Unknown, None, message);
+        if self.end(id, end.clone()).await.is_ok() {
+            return;
+        }
+        if let Some(job) = lock(&self.jobs).get_mut(&id) {
+            end.write(job, self.clock.now());
+        }
+        self.tell();
     }
 
     async fn forget_old(&self) -> Result<()> {
@@ -690,11 +709,6 @@ pub async fn create(state: &AppState, node_id: i64, new: New, proof: Option<Proo
     };
     checked.map_err(JobError::Invalid)?;
     let needs_root = matches!(&new, New::Container(new) if new.needs_root());
-    let proof = match (needs_root, proof) {
-        (true, None) => return Err(RootError::PasswordNeeded.into()),
-        (true, proof) => proof,
-        (false, _) => None,
-    };
     let (kind, vmid, name, action, mut request, left) = match new {
         New::Container(new) => {
             let options = new.options();
@@ -728,10 +742,25 @@ pub async fn create(state: &AppState, node_id: i64, new: New, proof: Option<Proo
     };
     let client = check_free(state, node_id, vmid).await?;
     // The list can lack guests that the token cannot see. The node knows them all.
-    if let Err(PveError::Api { .. }) = client.free_id(Some(vmid)).await {
-        return Err(JobError::IdTaken.into());
+    match client.free_id(Some(vmid)).await {
+        Err(PveError::Api {
+            status: 400,
+            message,
+        }) => {
+            let taken = message.contains("already in use");
+            return Err(if taken {
+                JobError::IdTaken
+            } else {
+                JobError::IdRefused(message)
+            }
+            .into());
+        }
+        Err(error @ PveError::Api { .. }) => return Err(error.into()),
+        _ => {}
     }
-    if let (Some(proof), Request::Create { root, .. }) = (proof, &mut request) {
+    // Last, so nobody types a password for a request that has another mistake.
+    if needs_root && let Request::Create { root, .. } = &mut request {
+        let proof = proof.ok_or(RootError::PasswordNeeded)?;
         *root = Some(state.roots.enter(state, node_id, proof).await?);
     }
     let asked = Asked {

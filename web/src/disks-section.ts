@@ -81,7 +81,7 @@ function addDialog({ node, guest }: Row, { digest }: Configuration, path: string
   const container = guest.status.kind === "container";
   openDialog(t("disk.add"), (close) => {
     const body = h("div", {}, h("p", { class: "hint", role: "status" }, t("create.loading")));
-    void withOptions(node.node.id, body, (options) => {
+    void withOptions(node.node.id, "storages", body, (options) => {
       const { storage, disk, element } = diskFields(container ? options.containers : options.vms, 8);
       const mount = h("input", { autocomplete: "off", autocapitalize: "none", spellcheck: "false", required: true, placeholder: "/data" });
       const backup = tick(!container);
@@ -106,9 +106,9 @@ function addDialog({ node, guest }: Row, { digest }: Configuration, path: string
 }
 
 /** Fills a dialog once the server has said what it offers. */
-export async function withOptions(node: number, body: HTMLElement, build: (options: CreateOptions) => HTMLElement): Promise<void> {
+export async function withOptions(node: number, only: "storages" | "bridges", body: HTMLElement, build: (options: CreateOptions) => HTMLElement): Promise<void> {
   try {
-    body.replaceChildren(build(await call<CreateOptions>("GET", `/nodes/${node}/create-options`)));
+    body.replaceChildren(build(await call<CreateOptions>("GET", `/nodes/${node}/create-options?only=${only}`)));
     body.querySelector<HTMLElement>("select, input")?.focus();
   } catch (error) {
     body.replaceChildren(h("p", { class: "alert", role: "alert" }, messageOf(error)));

@@ -44,6 +44,7 @@ Proxmox gives some choices only to `root@pam`, and never to a token:
 Rookery then asks for the password of `root@pam` on that node, and for the one-time code if the login needs it. It is the same as doing it from the page of Proxmox.
 
 - Rookery uses them for that request only. It never writes them to the database or to the log.
+- Your browser may offer to save the password. Say no.
 - After three wrong answers Rookery makes you wait, longer each time. After five wrong codes in a row it stops, because Proxmox blocks the codes of a user after eight. Log in to the page of Proxmox with a code, then tick the box in Rookery. The count starts again when Rookery restarts.
 - A code works once. If you just used it, wait for the next one.
 - Security keys and recovery keys do not work here. Use the page of Proxmox.

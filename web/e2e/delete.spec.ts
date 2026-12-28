@@ -51,3 +51,20 @@ test("a guest is deleted after its name is typed", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "VMs and containers" })).toBeVisible();
   await expect(page.getByRole("link", { name: "guest-102" })).toBeHidden();
 });
+
+test("an old deletion does not speak for a new guest", async ({ page }) => {
+  await open(page, "stopped");
+  await button(page).click();
+  await page.getByRole("dialog").getByLabel("Type its name, guest-102").fill("guest-102");
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText("Deleting", { exact: true })).toBeVisible();
+  await command("answer 0 /lxc []");
+  await command(`answer 0 /tasks/${UPID}/status {"status":"stopped","exitstatus":"OK"}`);
+  await expect(page.getByText("guest-102 was deleted.")).toBeVisible();
+  await list("stopped");
+  await page.getByRole("link", { name: "guest-102" }).click();
+  await expect(button(page)).toBeEnabled();
+  await command("answer 0 /lxc []");
+  await expect(page.getByText("does not exist any more")).toBeVisible();
+  await expect(page.getByText("guest-102 was deleted.")).toBeHidden();
+});

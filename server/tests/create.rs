@@ -45,6 +45,7 @@ async fn options_come_from_the_node() {
         { "vmid": 101, "name": "guest-101", "status": "stopped" },
         { "vmid": 900, "name": "debian", "status": "stopped", "template": 1 },
         { "vmid": 901, "name": "plain", "status": "stopped", "template": 1 },
+        { "vmid": 902, "name": "old", "status": "stopped", "template": 1 },
     ]);
     fake.respond("GET", &format!("{NODE}/qemu"), 200, list);
     let cloud = json!({
@@ -54,6 +55,11 @@ async fn options_come_from_the_node() {
     fake.respond("GET", &format!("{NODE}/qemu/900/config"), 200, cloud);
     let plain = json!({ "boot": "c", "scsi0": "local-lvm:base-901-disk-0,size=8G" });
     fake.respond("GET", &format!("{NODE}/qemu/901/config"), 200, plain);
+    let old = json!({
+        "bootdisk": "virtio0", "scsi0": "local-lvm:base-902-disk-0,size=1G",
+        "virtio0": "local-lvm:base-902-disk-1,size=9G",
+    });
+    fake.respond("GET", &format!("{NODE}/qemu/902/config"), 200, old);
     let id = add(&server, &admin, &fake).await;
     let (status, found) = admin.get(&format!("/api/nodes/{id}/create-options")).await;
     assert_eq!((status, &found["problems"]), (200, &json!([])));
@@ -79,6 +85,8 @@ async fn options_come_from_the_node() {
               "disk": { "name": "virtio0", "size": "3G" } },
             { "vmid": 901, "name": "plain", "cloud_init": false,
               "disk": { "name": "scsi0", "size": "8G" } },
+            { "vmid": 902, "name": "old", "cloud_init": false,
+              "disk": { "name": "virtio0", "size": "9G" } },
         ])
     );
 }
@@ -102,6 +110,38 @@ async fn one_broken_storage_does_not_hide_the_others() {
     assert!(problems.iter().any(broken), "{problems:?}");
     // The two readings of one storage fail for one reason.
     assert_eq!(problems.iter().filter(|text| broken(text)).count(), 1);
+}
+
+/// A storage that hangs must not slow down the dialogs that do not need it.
+#[tokio::test]
+async fn options_can_be_only_a_part() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&server, &admin, &fake).await;
+    fake.forget_requests();
+    let path = format!("/api/nodes/{id}/create-options?only=");
+    let (_, found) = admin.get(&format!("{path}bridges")).await;
+    assert_eq!(found["bridges"][0]["name"], "vmbr0");
+    assert_eq!(found["containers"], json!([]));
+    let (_, found) = admin.get(&format!("{path}storages")).await;
+    assert_eq!(found["containers"][0]["name"], "local-lvm");
+    assert_eq!(found["bridges"], json!([]));
+    let slow = |path: &str| path.ends_with("/content") || path.contains("nextid");
+    assert!(!fake.requests().iter().any(|one| slow(&one.path)));
+    assert_eq!(admin.get(&format!("{path}x")).await.0, 400);
+}
+
+#[tokio::test]
+async fn id_is_checked_before_the_password() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&server, &admin, &fake).await;
+    let mut new = container();
+    new["privileged"] = json!(true);
+    new["vmid"] = json!(102);
+    let path = format!("/api/nodes/{id}/guests");
+    let (status, body) = admin.send(Method::POST, &path, new).await;
+    assert_eq!((status, &body["error"]["code"]), (409, &json!("id_taken")));
 }
 
 #[tokio::test]
@@ -130,6 +170,16 @@ async fn wrong_values_name_the_field() {
         ("name", json!("a b"), "create_name"),
         ("password", json!(""), "create_no_way_in"),
         ("net", json!({ "bridge": "" }), "create_bridge"),
+        (
+            "net",
+            json!({ "bridge": "vmbr0", "v6": { "type": "static", "address": "x" } }),
+            "create_address6",
+        ),
+        (
+            "net",
+            json!({ "bridge": "vmbr0", "v6": { "type": "static", "address": "2001:db8::21/64", "gateway": "x" } }),
+            "create_gateway6",
+        ),
         ("privileged", json!(true), "root_password_needed"),
         ("vmid", json!(102), "id_taken"),
     ] {

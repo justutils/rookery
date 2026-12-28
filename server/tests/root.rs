@@ -421,3 +421,18 @@ async fn devices_of_a_container_change() {
     let body = "dev1=%2Fdev%2FttyUSB0&features=nesting%3D1%2Cfuse%3D1&digest=one";
     assert_eq!(used[0].body, body);
 }
+
+#[tokio::test]
+async fn name_of_a_template_stays_on_one_line() {
+    LazyLock::force(&LOG);
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&server, &admin, &fake).await;
+    fake.respond("POST", &format!("{NODE}/aplinfo"), 200, json!("UPID:x"));
+    let wanted = json!({ "storage": "local", "name": "two\nlines-of-log" });
+    let path = format!("/api/nodes/{id}/official-templates");
+    assert_eq!(admin.send(Method::POST, &path, wanted).await.0, 202);
+    let log = String::from_utf8(LOG.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("lines-of-log"));
+    assert!(!log.lines().any(|line| line.starts_with("lines-of-log")));
+}

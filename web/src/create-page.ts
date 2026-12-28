@@ -97,9 +97,13 @@ export function createPage(store: Store, query: string): Page {
             if (made.trusts?.()) offerTrust(job.node_id, job.vmid);
             if (!closed) location.hash = guestAddress(job.node_id, job.vmid);
           };
-          const special = made.special?.() ?? [];
-          if (special.length === 0) await send();
-          else askRoot(t("root.title", { name: name.value.trim() }), special, node.node.name, send);
+          try {
+            // Without the password first: the server says what else is wrong before it asks for it.
+            await send();
+          } catch (error) {
+            if (!(error instanceof ApiError) || error.code !== "root_password_needed") throw error;
+            askRoot(t("root.title", { name: name.value.trim() }), made.special?.() ?? [], node.node.name, send);
+          }
         } catch (error) {
           const control = error instanceof ApiError ? controls[fieldOf(error.code) ?? ""] : undefined;
           control?.closest("details")?.setAttribute("open", "");
@@ -257,7 +261,7 @@ function containerForm(options: CreateOptions, node: NodeView, again: () => Prom
     ],
     controls: {
       template, password, keys, no_way_in: password, storage, disk, cores, memory, bridge, vlan,
-      address: v4.address, gateway: v4.gateway, device: hardware.devices, features: privileged,
+      address: v4.address, gateway: v4.gateway, address6: v6.address, gateway6: v6.gateway, device: hardware.devices, features: privileged,
     },
     values: () => ({
       template: template.value, password: password.value, ssh_keys: keys.value, storage: storage.value,
@@ -398,6 +402,7 @@ function cloneForm(options: CreateOptions): Form {
     advanced: [],
     controls: {
       template, storage: copy, disk: grow, cores, memory, user, keys, address: v4.address, gateway: v4.gateway,
+      address6: v6.address, gateway6: v6.gateway,
     },
     values: () => {
       const now = chosen();
