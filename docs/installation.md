@@ -129,6 +129,8 @@ Charts, tasks and logs are read only while someone looks at them. When a privile
 
 An action that goes wrong stays on the page until you put it away. Rookery never repeats an action by itself.
 
+To create, change and delete guests, see the [guide to guests](guests.md).
+
 ### Console
 
 **Console** opens in a new tab. Containers, and VMs whose display is a serial port, have a terminal. The other VMs show their screen.

@@ -19,22 +19,23 @@ Rookery is for people who manage several Proxmox VE servers that are not joined 
 - See every VM and container with its MAC and IP addresses, and decide for each one whether being off is an error.
 - Start, shut down, reboot and stop guests. Starting one on a node that is off can power on the node first.
 - Make, delete and roll back snapshots.
-- Change name, notes, tags, cores, RAM and start at boot.
+- Create containers and VMs from the templates and ISO images of a node, and delete guests.
+- Change name, notes, tags, cores, RAM and start at boot, grow and add disks, change network cards.
+- Create privileged containers and give devices to a container, with the password of `root@pam`, which is never kept.
+- Show how a container can trust your private certificate authority.
 - Open the console of a guest: a terminal or its screen.
 - Save the links to the web pages of the guests.
 - Read all the tasks and the system log of a node, filtered by level, service and time.
 - Create API tokens with the privileges of Proxmox, and call Rookery as if it were one Proxmox with all your nodes.
 - English and Italian, light and dark, desktop and phone.
 
-The [installation guide](docs/installation.md) covers the server and the permissions that it needs on each node. The [API guide](docs/api.md) lists the calls that programs can use.
+The [installation guide](docs/installation.md) covers the server and the permissions that it needs on each node. The [guide to guests](docs/guests.md) explains how to create, change and delete them. The [API guide](docs/api.md) lists the calls that programs can use.
 
 ## Planned for the first version
 
-- Create and delete VMs and containers, and change their disks and networks.
 - Install updates on nodes, and see and install those of guests.
-- Give a private certificate authority to the containers.
 
-The [design](docs/superpowers/specs/2026-12-23-rookery-design.md) explains the choices. The plans of [stage 1](docs/superpowers/plans/2026-12-27-stage-1-base.md), [stage 2](docs/superpowers/plans/2026-12-27-stage-2-dashboard.md) and [stage 3](docs/superpowers/plans/2026-12-27-stage-3-management.md) list the work. The API has its own [design](docs/superpowers/specs/2026-12-27-api-tokens-design.md).
+The [design](docs/superpowers/specs/2026-12-23-rookery-design.md) explains the choices. The plans of [stage 1](docs/superpowers/plans/2026-12-27-stage-1-base.md), [stage 2](docs/superpowers/plans/2026-12-27-stage-2-dashboard.md), [stage 3](docs/superpowers/plans/2026-12-27-stage-3-management.md) and [stage 4](docs/superpowers/plans/2026-12-28-stage-4-creation.md) list the work. The API has its own [design](docs/superpowers/specs/2026-12-27-api-tokens-design.md).
 
 ## Development
 
