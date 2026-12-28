@@ -148,7 +148,7 @@ test("a new server brings its widget and a removed one takes it away", async ({ 
   await page.getByRole("button", { name: "Add server" }).first().click();
   await page.getByRole("dialog").getByLabel("Address").fill(`https://${info.nodes[1]!.host}/`);
   await page.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("dialog").getByLabel("Name")).toBeVisible();
+  await expect(page.getByRole("dialog").getByLabel("Name", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Add its widget to the dashboard")).toHaveCount(0);
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
 

@@ -33,7 +33,9 @@ pub async fn list(_: Admin, State(state): State<AppState>) -> Json<Value> {
     let tokens = state.tokens.list();
     let tokens: Vec<_> = tokens.iter().map(|one| one.view(&state.guests)).collect();
     let privileges = Privilege::ALL.map(|one| json!({ "name": one, "open": one.is_open() }));
-    Json(json!({ "tokens": tokens, "privileges": privileges.as_slice() }))
+    Json(
+        json!({ "tokens": tokens, "privileges": privileges.as_slice(), "port": state.api_port.get() }),
+    )
 }
 
 /// What the tokens did, the latest first.

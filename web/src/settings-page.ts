@@ -7,6 +7,12 @@ import type { Settings } from "./types.ts";
 
 const CHOICES: Settings["node_off"][] = ["ask", "automatic", "never"];
 
+/** The pages of the settings. */
+export function settingsTabs(current: string): HTMLElement {
+  const tab = (href: string, text: string) => h("a", { href, "aria-current": href === current ? "page" : null }, text);
+  return h("nav", { class: "tabs", "aria-label": t("settings.title") }, tab("#/settings", t("settings.general")), tab("#/settings/tokens", t("token.title")));
+}
+
 /** Choices for the whole of Rookery. Each is saved at once. */
 export function settingsPage(store: Store): Page {
   const said = h("p", { class: "hint", role: "status" });
@@ -33,6 +39,7 @@ export function settingsPage(store: Store): Page {
     "main",
     {},
     h("div", { class: "title" }, h("h1", {}, t("settings.title"))),
+    settingsTabs("#/settings"),
     h(
       "section",
       { class: "card" },

@@ -12,6 +12,48 @@ export interface PveNode {
   mac: string | null;
   broadcast: string | null;
   hosts_panel: boolean;
+  /** The first digits of the IDs of its guests in the API. */
+  api_prefix: number;
+  /** Null when it is the one of Proxmox. */
+  api_name: string | null;
+}
+
+export interface ApiPrivilege {
+  name: string;
+  open: boolean;
+}
+
+export interface ApiGrant {
+  /** Null for every node. */
+  node_id: number | null;
+  vmid: number | null;
+  privileges: string[];
+  /** Its guest is no longer there. */
+  ended: boolean;
+}
+
+export interface ApiToken {
+  id: number;
+  name: string;
+  created_at: number;
+  expires_at: number | null;
+  last_used: number | null;
+  grants: ApiGrant[];
+}
+
+export interface ApiAction {
+  time: number;
+  token: string;
+  method: string;
+  call: string;
+  node: string;
+  node_id: number | null;
+  vmid: number | null;
+  guest: string;
+  options: string[];
+  status: number;
+  message: string;
+  upid: string | null;
 }
 
 export type View =

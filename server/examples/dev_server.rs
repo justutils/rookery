@@ -43,6 +43,7 @@ async fn main() {
     // The fake nodes ignore the wake-up packet. It must not leave this computer.
     let state = AppState::open(config).await.unwrap();
     let listener = TcpListener::bind(state.config.listen).unwrap();
+    let api = TcpListener::bind(state.config.listen).unwrap();
     let mut nodes = [FakePve::start().await, FakePve::start().await];
     for fake in &nodes {
         for (path, text) in [
@@ -64,7 +65,7 @@ async fn main() {
             "fingerprint": fake.fingerprint(),
         })),
     });
-    tokio::spawn(rookery::serve(state, listener, None));
+    tokio::spawn(rookery::serve(state, listener, Some(api)));
     println!("{info}");
 
     let (sender, mut commands) = tokio::sync::mpsc::channel(1);

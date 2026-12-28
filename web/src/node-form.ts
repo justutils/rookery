@@ -88,6 +88,15 @@ function details(
   const broadcast = text(node?.broadcast ?? "", { placeholder: "192.0.2.255", inputmode: "decimal" });
   const hostsPanel = h("input", { type: "checkbox", checked: node?.hosts_panel });
 
+  const prefix = h("input", { type: "number", min: 1, max: 999, step: 1, required: node !== null, value: node?.api_prefix ?? "" });
+  const apiName = text(node?.api_name ?? "", { placeholder: node?.pve_node, autocapitalize: "none" });
+  const moved = h("p", { class: "notice", role: "status", hidden: true }, t("form.api_moved"));
+  const warn = () => {
+    const now = [prefix.value, apiName.value.trim()];
+    moved.hidden = node === null || (now[0] === String(node.api_prefix) && now[1] === (node.api_name ?? ""));
+  };
+  for (const input of [prefix, apiName]) input.addEventListener("input", warn);
+
   const widget = h("input", { type: "checkbox", checked: true });
 
   const saved = node ? addressOf(node) : null;
@@ -154,6 +163,9 @@ function details(
         h("summary", {}, t("form.advanced")),
         field(t("form.broadcast"), broadcast, t("form.broadcast_hint")),
         checkbox(t("form.hosts_panel"), hostsPanel),
+        field(t("form.api_prefix"), prefix, t("form.api_prefix_hint")),
+        field(t("form.api_name"), apiName, t("form.api_name_hint")),
+        moved,
       ),
     ],
     t("form.save"),
@@ -169,6 +181,8 @@ function details(
         mac: mac.value.trim() || null,
         broadcast: broadcast.value.trim() || null,
         hosts_panel: hostsPanel.checked,
+        api_prefix: prefix.value ? Number(prefix.value) : undefined,
+        api_name: apiName.value.trim(),
       };
       const result = node
         ? await call<SavedNode>("PUT", `/nodes/${node.id}`, input)

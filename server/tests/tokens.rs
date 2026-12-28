@@ -157,7 +157,7 @@ async fn bad_requests_are_refused() {
         ("a", good.clone(), 422, "invalid_name"),
         ("a b", good.clone(), 422, "invalid_name"),
         ("", good.clone(), 422, "invalid_name"),
-        ("taken", good.clone(), 409, "name_taken"),
+        ("taken", good.clone(), 409, "token_name_taken"),
         ("ok", json!([]), 422, "no_permission"),
         ("ok", everything(&[]), 422, "no_permission"),
         ("ok", everything(&["VM.Allocate"]), 422, "closed_privilege"),

@@ -63,7 +63,7 @@ impl From<anyhow::Error> for ApiError {
         }
         if let Some(error) = error.downcast_ref::<TokenError>() {
             let (status, code) = match error {
-                TokenError::NameTaken => (StatusCode::CONFLICT, "name_taken"),
+                TokenError::NameTaken => (StatusCode::CONFLICT, "token_name_taken"),
                 TokenError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             };
             return ApiError::new(status, code, error.to_string());

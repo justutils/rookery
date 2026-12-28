@@ -60,7 +60,7 @@ export async function add(page: Page, index: number, name: string, options: Opti
   await dialog.getByRole("button", { name: "Continue" }).click();
   await expect(dialog.getByText(node.fingerprint)).toBeVisible();
   await dialog.getByLabel("The fingerprint is the same").check();
-  await dialog.getByLabel("Name").fill(name);
+  await dialog.getByLabel("Name", { exact: true }).fill(name);
   await dialog.getByLabel("Token ID").fill("user@pve!panel");
   await dialog.getByLabel("Token secret").fill(info.token_secret);
   if (options.widget === false) await dialog.getByLabel("Add its widget to the dashboard").uncheck();

@@ -11,6 +11,7 @@ import { privilegeHint } from "./privilege.ts";
 import { linksCard } from "./links-card.ts";
 import type { Page } from "./shell.ts";
 import { snapshotsSection } from "./snapshots.ts";
+import { apiId } from "./token-rules.ts";
 import type { Store } from "./store.ts";
 import type { GuestView, Label, Mode } from "./types.ts";
 
@@ -125,6 +126,7 @@ function factsCard(row: Row, store: Store): HTMLElement {
   const live = guest.state === "running";
   const facts: [string, string | null][] = [
     [t("guest.id"), String(status.vmid)],
+    [t("guest.api_id"), String(apiId(node.node, status.vmid) ?? t("guest.api_none"))],
     [t("guests.kind"), t(`power.${status.kind}`)],
     [t("widget.scope"), node.node.name],
     [t("guest.uptime"), live ? duration(status.uptime) : null],

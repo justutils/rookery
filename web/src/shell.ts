@@ -8,6 +8,7 @@ import { logsPage } from "./logs-page.ts";
 import { nodesPage } from "./nodes.ts";
 import { settingsPage } from "./settings-page.ts";
 import type { Store } from "./store.ts";
+import { tokensPage } from "./tokens-page.ts";
 import { serversWithUpdates } from "./updates.ts";
 import { updatesPage } from "./updates-page.ts";
 
@@ -32,6 +33,7 @@ const PAGES: Record<string, (store: Store, query: string) => Page> = {
 function pageOf(address: string): { link: string; open: (store: Store, query: string) => Page } | null {
   const guest = /^#\/guests\/(\d+)\/(\d+)$/.exec(address);
   if (guest) return { link: "#/guests", open: (store) => guestPage(store, Number(guest[1]), Number(guest[2])) };
+  if (address === "#/settings/tokens") return { link: "#/settings", open: tokensPage };
   return Object.hasOwn(PAGES, address) ? { link: address, open: PAGES[address]! } : null;
 }
 

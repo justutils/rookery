@@ -27,7 +27,7 @@ pub mod updates;
 use std::net::{SocketAddr, TcpListener};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, bail};
 use axum_server::tls_rustls::RustlsConfig;
@@ -65,6 +65,8 @@ pub struct AppState {
     pub consoles: Consoles,
     pub tokens: Tokens,
     pub record: Record,
+    /// Where the API answers alone, once it does.
+    pub api_port: Arc<OnceLock<u16>>,
 }
 
 impl AppState {
@@ -114,6 +116,7 @@ impl AppState {
             settings: SettingsStore::new(db.clone()),
             consoles: Consoles::default(),
             record: Record::new(db.clone()),
+            api_port: Arc::default(),
             tokens: Tokens::load(db.clone()).await?,
             clock,
             cache: Cache::default(),
@@ -178,6 +181,7 @@ pub async fn serve(state: AppState, listener: TcpListener, api: Option<TcpListen
         return Ok(pages.await?);
     };
     api.set_nonblocking(true)?;
+    let _ = state.api_port.set(api.local_addr()?.port());
     // HTTP/2 has no text in the status line, where Proxmox puts its errors.
     let mut config = ServerConfig::clone(&config);
     config.alpn_protocols = vec![b"http/1.1".to_vec()];

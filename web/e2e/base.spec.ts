@@ -75,7 +75,7 @@ test("names are text, and removal asks first", async ({ page }) => {
   await expect(card(page, name).locator("img")).toHaveCount(0);
 
   await card(page, name).getByRole("button", { name: "Edit" }).click();
-  await page.getByRole("dialog").getByLabel("Name").fill("node-a");
+  await page.getByRole("dialog").getByLabel("Name", { exact: true }).fill("node-a");
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
   await card(page, "node-a").getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("dialog").getByText("Remember to revoke the token")).toBeVisible();
@@ -109,7 +109,7 @@ test("a whole token can be pasted as its ID", async ({ page }) => {
   await dialog.getByLabel("Address").fill(info.nodes[0]!.host);
   await dialog.getByRole("button", { name: "Continue" }).click();
   await dialog.getByLabel("The fingerprint is the same").check();
-  await dialog.getByLabel("Name").fill("node-a");
+  await dialog.getByLabel("Name", { exact: true }).fill("node-a");
   await dialog.getByLabel("Token ID").fill(`user@pve!panel=${info.token_secret}`);
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(card(page, "node-a").getByText("on", { exact: true })).toBeVisible();
@@ -135,8 +135,8 @@ test("the keyboard keeps its place", async ({ page }) => {
   await add(page, 0, "node-a");
   await expect(card(page, "node-a").getByText("on", { exact: true })).toBeVisible();
   await card(page, "node-a").getByRole("button", { name: "Edit" }).press("Enter");
-  await page.getByLabel("Name").fill("node-b");
-  await page.getByLabel("Name").press("Enter");
+  await page.getByLabel("Name", { exact: true }).fill("node-b");
+  await page.getByLabel("Name", { exact: true }).press("Enter");
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(card(page, "node-b").getByRole("button", { name: "Edit" })).toBeFocused();
 
