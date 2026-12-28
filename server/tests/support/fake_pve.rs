@@ -317,9 +317,13 @@ async fn answer(State(shared): State<Arc<Mutex<Shared>>>, request: Request) -> R
                 .unwrap_or_default(),
             body: String::from_utf8(body.to_vec()).unwrap(),
         });
+        // An answer for this very query comes first.
+        let query = parts.uri.query().unwrap_or_default();
+        let exact = (method.clone(), format!("{path}?{query}"));
         shared
             .answers
-            .get(&(method, path.to_owned()))
+            .get(&exact)
+            .or_else(|| shared.answers.get(&(method, path.to_owned())))
             .map(|answer| (answer.status, answer.data.clone(), answer.delay))
     };
     if path.ends_with("/vncwebsocket") {

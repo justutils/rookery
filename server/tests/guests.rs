@@ -328,6 +328,27 @@ async fn missing_addresses_have_a_reason() {
     }
 }
 
+/// The list has the name in use, and the configuration the one after the restart.
+#[tokio::test]
+async fn guest_with_a_name_that_waits_for_a_restart_has_addresses() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let path = "/nodes/node-a/lxc/102/config";
+    let config = |name: &str| json!({ "hostname": name, "net0": "name=eth0,hwaddr=02:00:00:00:01:77,ip=192.0.2.77/24" });
+    fake.respond("GET", path, 200, config("new-name"));
+    fake.respond(
+        "GET",
+        &format!("{path}?current=1"),
+        200,
+        config("guest-102"),
+    );
+    let id = add(&admin, &fake).await;
+    wait(&server, id, 102, |guest| {
+        guest["networks"][0]["mac"] == "02:00:00:00:01:77"
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn unknown_guest_is_not_found() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);

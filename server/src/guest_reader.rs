@@ -83,7 +83,7 @@ impl Poller {
         let list = client.guests(node).await?;
         let mut configs = HashMap::new();
         for guest in self.guests().doubtful(id, &list) {
-            if let Ok(config) = client.guest_config(node, guest.id()).await {
+            if let Ok(config) = client.running_config(node, guest.id()).await {
                 configs.insert(guest.vmid, config);
             }
         }
@@ -111,7 +111,7 @@ impl Poller {
         let Ok(_reader) = readers.acquire().await else {
             return;
         };
-        let config = match client.guest_config(node, guest.id()).await {
+        let config = match client.running_config(node, guest.id()).await {
             Ok(config) => config,
             Err(error) => {
                 tracing::debug!("guest {}: cannot read its options: {error}", guest.vmid);

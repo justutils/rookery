@@ -7,8 +7,10 @@ useServer();
 const UPID = "UPID:node-a:0000000A:00000001:6B49D200:vzstart:102:user@pve!panel:";
 const MAC = "02:00:00:00:00:01";
 
-const list = (status: string) =>
-  command(`answer 0 /lxc [{"vmid":102,"name":"proxy","status":"${status}","uptime":90,"cpus":2,"maxmem":536870912}]`);
+const list = async (status: string) => {
+  await command('answer 0 /lxc/102/config {"hostname":"proxy","net0":"name=eth0,bridge=vmbr0,hwaddr=02:00:00:00:01:02,ip=192.0.2.20/24"}');
+  await command(`answer 0 /lxc [{"vmid":102,"name":"proxy","status":"${status}","uptime":90,"cpus":2,"maxmem":536870912}]`);
+};
 const task = (status: object) => command(`answer 0 /tasks/${UPID}/status ${JSON.stringify(status)}`);
 const accept = async () => {
   for (const action of ["start", "shutdown", "stop", "reboot"]) await command(`accept 0 /lxc/102/status/${action} ${UPID}`);
