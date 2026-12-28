@@ -133,7 +133,11 @@ An action that goes wrong stays on the page until you put it away. Rookery never
 - Text cannot be pasted into the screen of a VM. Use a terminal or SSH for that.
 - Behind a reverse proxy, forward WebSocket connections and the original address, in the `Host` or `X-Forwarded-Host` header. The proxy must use HTTPS both with the browser and with Rookery.
 
-## 8. Prepare Wake-on-LAN
+## 8. Let programs in
+
+Programs made for Proxmox VE can call Rookery with a token of its own. See [API](api.md). Rookery answers them on port 8006 too. Nothing passes until you create a token in **Settings**, **API tokens**.
+
+## 9. Prepare Wake-on-LAN
 
 Skip this for nodes that you never power on from Rookery.
 
@@ -146,7 +150,7 @@ Skip this for nodes that you never power on from Rookery.
 
 ### Configuration
 
-The file is `/etc/rookery/config.toml`. It sets the address, the port and your own certificate. After a change:
+The file is `/etc/rookery/config.toml`. It sets the address, the port, the port of the API and your own certificate. After a change:
 
 ```sh
 systemctl restart rookery
@@ -212,4 +216,5 @@ pveum role delete Rookery
 | A widget says that the token lacks a privilege | Run the command that it shows. Rookery notices within a minute |
 | The console closes at once behind a reverse proxy | The proxy does not forward WebSocket connections, or sends the original address in neither `Host` nor `X-Forwarded-Host` |
 | A VM shows no IP address | The guest agent is not installed, not enabled or not running, or the token lacks `VM.GuestAgent.Audit` |
-| A node does not power on | See step 8. Check also that the container is on the node's network |
+| The log says that port 8006 is taken | Something else uses it on this machine. Set `api_listen` in the configuration, or `"off"` |
+| A node does not power on | See step 9. Check also that the container is on the node's network |

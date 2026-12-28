@@ -1,6 +1,6 @@
 # Maintainer scripts
 
-The first two run once against a real Proxmox VE 9.1 or newer node. Neither changes any configuration.
+The first three run against a real Proxmox VE 9.1 or newer node. None changes any configuration.
 
 ## Record sample answers
 
@@ -49,6 +49,18 @@ Then remove the temporary user and its token:
 ```bash
 pveum user delete console-check@pve
 ```
+
+## Check the API
+
+`check-api.py` compares the API of Rookery with the one of a node. It sends every call that only reads to both, and prints the fields that differ. It never prints values.
+
+You need a token of Rookery with `Datastore.Audit`, `Sys.Audit`, `Sys.Syslog`, `VM.Audit` and `VM.GuestAgent.Audit` on that node, and the token that Rookery uses there. Run it from a computer that reaches both:
+
+```bash
+python3 check-api.py
+```
+
+It shows the fingerprint of each certificate before it sends a token. A guest that starts or stops during the check can give a difference: run it again.
 
 ## List the calls of Proxmox
 

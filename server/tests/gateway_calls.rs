@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use rookery::gateway::Privilege;
+use rookery::gateway::{CALLS, Need, Privilege};
 use serde_json::{Value, json};
 
 fn census() -> Value {
@@ -83,4 +83,40 @@ fn calls_have_the_privilege_of_proxmox() {
             );
         }
     }
+}
+
+#[test]
+fn guide_lists_every_call() {
+    let guide = include_str!("../../docs/api.md");
+    let mut listed = BTreeSet::new();
+    for row in guide.lines().filter_map(|line| line.strip_prefix("| `")) {
+        let Some((call, rest)) = row.split_once('`') else {
+            continue;
+        };
+        if !call.contains(" /") {
+            continue;
+        }
+        let kinds: &[&str] = if call.contains("TYPE") {
+            &["lxc", "qemu"]
+        } else {
+            &[""]
+        };
+        for kind in kinds {
+            let call = call.replace("TYPE", kind);
+            let served = CALLS
+                .iter()
+                .find(|one| format!("{} {}", one.method, one.path) == call);
+            let served = served.unwrap_or_else(|| panic!("{call} is not served"));
+            if let Need::Node(any) | Need::Guest(any) | Need::Everywhere(any) = &served.need
+                && !call.ends_with("/config")
+            {
+                for privilege in any.iter().filter(|one| one.is_open()) {
+                    let name = format!("`{}`", privilege.name());
+                    assert!(rest.contains(&name), "{call} needs {name}");
+                }
+            }
+            assert!(listed.insert(call));
+        }
+    }
+    assert_eq!(listed.len(), CALLS.len());
 }
