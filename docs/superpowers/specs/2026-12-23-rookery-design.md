@@ -50,7 +50,7 @@ People need one place to see and manage everything, including nodes that are not
 
 | Approach | For | Against |
 |---|---|---|
-| **Rust server, TypeScript interface** | One executable, low memory, same languages as Forktail | Slow builds |
+| **Rust server, TypeScript interface** | One executable, low memory | Slow builds |
 | Go server, TypeScript interface | One executable, fast builds | One more language to maintain, slightly more memory |
 | Desktop app | No server to install | No phone access, no monitoring while the computer is off |
 | Fork of Proxmox Datacenter Manager | Console, snapshots and migration already there | About 130,000 lines, a Rust browser interface, no guest creation, every release to merge |
