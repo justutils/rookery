@@ -49,6 +49,7 @@ interface Options {
   mac?: string;
   mode?: RegExp;
   hostsPanel?: boolean;
+  widget?: boolean;
 }
 
 export async function add(page: Page, index: number, name: string, options: Options = {}): Promise<void> {
@@ -62,6 +63,7 @@ export async function add(page: Page, index: number, name: string, options: Opti
   await dialog.getByLabel("Name").fill(name);
   await dialog.getByLabel("Token ID").fill("user@pve!panel");
   await dialog.getByLabel("Token secret").fill(info.token_secret);
+  if (options.widget === false) await dialog.getByLabel("Add its widget to the dashboard").uncheck();
   if (options.mode) await dialog.getByLabel(options.mode).check();
   if (options.mac) await dialog.getByLabel("MAC address").fill(options.mac);
   if (options.mac || options.hostsPanel) {

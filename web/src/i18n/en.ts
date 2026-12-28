@@ -273,13 +273,15 @@ export const en = {
   "form.broadcast": "Broadcast address",
   "form.broadcast_hint": "Only if the server is on another network segment. Optional.",
   "form.hosts_panel": "Rookery runs on this server",
+  "form.widget": "Add its widget to the dashboard",
+  "form.widget_failed": "The server is saved, but its widget could not be added to the dashboard: {message}",
   "form.save": "Save",
   "form.missing_title": "Saved, with missing permissions",
   "form.missing_text": "Some functions will not work until the token has these privileges:",
   "form.missing_item": "{privilege} on {path}",
 
   "remove.title": "Remove {name}?",
-  "remove.text": "Rookery forgets this server. Nothing changes on Proxmox. Remember to revoke the token.",
+  "remove.text": "Rookery forgets this server and removes its widgets. Nothing changes on Proxmox. Remember to revoke the token.",
 
   "power.shutdown_title": "Shut down {name}?",
   "power.reboot_title": "Reboot {name}?",

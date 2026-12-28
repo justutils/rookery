@@ -85,7 +85,7 @@ For **When it is off**, choose whether a node that is off is an error or not.
 
 ## 6. Arrange the dashboard
 
-The first page has a widget for every node until you change it. Choose **Edit** to add, move, resize and remove widgets, then **Save**. There is one dashboard for all your devices. After you save it, a node that you add later needs its own widget.
+The first page has a widget for every node until you change it. Choose **Edit** to add, move, resize and remove widgets, then **Save**. There is one dashboard for all your devices. When you add a node later, the form offers to add its widget too. When you remove a node, its widgets go with it.
 
 | Widget | Privileges | Read from the node |
 | --- | --- | --- |

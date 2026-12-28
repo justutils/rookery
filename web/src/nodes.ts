@@ -8,7 +8,7 @@ import type { Store } from "./store.ts";
 
 /** The list where servers are added, edited and removed. */
 export function nodesPage(store: Store): Page {
-  const add = () => h("button", { class: "primary", "data-focus": "add", onclick: addNode }, t("nodes.add"));
+  const add = () => h("button", { class: "primary", "data-focus": "add", onclick: () => addNode(store) }, t("nodes.add"));
   const list = cardList();
   const none = h(
     "div",

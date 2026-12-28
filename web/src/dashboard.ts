@@ -4,6 +4,7 @@ import { openDialog } from "./form.ts";
 import { append, COLUMNS, inOrder, put, type Rect, remove, swap } from "./grid.ts";
 import { type Key, t } from "./i18n.ts";
 import { nodesPage } from "./nodes.ts";
+import { MOST_WIDGETS } from "./server-widget.ts";
 import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
 import type { Dashboard, NodeView, Widget } from "./types.ts";
@@ -23,9 +24,6 @@ function firstLayout(nodes: NodeView[]): Widget[] {
     newWidget("tasks", { id: "tasks", x: 6, y, w: 6, h: 4 }),
   ];
 }
-
-/** The server refuses more. */
-const MOST_WIDGETS = 60;
 
 const ICONS = {
   move: "M12 3v18M3 12h18M12 3l-3 3m3-3 3 3m-3 15-3-3m3 3 3-3M3 12l3-3m-3 3 3 3m15-3-3-3m3 3-3 3",

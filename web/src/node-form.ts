@@ -1,7 +1,9 @@
-import { call } from "./api.ts";
+import { call, messageOf } from "./api.ts";
 import { checkbox, field, h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
 import { t } from "./i18n.ts";
+import { addServerWidget, wantsWidget } from "./server-widget.ts";
+import type { Store } from "./store.ts";
 import { TOKEN_COMMANDS } from "./token-commands.ts";
 import type { Mode, PveNode, SavedNode } from "./types.ts";
 
@@ -11,7 +13,7 @@ interface Probe {
   fingerprint: string;
 }
 
-export function addNode(): void {
+export function addNode(store: Store): void {
   openDialog(t("form.add_title"), (close) => {
     const host = hostInput();
     host.autofocus = true;
@@ -21,7 +23,7 @@ export function addNode(): void {
       t("form.continue"),
       async () => {
         const probe = await call<Probe>("POST", "/nodes/probe", { host: host.value });
-        body.replaceChildren(details(null, probe, close));
+        body.replaceChildren(details(null, probe, close, false, wantsWidget(store.dashboard?.widgets)));
         body.querySelector<HTMLInputElement>("input[type=checkbox]")?.focus();
       },
       [cancelButton(close)],
@@ -62,6 +64,8 @@ function details(
   found: Probe | null,
   close: () => void,
   newCertificate = false,
+  /** Whether to offer a widget for the new server. */
+  offerWidget = false,
 ): HTMLElement {
   const text = (value = "", props = {}) =>
     h("input", { type: "text", autocomplete: "off", spellcheck: "false", value, ...props });
@@ -83,6 +87,8 @@ function details(
   const mac = text(node?.mac ?? "", { placeholder: "02:00:00:00:00:01" });
   const broadcast = text(node?.broadcast ?? "", { placeholder: "192.0.2.255", inputmode: "decimal" });
   const hostsPanel = h("input", { type: "checkbox", checked: node?.hosts_panel });
+
+  const widget = h("input", { type: "checkbox", checked: true });
 
   const saved = node ? addressOf(node) : null;
   const certificate = h("div");
@@ -141,6 +147,7 @@ function details(
         modeOption("always"),
       ),
       field(t("form.mac"), mac, t("form.mac_hint")),
+      ...(offerWidget ? [checkbox(t("form.widget"), widget)] : []),
       h(
         "details",
         { class: "help", open: Boolean(node?.broadcast || node?.hosts_panel) },
@@ -166,8 +173,13 @@ function details(
       const result = node
         ? await call<SavedNode>("PUT", `/nodes/${node.id}`, input)
         : await call<SavedNode>("POST", "/nodes", input);
-      if (result.missing_privileges.length === 0) return close();
-      form.replaceWith(missing(result, close));
+      let failure: string | null = null;
+      if (offerWidget && widget.checked) {
+        // The server is saved by now, so trying the form again would add it twice.
+        await addServerWidget(result.node.id).catch((error) => (failure = messageOf(error)));
+      }
+      if (result.missing_privileges.length === 0 && failure === null) return close();
+      form.replaceWith(leftover(result, failure, close));
     },
     [cancelButton(close)],
   );
@@ -177,13 +189,16 @@ function details(
   return form;
 }
 
-function missing({ missing_privileges }: SavedNode, close: () => void): HTMLElement {
+/** What did not work after the server was saved. */
+function leftover({ missing_privileges }: SavedNode, failure: string | null, close: () => void): HTMLElement {
+  const missing = missing_privileges.length > 0;
   return h(
     "div",
     {},
-    h("h3", {}, t("form.missing_title")),
-    h("p", {}, t("form.missing_text")),
-    h("ul", {}, ...missing_privileges.map((item) => h("li", {}, t("form.missing_item", { ...item })))),
+    failure !== null && h("p", { class: "alert", role: "alert" }, t("form.widget_failed", { message: failure })),
+    missing && h("h3", {}, t("form.missing_title")),
+    missing && h("p", {}, t("form.missing_text")),
+    missing && h("ul", {}, ...missing_privileges.map((item) => h("li", {}, t("form.missing_item", { ...item })))),
     h("div", { class: "buttons" }, cancelButton(close, t("app.close"))),
   );
 }

@@ -141,24 +141,48 @@ test("two pages that edit do not lose work", async ({ page, context }) => {
   await expect(widget(other, "Recent tasks")).toBeVisible();
 });
 
-test("a removed server leaves the other widgets working", async ({ page }) => {
+test("a new server brings its widget and a removed one takes it away", async ({ page }) => {
   await open(page);
-  await button(page, "Edit").click();
-  await button(page, "Settings of VMs and containers").click();
-  await page.getByRole("dialog").getByLabel("Server").selectOption("node-a");
-  await page.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
-  await button(page, "Save").click();
+  // Nobody has changed the dashboard, so the new server appears by itself.
   await page.getByRole("link", { name: "Servers" }).click();
+  await page.getByRole("button", { name: "Add server" }).first().click();
+  await page.getByRole("dialog").getByLabel("Address").fill(`https://${info.nodes[1]!.host}/`);
+  await page.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("dialog").getByLabel("Name")).toBeVisible();
+  await expect(page.getByLabel("Add its widget to the dashboard")).toHaveCount(0);
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+
+  await layout(page, [{ kind: "server", node: 1, w: 6 }, { kind: "guests", node: 1 }, { kind: "tasks" }]);
+  await page.reload();
+  await expect(page.getByRole("article", { name: "node-a" })).toBeVisible();
   await add(page, 1, "node-b");
+  await page.getByRole("link", { name: "Dashboard" }).click();
+  expect(await place(widget(page, "node-b"))).toBe("7 1 6 4");
+
+  await page.getByRole("link", { name: "Servers" }).click();
   await page.getByRole("article", { name: "node-a" }).getByRole("button", { name: "Remove" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await page.getByRole("link", { name: "Dashboard" }).click();
+  await expect(widget(page, "node-b")).toBeVisible();
+  await expect(page.locator(".widget-head h2")).toHaveText(["node-b", "Recent tasks"]);
+});
+
+test("a new server can stay out of the dashboard", async ({ page }) => {
+  await open(page);
+  await layout(page, [{ kind: "server", node: 1 }]);
+  await page.getByRole("link", { name: "Servers" }).click();
+  await add(page, 1, "node-b", { widget: false });
+  await page.getByRole("link", { name: "Dashboard" }).click();
+  await expect(widget(page, "node-a")).toBeVisible();
+  await expect(widget(page, "node-b")).toHaveCount(0);
+});
+
+test("a widget of a server that is no more can be removed", async ({ page }) => {
+  await open(page);
+  // As when another page saves a layout that it had open before the removal.
+  await layout(page, [{ kind: "guests", node: 99 }, { kind: "tasks" }]);
   await expect(widget(page, "Recent tasks").getByRole("link", { name: "All tasks" })).toBeVisible();
-  // Its own widget and the one that was set to it.
-  const gone = page.getByText("This server was removed");
-  await expect(gone).toHaveCount(2);
-  await button(page, "Remove the widget").first().click();
-  await expect(gone).toHaveCount(1);
+  await expect(widget(page, "VMs and containers").getByText("This server was removed")).toBeVisible();
   await button(page, "Remove the widget").click();
   await expect(page.getByText("This server was removed")).toHaveCount(0);
 });

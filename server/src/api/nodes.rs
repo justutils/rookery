@@ -185,6 +185,10 @@ pub async fn remove(
     if !state.nodes.delete(id).await? {
         return Err(anyhow::Error::from(SaveError::NotFound).into());
     }
+    if let Err(error) = state.dashboard.remove_node(id).await {
+        // The server is gone all the same. Its widgets say so and can be removed by hand.
+        tracing::error!("cannot remove the widgets of server {id}: {error:#}");
+    }
     state.poller.remove(id).await;
     state.jobs.remove_node(id);
     state.tokens.remove_node(id);

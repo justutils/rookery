@@ -2,6 +2,8 @@ mod support;
 
 use reqwest::Method;
 use serde_json::{Value, json};
+use support::client::add;
+use support::fake_pve::FakePve;
 use support::{Admin, TestServer};
 
 fn widget(id: &str, x: u8, y: u16) -> Value {
@@ -96,6 +98,37 @@ async fn drawing_is_kept() {
     let widgets = json!([widget]);
     assert_eq!(save(&admin, 0, widgets.clone()).await.0, 200);
     assert_eq!(admin.get("/api/dashboard").await.1["widgets"], widgets);
+}
+
+#[tokio::test]
+async fn removed_node_takes_its_widgets_away() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let node = add(&server, &admin, &fake, json!({})).await;
+    let of = |id: &str, node: Value, x: u8, y: u16| {
+        let mut widget = widget(id, x, y);
+        widget["node"] = node;
+        widget
+    };
+    let mut log = of("log", json!(node), 4, 0);
+    log["kind"] = json!("log");
+    let widgets = json!([
+        of("own", json!(node), 0, 0),
+        log,
+        of("other", json!(77), 0, 2),
+        of("all", Value::Null, 0, 4),
+    ]);
+    assert_eq!(save(&admin, 0, widgets).await.0, 200);
+    let mut events = admin.events().await;
+    events.next_of("dashboard").await.unwrap();
+    let path = format!("/api/nodes/{node}");
+    let (status, _) = admin.send(Method::DELETE, &path, json!({})).await;
+    assert_eq!(status, 204);
+    let saved = json!({ "revision": 2, "widgets": [
+        of("other", json!(77), 0, 0), of("all", Value::Null, 0, 2),
+    ] });
+    assert_eq!(events.next_of("dashboard").await.unwrap(), saved);
+    assert_eq!(admin.get("/api/dashboard").await, (200, saved));
 }
 
 #[tokio::test]

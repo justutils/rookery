@@ -275,13 +275,15 @@ export const it: Record<Key, string> = {
   "form.broadcast": "Indirizzo di broadcast",
   "form.broadcast_hint": "Solo se il server è su un altro segmento di rete. Facoltativo.",
   "form.hosts_panel": "Rookery gira su questo server",
+  "form.widget": "Aggiungi il suo widget alla dashboard",
+  "form.widget_failed": "Il server è salvato, ma non è stato possibile aggiungere il suo widget alla dashboard: {message}",
   "form.save": "Salva",
   "form.missing_title": "Salvato, ma mancano permessi",
   "form.missing_text": "Alcune funzioni non andranno finché il token non ha questi privilegi:",
   "form.missing_item": "{privilege} su {path}",
 
   "remove.title": "Rimuovere {name}?",
-  "remove.text": "Rookery dimentica questo server. Su Proxmox non cambia nulla. Ricordati di revocare il token.",
+  "remove.text": "Rookery dimentica questo server e toglie i suoi widget. Su Proxmox non cambia nulla. Ricordati di revocare il token.",
 
   "power.shutdown_title": "Spegnere {name}?",
   "power.reboot_title": "Riavviare {name}?",

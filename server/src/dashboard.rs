@@ -164,9 +164,51 @@ impl DashboardStore {
         Ok(saved)
     }
 
+    /// Takes away the widgets that show only this node.
+    pub async fn remove_node(&self, id: i64) -> Result<()> {
+        let changed = self.db.call(move |connection| {
+            let old = read(connection)?;
+            let Some(mut widgets) = old.widgets else {
+                return Ok(false);
+            };
+            let before = widgets.len();
+            widgets.retain(|widget| widget.node != Some(id));
+            if widgets.len() == before {
+                return Ok(false);
+            }
+            let new = Dashboard {
+                revision: old.revision + 1,
+                widgets: Some(rise(widgets)),
+            };
+            set_setting(connection, SETTING, &serde_json::to_vec(&new)?)?;
+            Ok(true)
+        });
+        if changed.await? {
+            self.changes.send_modify(|count| *count += 1);
+        }
+        Ok(())
+    }
+
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.changes.subscribe()
     }
+}
+
+/// Moves the widgets up into the rows that are free.
+fn rise(mut widgets: Vec<Widget>) -> Vec<Widget> {
+    widgets.sort_by_key(|widget| (widget.y, widget.x));
+    let mut placed: Vec<Widget> = Vec::new();
+    for mut widget in widgets {
+        let above = placed
+            .iter()
+            .filter(|other| other.x < widget.x + widget.w && widget.x < other.x + other.w);
+        widget.y = above
+            .map(|other| other.y + u16::from(other.h))
+            .max()
+            .unwrap_or(0);
+        placed.push(widget);
+    }
+    placed
 }
 
 fn read(connection: &rusqlite::Connection) -> Result<Dashboard> {
@@ -175,7 +217,8 @@ fn read(connection: &rusqlite::Connection) -> Result<Dashboard> {
         return Ok(Dashboard::default());
     };
     let read = serde_json::from_slice(&data).and_then(|mut saved: Value| {
-        if has_old_kinds(&saved) {
+        let converted = has_old_kinds(&saved);
+        if converted {
             let mut nodes = connection.prepare("SELECT id FROM nodes ORDER BY name, id");
             let nodes = nodes.as_mut().map(|nodes| {
                 let ids = nodes.query_map([], |row| row.get(0));
@@ -186,7 +229,11 @@ fn read(connection: &rusqlite::Connection) -> Result<Dashboard> {
                 &nodes.ok().and_then(Result::ok).unwrap_or_default(),
             );
         }
-        serde_json::from_value(saved)
+        let mut read: Dashboard = serde_json::from_value(saved)?;
+        if converted {
+            read.widgets = read.widgets.map(rise);
+        }
+        Ok(read)
     });
     Ok(read.unwrap_or_else(|error| {
         // An error here would keep every page from working.
@@ -214,8 +261,6 @@ fn replace_old_kinds(saved: &mut Value, nodes: &[i64]) {
         return;
     };
     widgets.retain(|widget| !is_old(widget));
-    let number = |widget: &Value, name: &str| widget[name].as_u64().unwrap_or_default();
-    widgets.sort_by_key(|widget| (number(widget, "y"), number(widget, "x")));
     let room = MOST_WIDGETS.saturating_sub(widgets.len());
     let nodes = &nodes[..nodes.len().min(room)];
     let (width, height) = if nodes.len() == 1 { (12, 3) } else { (6, 4) };
@@ -231,18 +276,9 @@ fn replace_old_kinds(saved: &mut Value, nodes: &[i64]) {
             })
         })
         .collect();
+    let below = nodes.len().div_ceil(2) as u64 * height;
     for mut widget in widgets.drain(..) {
-        let (left, right) = (
-            number(&widget, "x"),
-            number(&widget, "x") + number(&widget, "w"),
-        );
-        let above = placed.iter().filter(|other| {
-            number(other, "x") < right && left < number(other, "x") + number(other, "w")
-        });
-        let y = above
-            .map(|other| number(other, "y") + number(other, "h"))
-            .max();
-        widget["y"] = json!(y.unwrap_or_default());
+        widget["y"] = json!(widget["y"].as_u64().unwrap_or_default() + below);
         placed.push(widget);
     }
     *widgets = placed;
@@ -260,6 +296,7 @@ mod tests {
 
     fn places(saved: &Value) -> Vec<(String, u8, u16, u8)> {
         let widgets: Vec<Widget> = serde_json::from_value(saved["widgets"].clone()).unwrap();
+        let widgets = rise(widgets);
         check(&widgets).unwrap();
         let places = widgets.into_iter();
         places.map(|one| (one.id, one.x, one.y, one.w)).collect()
