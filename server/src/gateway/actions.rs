@@ -86,6 +86,10 @@ impl Ask<'_> {
             Action::SnapshotCreate => Some("snapshot"),
             Action::SnapshotRollback => Some("rollback"),
             Action::SnapshotDelete => Some("snapshot-delete"),
+            Action::Create => Some("create"),
+            Action::Clone => Some("clone"),
+            Action::Delete => Some("destroyed"),
+            Action::DiskAdd | Action::DiskGrow => None,
             Action::Start | Action::Shutdown | Action::Stop | Action::Reboot => None,
         };
         let id = super::ids::to_api(node.api_prefix, guest.vmid).unwrap_or_default();

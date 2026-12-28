@@ -3,6 +3,8 @@ mod support;
 use std::time::Duration;
 
 use reqwest::Method;
+use rookery::create::{Grow, Net, NewClone, NewContainer};
+use rookery::jobs::{self, JobError, New};
 use serde_json::{Value, json};
 use support::fake_pve::FakePve;
 use support::{Admin, TestServer, WAKE_PORT, node_input};
@@ -636,4 +638,351 @@ async fn action_that_was_not_sent_has_failed() {
         (&json!("failed"), &json!("node_off"))
     );
     assert!(sent(&fake).is_empty());
+}
+
+const NODE: &str = "/nodes/node-a";
+
+fn task_id(name: &str) -> String {
+    format!("UPID:node-a:0000000A:00000001:6B49D200:{name}:105:user@pve!panel:")
+}
+
+/// Accepts a call and gives its task the state.
+fn accept(fake: &FakePve, method: &str, path: &str, name: &str, state: Value) {
+    let upid = task_id(name);
+    fake.respond(method, &format!("{NODE}{path}"), 200, json!(upid));
+    let path = format!("{NODE}/tasks/{upid}/status");
+    fake.respond("GET", &path, 200, state);
+}
+
+fn changes(fake: &FakePve) -> Vec<String> {
+    let requests = fake.requests().into_iter();
+    let changes = requests.filter(|request| request.method != "GET");
+    changes
+        .map(|request| {
+            let path = request.path.strip_prefix(NODE).unwrap_or("?").to_owned();
+            format!("{} {path} {}", request.method, request.body)
+        })
+        .collect()
+}
+
+fn container() -> New {
+    New::Container(NewContainer {
+        vmid: 105,
+        name: "web".into(),
+        template: "local:vztmpl/debian.tar.zst".into(),
+        password: "very-secret".to_owned().into(),
+        storage: "local-lvm".into(),
+        disk_gib: 4,
+        memory: 512,
+        net: Net {
+            bridge: "vmbr0".into(),
+            ..Net::default()
+        },
+        ..NewContainer::default()
+    })
+}
+
+fn clone() -> New {
+    New::Clone(NewClone {
+        vmid: 105,
+        name: "copy".into(),
+        template: 900,
+        cores: Some(2),
+        grow: Some(Grow {
+            disk: "scsi0".into(),
+            gib: 8,
+        }),
+        start: true,
+        ..NewClone::default()
+    })
+}
+
+fn refused(result: anyhow::Result<jobs::Job>) -> String {
+    let error = result.unwrap_err();
+    format!(
+        "{:?}",
+        error.downcast_ref::<JobError>().expect("a JobError")
+    )
+}
+
+/// A node with every step of a clone accepted, and all of them well ended.
+async fn ready_to_clone(server: &TestServer, fake: &FakePve) -> i64 {
+    let admin = server.set_up().await;
+    accept(fake, "POST", "/qemu/900/clone", "qmclone", ended("OK"));
+    accept(fake, "POST", "/qemu/105/config", "qmconfig", ended("OK"));
+    accept(fake, "PUT", "/qemu/105/resize", "resize", ended("OK"));
+    accept(
+        fake,
+        "POST",
+        "/qemu/105/status/start",
+        "qmstart",
+        ended("OK"),
+    );
+    add(server, &admin, fake, None).await
+}
+
+const CLONE: &str = "POST /qemu/900/clone newid=105&name=copy";
+const SET: &str = "POST /qemu/105/config cores=2&onboot=0";
+const GROW: &str = "PUT /qemu/105/resize disk=scsi0&size=%2B8G";
+const START: &str = "POST /qemu/105/status/start ";
+
+#[tokio::test]
+async fn create_follows_its_task() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    accept(&fake, "POST", "/lxc", "vzcreate", running());
+    let id = add(&server, &admin, &fake, None).await;
+    let job = jobs::create(&server.state, id, container()).await.unwrap();
+    wait(&server, job.id, step("running")).await;
+    // Nobody else can take the ID meanwhile.
+    let again = jobs::create(&server.state, id, container()).await;
+    assert_eq!(refused(again), "Busy(Create)");
+    fake.respond(
+        "GET",
+        &format!("{NODE}/lxc"),
+        200,
+        json!([
+            { "vmid": 105, "name": "web", "status": "stopped" },
+        ]),
+    );
+    accept(&fake, "POST", "/lxc", "vzcreate", ended("OK"));
+    let found = wait(&server, job.id, step("done")).await;
+    assert_eq!(
+        (&found["outcome"], &found["action"]),
+        (&json!("ok"), &json!("create"))
+    );
+    assert!(server.state.guests.get(id, 105).is_ok());
+    assert_eq!(changes(&fake).len(), 1);
+    let again = jobs::create(&server.state, id, container()).await;
+    assert_eq!(refused(again), "IdTaken");
+}
+
+#[tokio::test]
+async fn hidden_guest_also_keeps_its_id() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&server, &admin, &fake, None).await;
+    let taken = json!("VM 105 already exists");
+    fake.respond("GET", "/cluster/nextid?vmid=105", 400, taken);
+    let result = jobs::create(&server.state, id, container()).await;
+    assert_eq!(refused(result), "IdTaken");
+    assert!(changes(&fake).is_empty());
+}
+
+#[tokio::test]
+async fn create_without_answer_is_unknown() {
+    let (server, mut fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let never = Duration::from_secs(20);
+    fake.respond_after(never, "POST", &format!("{NODE}/lxc"), 200, json!("x"));
+    let id = add(&server, &admin, &fake, None).await;
+    let job = jobs::create(&server.state, id, container()).await.unwrap();
+    while changes(&fake).is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    fake.stop();
+    fake.resume().await;
+    let found = wait(&server, job.id, step("done")).await;
+    assert_eq!(
+        (&found["outcome"], &found["reason"]),
+        (&json!("unknown"), &json!("no_answer"))
+    );
+    assert_eq!(changes(&fake).len(), 1);
+}
+
+#[tokio::test]
+async fn restart_while_creating_sends_nothing() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let never = Duration::from_secs(20);
+    fake.respond_after(never, "POST", &format!("{NODE}/lxc"), 200, json!("x"));
+    let id = add(&server, &admin, &fake, None).await;
+    let job = jobs::create(&server.state, id, container()).await.unwrap();
+    while changes(&fake).is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let server = server.restart().await;
+    let found = wait(&server, job.id, step("done")).await;
+    assert_eq!(found["reason"], "interrupted");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(changes(&fake).len(), 1);
+}
+
+#[tokio::test]
+async fn password_is_not_in_the_job() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    accept(&fake, "POST", "/lxc", "vzcreate", running());
+    let id = add(&server, &admin, &fake, None).await;
+    let job = jobs::create(&server.state, id, container()).await.unwrap();
+    wait(&server, job.id, step("running")).await;
+    assert!(changes(&fake)[0].contains("password=very-secret"));
+    let rows = server.state.db.call(|connection| {
+        let sql = "SELECT group_concat(data) FROM jobs";
+        Ok(connection.query_row(sql, [], |row| row.get::<_, String>(0))?)
+    });
+    let rows = rows.await.unwrap();
+    assert!(rows.contains("web") && !rows.contains("very-secret"));
+}
+
+#[tokio::test]
+async fn clone_then_settings_disk_and_start() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let id = ready_to_clone(&server, &fake).await;
+    let job = jobs::create(&server.state, id, clone()).await.unwrap();
+    let found = wait(&server, job.id, step("done")).await;
+    assert_eq!(
+        (&found["outcome"], &found["left"]),
+        (&json!("ok"), &json!([]))
+    );
+    assert_eq!(changes(&fake), [CLONE, SET, GROW, START]);
+}
+
+#[tokio::test]
+async fn clone_settings_that_fail_stop_there() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let id = ready_to_clone(&server, &fake).await;
+    let path = format!("{NODE}/qemu/105/config");
+    fake.respond("POST", &path, 500, json!("no such option"));
+    let job = jobs::create(&server.state, id, clone()).await.unwrap();
+    let found = wait(&server, job.id, step("done")).await;
+    assert_eq!(
+        (&found["outcome"], &found["reason"]),
+        (&json!("warning"), &json!("settings_left"))
+    );
+    assert!(
+        found["message"]
+            .as_str()
+            .unwrap()
+            .contains("no such option")
+    );
+    assert_eq!(changes(&fake), [CLONE, SET]);
+}
+
+#[tokio::test]
+async fn clone_whose_disk_task_fails_does_not_start() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let id = ready_to_clone(&server, &fake).await;
+    accept(
+        &fake,
+        "PUT",
+        "/qemu/105/resize",
+        "resize",
+        ended("no space"),
+    );
+    let job = jobs::create(&server.state, id, clone()).await.unwrap();
+    let found = wait(&server, job.id, step("done")).await;
+    assert_eq!(
+        (&found["outcome"], &found["reason"], &found["message"]),
+        (&json!("warning"), &json!("disk_left"), &json!("no space"))
+    );
+    assert_eq!(changes(&fake), [CLONE, SET, GROW]);
+}
+
+#[tokio::test]
+async fn failed_clone_has_no_next_steps() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let id = ready_to_clone(&server, &fake).await;
+    accept(
+        &fake,
+        "POST",
+        "/qemu/900/clone",
+        "qmclone",
+        ended("no space"),
+    );
+    let job = jobs::create(&server.state, id, clone()).await.unwrap();
+    let found = wait(&server, job.id, step("done")).await;
+    assert_eq!(found["outcome"], "failed");
+    assert_eq!(changes(&fake), [CLONE]);
+}
+
+#[tokio::test]
+async fn restart_between_the_steps_of_a_clone() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let id = ready_to_clone(&server, &fake).await;
+    accept(&fake, "POST", "/qemu/105/config", "qmconfig", running());
+    let job = jobs::create(&server.state, id, clone()).await.unwrap();
+    let waiting = |job: &Value| job["upid"] == task_id("qmconfig");
+    wait(&server, job.id, waiting).await;
+    let server = server.restart().await;
+    accept(&fake, "POST", "/qemu/105/config", "qmconfig", ended("OK"));
+    let found = wait(&server, job.id, step("done")).await;
+    assert_eq!(found["outcome"], "ok");
+    assert_eq!(changes(&fake), [CLONE, SET, GROW, START]);
+}
+
+#[tokio::test]
+async fn restart_keeps_the_failed_step_of_a_clone() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let id = ready_to_clone(&server, &fake).await;
+    accept(&fake, "PUT", "/qemu/105/resize", "resize", running());
+    let job = jobs::create(&server.state, id, clone()).await.unwrap();
+    wait(&server, job.id, |job| job["upid"] == task_id("resize")).await;
+    let server = server.restart().await;
+    accept(
+        &fake,
+        "PUT",
+        "/qemu/105/resize",
+        "resize",
+        ended("no space"),
+    );
+    let found = wait(&server, job.id, step("done")).await;
+    assert_eq!(
+        (&found["outcome"], &found["reason"]),
+        (&json!("warning"), &json!("disk_left"))
+    );
+    assert_eq!(changes(&fake), [CLONE, SET, GROW]);
+}
+
+async fn delete(server: &TestServer, id: i64, name: &str) -> anyhow::Result<jobs::Job> {
+    let identity = server.state.guests.identity(id, 102).unwrap();
+    jobs::delete(&server.state, id, 102, identity, name, false).await
+}
+
+#[tokio::test]
+async fn delete_needs_stopped_and_name() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    guest(&fake, "running");
+    let id = add(&server, &admin, &fake, None).await;
+    assert_eq!(refused(delete(&server, id, "guest-102").await), "Running");
+    guest(&fake, "stopped");
+    assert_eq!(refused(delete(&server, id, "guest-101").await), "OtherName");
+    assert!(changes(&fake).is_empty());
+}
+
+#[tokio::test]
+async fn delete_of_a_replaced_guest_is_refused() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    guest(&fake, "stopped");
+    let id = add(&server, &admin, &fake, None).await;
+    let wrong = jobs::delete(&server.state, id, 102, 7, "guest-102", false).await;
+    assert_eq!(refused(wrong), "Replaced");
+    // Someone makes another one with the same ID and name.
+    let config = json!({
+        "hostname": "guest-102", "digest": "x", "meta": "ctime=1800000900",
+        "net0": "name=eth0,bridge=vmbr0,hwaddr=02:00:00:00:00:77",
+    });
+    server.state.poller.read_guests(id).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    fake.respond("GET", &format!("{LXC}/102/config"), 200, config);
+    assert_eq!(refused(delete(&server, id, "guest-102").await), "Replaced");
+    assert!(changes(&fake).is_empty());
+}
+
+#[tokio::test]
+async fn deleted_guest_leaves_the_list_at_once() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    guest(&fake, "stopped");
+    accept(&fake, "DELETE", "/lxc/102", "vzdestroy", ended("OK"));
+    let id = add(&server, &admin, &fake, None).await;
+    let job = delete(&server, id, "guest-102").await.unwrap();
+    // No other list comes: the end of the task is enough.
+    fake.respond("GET", LXC, 500, json!("busy"));
+    let found = wait(&server, job.id, step("done")).await;
+    assert_eq!(found["outcome"], "ok");
+    assert!(server.state.guests.get(id, 102).is_err());
+    assert_eq!(changes(&fake), ["DELETE /lxc/102 "]);
 }

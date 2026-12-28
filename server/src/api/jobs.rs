@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use super::{Admin, ApiError, Body};
 use crate::AppState;
+use crate::create::Wrong;
 use crate::jobs::{self, Job, JobError};
 use crate::pve::GuestCommand;
 use crate::settings::Settings;
@@ -80,6 +81,29 @@ pub async fn save_settings(
     Ok(Json(settings))
 }
 
+fn wrong_field(wrong: Wrong) -> &'static str {
+    match wrong {
+        Wrong::Id => "create_id",
+        Wrong::Name => "create_name",
+        Wrong::Template => "create_template",
+        Wrong::Password => "create_password",
+        Wrong::Keys => "create_keys",
+        Wrong::NoWayIn => "create_no_way_in",
+        Wrong::Storage => "create_storage",
+        Wrong::Disk => "create_disk",
+        Wrong::Cores => "create_cores",
+        Wrong::Memory => "create_memory",
+        Wrong::Bridge => "create_bridge",
+        Wrong::Vlan => "create_vlan",
+        Wrong::Address => "create_address",
+        Wrong::Gateway => "create_gateway",
+        Wrong::Mount => "create_mount",
+        Wrong::Device => "create_device",
+        Wrong::Features => "create_features",
+        Wrong::User => "create_user",
+    }
+}
+
 impl From<&JobError> for ApiError {
     fn from(error: &JobError) -> ApiError {
         let (status, code) = match error {
@@ -89,6 +113,12 @@ impl From<&JobError> for ApiError {
             JobError::NodeOff => (StatusCode::CONFLICT, "node_off"),
             JobError::SnapshotName => (StatusCode::UNPROCESSABLE_ENTITY, "snapshot_name"),
             JobError::NotFound => (StatusCode::NOT_FOUND, "job_not_found"),
+            JobError::IdTaken => (StatusCode::CONFLICT, "id_taken"),
+            JobError::Running => (StatusCode::CONFLICT, "guest_running"),
+            JobError::OtherName => (StatusCode::UNPROCESSABLE_ENTITY, "other_name"),
+            JobError::Replaced => (StatusCode::CONFLICT, "guest_replaced"),
+            JobError::NeedsRoot => (StatusCode::UNPROCESSABLE_ENTITY, "needs_root"),
+            JobError::Invalid(wrong) => (StatusCode::UNPROCESSABLE_ENTITY, wrong_field(*wrong)),
         };
         ApiError::new(status, code, error.to_string())
     }

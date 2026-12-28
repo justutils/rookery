@@ -574,6 +574,21 @@ impl Guests {
         }
     }
 
+    /// A list asked for before the end must not bring it back.
+    pub(crate) async fn mark_deleted(&self, node_id: i64, vmid: u32) {
+        let Some(reading) = self.reading_lock(node_id) else {
+            return;
+        };
+        let _reading = reading.lock().await;
+        self.change(node_id, |book| {
+            if let Some(entry) = book.entries.get_mut(&vmid) {
+                entry.last.present = false;
+                entry.choices.identity = new_identity();
+                entry.unsaved = true;
+            }
+        });
+    }
+
     /// Saves before it tells the pages, so they never see what a restart would lose.
     pub async fn set_links(&self, node_id: i64, vmid: u32, links: Vec<Link>) -> Result<GuestView> {
         self.decide(node_id, vmid, |choices| choices.links = links)

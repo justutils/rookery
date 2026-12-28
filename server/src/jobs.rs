@@ -13,6 +13,7 @@ use tokio::task::AbortHandle;
 
 use crate::AppState;
 use crate::clock::Clock;
+use crate::create::{Grow, NewClone, NewContainer, NewVm, Wrong};
 use crate::db::Db;
 use crate::guests::GuestView;
 use crate::power::{self, PowerError};
@@ -45,6 +46,35 @@ pub enum Action {
     SnapshotCreate,
     SnapshotRollback,
     SnapshotDelete,
+    Create,
+    Clone,
+    Delete,
+    DiskAdd,
+    DiskGrow,
+}
+
+/// What is still to do once a VM has been cloned. It is saved, so it holds nothing secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Left {
+    Settings(Vec<(String, String)>),
+    Grow(Grow),
+    Start,
+}
+
+impl Left {
+    /// The guest is there even if this step failed.
+    fn judge(&self, end: End) -> End {
+        let reason = match self {
+            Left::Settings(_) => Reason::SettingsLeft,
+            Left::Grow(_) => Reason::DiskLeft,
+            Left::Start => Reason::StartLeft,
+        };
+        match end {
+            End(JobOutcome::Failed, _, message) => End(JobOutcome::Warning, Some(reason), message),
+            end => end,
+        }
+    }
 }
 
 impl From<GuestCommand> for Action {
@@ -92,6 +122,10 @@ pub enum Reason {
     NodeOff,
     /// It went off during the action and did not come back.
     NodeLost,
+    /// The clone is there, but this step after it failed and the next ones were not done.
+    SettingsLeft,
+    DiskLeft,
+    StartLeft,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -112,6 +146,11 @@ pub struct Job {
     pub reason: Option<Reason>,
     /// What Proxmox wrote.
     pub message: String,
+    #[serde(default)]
+    pub left: Vec<Left>,
+    /// The step after the clone that was sent last.
+    #[serde(default)]
+    pub doing: Option<Left>,
 }
 
 /// How a job ends.
@@ -137,6 +176,41 @@ pub enum JobError {
     SnapshotName,
     #[error("This action does not exist any more")]
     NotFound,
+    #[error("Another guest of this server has this ID")]
+    IdTaken,
+    #[error("This guest is running")]
+    Running,
+    #[error("The name is not the one of this guest")]
+    OtherName,
+    #[error("Another guest has taken the place of this one")]
+    Replaced,
+    #[error("Only root@pam can create it")]
+    NeedsRoot,
+    #[error("A field is not valid: {0:?}")]
+    Invalid(Wrong),
+}
+
+/// A job as it is asked for.
+struct Asked<'a> {
+    guest: GuestId,
+    name: &'a str,
+    action: Action,
+    detail: &'a str,
+    step: Step,
+    left: Vec<Left>,
+}
+
+impl<'a> Asked<'a> {
+    fn new(guest: &'a GuestView, action: Action) -> Asked<'a> {
+        Asked {
+            guest: guest.status.id(),
+            name: &guest.status.name,
+            action,
+            detail: "",
+            step: Step::Sending,
+            left: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -243,15 +317,12 @@ impl Jobs {
     async fn accept(
         &self,
         node_id: i64,
-        guest: &GuestView,
-        action: Action,
-        detail: &str,
-        step: Step,
+        asked: Asked<'_>,
         may: impl Fn(Action) -> bool,
     ) -> Result<Job> {
         let _accepting = self.accepting.lock().await;
         self.forget_old().await?;
-        let vmid = guest.status.vmid;
+        let GuestId { kind, vmid } = asked.guest;
         let busy = lock(&self.jobs).values().find_map(|job| {
             let same = job.node_id == node_id && job.vmid == vmid;
             (same && job.step != Step::Done && !may(job.action)).then_some(job.action)
@@ -263,17 +334,19 @@ impl Jobs {
             id: 0,
             node_id,
             vmid,
-            kind: guest.status.kind,
-            guest_name: guest.status.name.clone(),
-            action,
-            detail: detail.to_owned(),
-            step,
+            kind,
+            guest_name: asked.name.to_owned(),
+            action: asked.action,
+            detail: asked.detail.to_owned(),
+            step: asked.step,
             upid: None,
             started: self.clock.now(),
             ended: None,
             outcome: None,
             reason: None,
             message: String::new(),
+            left: asked.left,
+            doing: None,
         };
         let insert = move |connection: &mut rusqlite::Connection| {
             let transaction = connection.transaction()?;
@@ -384,6 +457,14 @@ enum Request {
     DeleteSnapshot {
         name: String,
     },
+    Create(Vec<(String, String)>),
+    Clone {
+        template: u32,
+        options: Vec<(String, String)>,
+    },
+    Delete {
+        purge: bool,
+    },
 }
 
 /// The request of a client of the API, as it came.
@@ -419,6 +500,9 @@ impl Request {
             }
             Request::RollBack { name, start } => client.roll_back(node, guest, name, *start).await,
             Request::DeleteSnapshot { name } => client.delete_snapshot(node, guest, name).await,
+            Request::Create(options) => client.create_guest(node, guest.kind, options).await,
+            Request::Clone { template, options } => client.clone_vm(node, *template, options).await,
+            Request::Delete { purge } => client.delete_guest(node, guest, *purge).await,
         }
     }
 }
@@ -450,8 +534,7 @@ pub async fn power(
         _ if !guest.status.running => Err(JobError::NotRunning)?,
         _ => {}
     }
-    let step = Step::Sending;
-    let job = jobs.accept(node_id, &guest, command.into(), "", step, may);
+    let job = jobs.accept(node_id, Asked::new(&guest, command.into()), may);
     let job = job.await?;
     jobs.spawn(state, job.id, Some(Request::Power(command)));
     Ok(job)
@@ -475,7 +558,9 @@ pub async fn pass(
     let client = state.nodes.client(node_id).await?;
     let jobs = &state.jobs;
     let may = |running| action == Action::Stop && running == Action::Shutdown;
-    let job = jobs.accept(node_id, &guest, action, detail, Step::Sending, may);
+    let mut asked = Asked::new(&guest, action);
+    asked.detail = detail;
+    let job = jobs.accept(node_id, asked, may);
     let id = job.await?.id;
     let answer = client.raw(method, &path, &params).await;
     let after = match &answer {
@@ -549,9 +634,117 @@ pub async fn snapshot(
         SnapshotRequest::Delete => (Action::SnapshotDelete, Request::DeleteSnapshot { name }),
     };
     let jobs = &state.jobs;
-    let job = jobs.accept(node_id, &guest, action, &detail, Step::Sending, |_| false);
+    let mut asked = Asked::new(&guest, action);
+    asked.detail = &detail;
+    let job = jobs.accept(node_id, asked, |_| false);
     let job = job.await?;
     jobs.spawn(state, job.id, Some(request));
+    Ok(job)
+}
+
+pub enum New {
+    Container(NewContainer),
+    Vm(NewVm),
+    Clone(NewClone),
+}
+
+/// Makes a guest. What fails before Proxmox gets the request leaves nothing behind.
+pub async fn create(state: &AppState, node_id: i64, new: New) -> Result<Job> {
+    let checked = match &new {
+        New::Container(new) => new.check(),
+        New::Vm(new) => new.check(),
+        New::Clone(new) => new.check(),
+    };
+    checked.map_err(JobError::Invalid)?;
+    let (kind, vmid, name, action, request, left) = match new {
+        New::Container(new) => {
+            if new.needs_root() {
+                return Err(JobError::NeedsRoot.into());
+            }
+            let request = Request::Create(new.options());
+            let kind = GuestKind::Container;
+            (kind, new.vmid, new.name, Action::Create, request, vec![])
+        }
+        New::Vm(new) => {
+            let request = Request::Create(new.options());
+            let kind = GuestKind::Vm;
+            (kind, new.vmid, new.name, Action::Create, request, vec![])
+        }
+        New::Clone(new) => {
+            let request = Request::Clone {
+                template: new.template,
+                options: new.clone_options(),
+            };
+            let mut left = vec![Left::Settings(new.settings())];
+            left.extend(new.grow.map(Left::Grow));
+            left.extend(new.start.then_some(Left::Start));
+            let kind = GuestKind::Vm;
+            (kind, new.vmid, new.name, Action::Clone, request, left)
+        }
+    };
+    let client = check_free(state, node_id, vmid).await?;
+    // The list can lack guests that the token cannot see. The node knows them all.
+    if let Err(PveError::Api { .. }) = client.free_id(Some(vmid)).await {
+        return Err(JobError::IdTaken.into());
+    }
+    let asked = Asked {
+        guest: GuestId { kind, vmid },
+        name: &name,
+        action,
+        detail: "",
+        step: Step::Sending,
+        left,
+    };
+    let job = state.jobs.accept(node_id, asked, |_| false).await?;
+    state.jobs.spawn(state, job.id, Some(request));
+    Ok(job)
+}
+
+async fn check_free(state: &AppState, node_id: i64, vmid: u32) -> Result<PveClient> {
+    let client = state.nodes.client(node_id).await?;
+    if state.poller.online_node(node_id).is_none() {
+        return Err(JobError::NodeOff.into());
+    }
+    let _ = state.poller.read_guests(node_id).await;
+    if state.guests.get(node_id, vmid).is_ok() {
+        return Err(JobError::IdTaken.into());
+    }
+    Ok(client)
+}
+
+/// Deletes a guest that is off, if it is still the one that the user saw. `purge` also takes
+/// it out of the backup jobs.
+pub async fn delete(
+    state: &AppState,
+    node_id: i64,
+    vmid: u32,
+    identity: i64,
+    name: &str,
+    purge: bool,
+) -> Result<Job> {
+    state.guests.get(node_id, vmid)?;
+    let Some(node) = state.poller.online_node(node_id) else {
+        return Err(JobError::NodeOff.into());
+    };
+    // What cannot be checked is not deleted.
+    state.poller.read_guests(node_id).await?;
+    let guest = state.guests.get(node_id, vmid)?;
+    let client = state.nodes.client(node_id).await?;
+    let config = client.running_config(&node, guest.status.id()).await?;
+    state.guests.confirm(node_id, guest.status.id(), &config);
+    if state.guests.identity(node_id, vmid) != Some(identity) {
+        return Err(JobError::Replaced.into());
+    }
+    if guest.status.name != name {
+        return Err(JobError::OtherName.into());
+    }
+    if guest.status.running {
+        return Err(JobError::Running.into());
+    }
+    let asked = Asked::new(&guest, Action::Delete);
+    let job = state.jobs.accept(node_id, asked, |_| false).await?;
+    let request = Request::Delete { purge };
+    state.jobs.spawn(state, job.id, Some(request));
     Ok(job)
 }
 
@@ -582,8 +775,9 @@ async fn start_with_node(
     }
     let online = matches!(acting.view(), View::Online { .. });
     let jobs = &state.jobs;
-    let step = Step::WaitingForNode;
-    let job = jobs.accept(node_id, guest, Action::Start, "", step, |_| false);
+    let mut asked = Asked::new(guest, Action::Start);
+    asked.step = Step::WaitingForNode;
+    let job = jobs.accept(node_id, asked, |_| false);
     let job = job.await?;
     if !coming
         && !online
@@ -641,8 +835,68 @@ async fn run(state: &AppState, id: i64, request: Option<Request>) -> Result<()> 
         .await?;
     }
     let upid = jobs.get(id)?.upid.unwrap_or_default();
-    let end = follow(state, job.node_id, &upid).await?;
+    let mut end = follow(state, job.node_id, &upid).await?;
+    // After a restart this can be the task of a step after the clone.
+    if let Some(step) = &job.doing {
+        end = step.judge(end);
+    }
+    while end.1.is_none() && matches!(end.0, JobOutcome::Ok | JobOutcome::Warning) {
+        let Some(next) = jobs.get(id)?.left.first().cloned() else {
+            break;
+        };
+        let result = do_next(state, &job, &next).await?;
+        if result.0 != JobOutcome::Ok {
+            end = result;
+        }
+    }
     finish(state, id, end).await
+}
+
+/// Does one of the steps after a clone. The job says it before it is sent.
+async fn do_next(state: &AppState, job: &Job, next: &Left) -> Result<End> {
+    let Some(node) = state.poller.online_node(job.node_id) else {
+        return Ok(next.judge(End::failed("")));
+    };
+    let jobs = &state.jobs;
+    jobs.change(job.id, |job| {
+        job.step = Step::Sending;
+        job.doing = Some(job.left.remove(0));
+    })
+    .await?;
+    let client = state.nodes.client(job.node_id).await?;
+    let guest = GuestId {
+        kind: job.kind,
+        vmid: job.vmid,
+    };
+    let sent = match next {
+        Left::Settings(options) => client.change_hardware(&node, guest, options, "").await,
+        Left::Grow(Grow { disk, gib }) => {
+            let task = client.grow_disk(&node, guest, disk, *gib, "").await;
+            task.map(Some)
+        }
+        Left::Start => {
+            let task = client.guest_command(&node, guest, GuestCommand::Start);
+            task.await.map(Some)
+        }
+    };
+    let upid = match sent {
+        Ok(upid) => upid,
+        Err(PveError::Unreachable(message)) => {
+            return Ok(End(JobOutcome::Unknown, Some(Reason::NoAnswer), message));
+        }
+        Err(error) => return Ok(next.judge(End::failed(error))),
+    };
+    jobs.change(job.id, |job| {
+        job.step = Step::Running;
+        if let Some(upid) = &upid {
+            job.upid = Some(upid.clone());
+        }
+    })
+    .await?;
+    let Some(upid) = upid else {
+        return Ok(End(JobOutcome::Ok, None, String::new()));
+    };
+    Ok(next.judge(follow(state, job.node_id, &upid).await?))
 }
 
 enum Wait {
@@ -718,6 +972,9 @@ async fn finish(state: &AppState, id: i64, mut end: End) -> Result<()> {
     let good = matches!(end.0, JobOutcome::Ok | JobOutcome::Warning);
     if good && matches!(job.action, Action::Shutdown | Action::Stop) {
         state.guests.mark_stopped(job.node_id, job.vmid).await;
+    }
+    if good && job.action == Action::Delete {
+        state.guests.mark_deleted(job.node_id, job.vmid).await;
     }
     let limit = Duration::from_secs(10);
     let _ = tokio::time::timeout(limit, state.poller.read_guests(job.node_id)).await;

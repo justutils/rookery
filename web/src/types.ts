@@ -156,7 +156,8 @@ export interface Job {
   ended: number | null;
   outcome: "ok" | "warning" | "failed" | "unknown" | null;
   /** Why it ended, when Proxmox did not say it. */
-  reason: "node_timeout" | "interrupted" | "no_answer" | "task_forgotten" | "guest_gone" | "node_off" | "node_lost" | null;
+  reason: "node_timeout" | "interrupted" | "no_answer" | "task_forgotten" | "guest_gone" | "node_off" | "node_lost"
+    | "settings_left" | "disk_left" | "start_left" | null;
   message: string;
 }
 
