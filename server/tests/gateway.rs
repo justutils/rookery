@@ -399,7 +399,11 @@ async fn tasks_are_followed_by_their_new_id() {
         "GET",
         &format!("{NODE}/tasks/{real}/log"),
         200,
-        fixture("task-log"),
+        json!([
+            { "n": 1, "t": format!("starting CT 102: {real}") },
+            { "n": 2, "t": "unable to stop VM '101' - project 4096, vm-102-disk-0, VM 1000000" },
+            { "n": 3, "t": "TASK OK" },
+        ]),
     );
     let reply = client.get(&format!("{NODE}/tasks/{shown}/status")).await;
     let mut expected = fixture("task-status");
@@ -410,7 +414,12 @@ async fn tasks_are_followed_by_their_new_id() {
     let reply = client
         .get(&format!("{NODE}/tasks/{escaped}/log?start=0&limit=50"))
         .await;
-    assert_eq!(reply.data(), &fixture("task-log"));
+    let expected = json!([
+        { "n": 1, "t": format!("starting CT 2000102: {shown}") },
+        { "n": 2, "t": "unable to stop VM '2000101' - project 4096, vm-102-disk-0, VM 1000000" },
+        { "n": 3, "t": "TASK OK" },
+    ]);
+    assert_eq!(reply.data(), &expected);
     let reply = client.get(&format!("{NODE}/tasks/{real}/status")).await;
     assert_eq!(reply.error(), (400, "Parameter verification failed."));
     assert!(reply.body["errors"]["upid"].is_string());

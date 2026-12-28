@@ -67,6 +67,19 @@ CREATE TABLE api_grants (
 CREATE TABLE api_actions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
 ",
+    "CREATE TABLE api_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_id INTEGER NOT NULL REFERENCES api_tokens (id) ON DELETE CASCADE,
+  node_id INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
+  upid TEXT NOT NULL);
+CREATE INDEX api_tasks_of ON api_tasks (token_id, node_id, upid);
+CREATE INDEX api_tasks_node ON api_tasks (node_id);
+INSERT INTO api_tasks (token_id, node_id, upid)
+  SELECT t.id, n.id, a.data ->> 'upid' FROM api_actions a
+  JOIN api_tokens t ON t.id = a.data ->> 'token_id'
+  JOIN nodes n ON n.id = a.data ->> 'node_id'
+  WHERE a.data ->> 'upid' IS NOT NULL ORDER BY a.id;
+",
 ];
 
 #[derive(Clone)]
@@ -188,5 +201,40 @@ mod tests {
             .pragma_update(None, "user_version", 99)
             .unwrap();
         assert!(Db::open(&path).is_err());
+    }
+
+    #[tokio::test]
+    async fn tasks_of_tokens_survive_the_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let old = Connection::open(&path).unwrap();
+        let before = MIGRATIONS
+            .iter()
+            .position(|one| one.contains("TABLE api_tasks"));
+        let before = before.unwrap();
+        for migration in &MIGRATIONS[..before] {
+            old.execute_batch(migration).unwrap();
+        }
+        old.pragma_update(None, "user_version", before as u32)
+            .unwrap();
+        old.execute_batch(
+            "INSERT INTO nodes (id, name, host, port, pve_node, fingerprint, token_id,
+               token_secret, mode)
+               VALUES (5, 'a', '192.0.2.10', 8006, 'node-a', '', '', x'00', 'always');
+             INSERT INTO api_tokens (id, name, hash, created_at) VALUES (1, 'one', x'00', 0);
+             INSERT INTO api_actions (data) VALUES
+               ('{\"token_id\":1,\"node_id\":5,\"upid\":\"UPID:a\"}'),
+               ('{\"token_id\":1,\"node_id\":5,\"upid\":null}'),
+               ('{\"token_id\":2,\"node_id\":5,\"upid\":\"UPID:gone\"}');",
+        )
+        .unwrap();
+        drop(old);
+        let db = Db::open(&path).unwrap();
+        let tasks = db.call(|connection| {
+            let mut all = connection.prepare("SELECT upid FROM api_tasks")?;
+            let all = all.query_map([], |row| row.get::<_, String>(0))?;
+            Ok(all.collect::<rusqlite::Result<Vec<_>>>()?)
+        });
+        assert_eq!(tasks.await.unwrap(), ["UPID:a"]);
     }
 }

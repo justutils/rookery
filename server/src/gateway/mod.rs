@@ -478,6 +478,12 @@ impl<'a> Ask<'a> {
                 }
                 let mut body = self.pass(node, &self.params).await?;
                 self.translate(node, &mut body["data"]);
+                // The lines of a log.
+                for line in body["data"].as_array_mut().into_iter().flatten() {
+                    if let Some(text) = line["t"].as_str() {
+                        line["t"] = json!(ids::log_to_api(node, text));
+                    }
+                }
                 Ok(Answer::body(body))
             }
             Work::Power(_)

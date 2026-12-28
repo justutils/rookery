@@ -414,3 +414,26 @@ async fn saving_a_token_does_not_give_an_old_permission_to_a_new_guest() {
     );
     assert_eq!(save(false).await.0, 200);
 }
+
+#[tokio::test]
+async fn tokens_are_by_name_also_after_a_failed_revoke() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let mut ids = Vec::new();
+    for name in ["beta", "Alpha", "gamma"] {
+        ids.push(created(&admin, name, everything(&["VM.Audit"])).await.0);
+    }
+    let names = || -> Vec<_> {
+        let tokens = server.state.tokens.list().into_iter();
+        tokens.map(|one| one.name).collect()
+    };
+    assert_eq!(names(), ["Alpha", "beta", "gamma"]);
+    let broken = "CREATE TRIGGER stop BEFORE DELETE ON api_tokens
+                  BEGIN SELECT RAISE(ABORT, 'no'); END";
+    let work = move |connection: &mut rusqlite::Connection| Ok(connection.execute_batch(broken)?);
+    server.state.db.call(work).await.unwrap();
+    let path = format!("/api/tokens/{}", ids[0]);
+    let (status, _) = admin.send(Method::DELETE, &path, Value::Null).await;
+    assert_eq!(status, 500);
+    assert_eq!(names(), ["Alpha", "beta", "gamma"]);
+}

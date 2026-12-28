@@ -10,6 +10,8 @@ use crate::db::Db;
 
 /// The older ones go away.
 const KEEP: i64 = 1000;
+/// Of each token.
+const KEEP_TASKS: i64 = 10_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Entry {
@@ -50,6 +52,17 @@ impl Record {
             transaction.execute("INSERT INTO api_actions (data) VALUES (?1)", [text])?;
             let oldest = transaction.last_insert_rowid() - KEEP;
             transaction.execute("DELETE FROM api_actions WHERE id <= ?1", [oldest])?;
+            if let Some(upid) = &entry.upid {
+                // The token or the node can be gone by now.
+                let sql = "INSERT INTO api_tasks (token_id, node_id, upid)
+                           SELECT t.id, n.id, ?3 FROM api_tokens t, nodes n
+                           WHERE t.id = ?1 AND n.id = ?2";
+                transaction.execute(sql, params![entry.token_id, entry.node_id, upid])?;
+                let sql = "DELETE FROM api_tasks WHERE token_id = ?1 AND id <=
+                           (SELECT id FROM api_tasks WHERE token_id = ?1
+                            ORDER BY id DESC LIMIT 1 OFFSET ?2)";
+                transaction.execute(sql, [entry.token_id, KEEP_TASKS])?;
+            }
             Ok(transaction.commit()?)
         };
         self.db.call(insert).await
@@ -73,9 +86,7 @@ impl Record {
     /// The tasks that a token started on a node.
     pub async fn tasks(&self, token_id: i64, node_id: i64) -> Result<HashSet<String>> {
         let read = move |connection: &mut rusqlite::Connection| {
-            let sql = "SELECT data ->> 'upid' FROM api_actions
-                       WHERE data ->> 'token_id' = ?1 AND data ->> 'node_id' = ?2
-                         AND data ->> 'upid' IS NOT NULL";
+            let sql = "SELECT upid FROM api_tasks WHERE token_id = ?1 AND node_id = ?2";
             let mut statement = connection.prepare(sql)?;
             let rows = statement.query_map(params![token_id, node_id], |row| row.get(0))?;
             Ok(rows.collect::<Result<_, _>>()?)

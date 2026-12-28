@@ -751,3 +751,31 @@ async fn permission_for_a_guest_is_checked_with_the_node() {
         assert_eq!(all.post(&start, &[]).await.status, 200);
     }
 }
+
+/// Other tokens can fill the list of the latest actions.
+#[tokio::test]
+async fn own_task_is_known_after_many_other_actions() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    guests(&fake, "stopped");
+    let admin = server.set_up().await;
+    add(&server, &admin, &fake, json!({})).await;
+    let client = with(&server, &admin, &["VM.PowerMgmt"]).await;
+    let start = format!("{REAL_CT}/status/start");
+    let real = accept(&fake, "POST", &start, "vzstart", 102);
+    let reply = client.post(&format!("{CT}/status/start"), &[]).await;
+    let own = reply.data().as_str().unwrap().to_owned();
+    let work = |connection: &mut rusqlite::Connection| {
+        let sql = "UPDATE sqlite_sequence SET seq = seq + 2000 WHERE name = 'api_actions'";
+        Ok(connection.execute(sql, [])?)
+    };
+    server.state.db.call(work).await.unwrap();
+    // This one pushes the first out of the list.
+    let snapshot = format!("{CT}/snapshot");
+    let refused = client.post(&snapshot, &[("snapname", "a")]).await;
+    assert_eq!(refused.status, 403);
+    assert_eq!(record(&admin).await.len(), 1);
+    let log = format!("/nodes/node-a/tasks/{real}/log");
+    fake.respond("GET", &log, 200, json!([]));
+    let reply = client.get(&format!("/nodes/node-a/tasks/{own}/log")).await;
+    assert_eq!(reply.data(), &json!([]));
+}

@@ -176,9 +176,12 @@ impl Tokens {
         })
     }
 
+    /// By name.
     pub fn list(&self) -> Vec<Token> {
         let entries = self.lock();
-        entries.iter().map(|entry| entry.token.clone()).collect()
+        let mut tokens: Vec<_> = entries.iter().map(|entry| entry.token.clone()).collect();
+        tokens.sort_by_cached_key(|token| token.name.to_ascii_lowercase());
+        tokens
     }
 
     /// Returns the secret too. Only its hash stays here.
@@ -316,14 +319,6 @@ impl Tokens {
             }
         }
         Some(token)
-    }
-
-    /// Whether a token is still good, with the permissions it has now.
-    pub fn current(&self, id: i64, now: i64) -> Option<Token> {
-        let entries = self.lock();
-        let entry = entries.iter().find(|entry| entry.token.id == id)?;
-        let good = entry.token.expires_at.is_none_or(|end| end > now);
-        good.then(|| entry.token.clone())
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Entry>> {

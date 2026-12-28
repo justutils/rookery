@@ -72,9 +72,7 @@ impl Map {
 
     /// Nothing for a task of a guest whose ID is too large for the API.
     pub fn upid_to_api(&self, node: &Node, upid: &str) -> Option<String> {
-        rewrite(upid, node.name_in_api(), |id| {
-            Some(to_api(node.api_prefix, id.parse().ok()?)?.to_string())
-        })
+        upid_to_api(node, upid)
     }
 
     /// The node of a task, and the ID that the node gave it.
@@ -87,7 +85,13 @@ impl Map {
     }
 }
 
-/// The words that stand before the ID of a guest in the errors of Proxmox. Elsewhere the
+fn upid_to_api(node: &Node, upid: &str) -> Option<String> {
+    rewrite(upid, node.name_in_api(), |id| {
+        Some(to_api(node.api_prefix, id.parse().ok()?)?.to_string())
+    })
+}
+
+/// The words that stand before the ID of a guest in the texts of Proxmox. Elsewhere the
 /// same digits are something else: a time, or a part of the name of a disk.
 const BEFORE_IDS: &[&str] = &[
     "VM ",
@@ -106,27 +110,57 @@ const BEFORE_IDS: &[&str] = &[
 
 /// An error of a node about `vmid`, with the name and the ID that the client knows.
 pub fn text_to_api(node: &Node, vmid: Option<u32>, text: &str) -> String {
+    translate(node, text, |id| vmid == Some(id))
+}
+
+/// A line of the log of a task. It can name every guest of the node, and other tasks.
+pub fn log_to_api(node: &Node, text: &str) -> String {
+    let mut result = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("UPID:") {
+        let (before, from) = rest.split_at(start);
+        result.push_str(&translate(node, before, |_| true));
+        let end = from.match_indices(':').nth(7).map(|(at, _)| at + 1);
+        let upid = &from[..end.unwrap_or("UPID:".len())];
+        match upid_to_api(node, upid) {
+            Some(upid) => result.push_str(&upid),
+            None => result.push_str(upid),
+        }
+        rest = &from[upid.len()..];
+    }
+    result + &translate(node, rest, |_| true)
+}
+
+fn translate(node: &Node, text: &str, wanted: impl Fn(u32) -> bool) -> String {
     let real = format!("nodes/{}/", node.pve_node);
     let text = text.replace(&real, &format!("nodes/{}/", node.name_in_api()));
-    let id = vmid.and_then(|vmid| Some((vmid.to_string(), to_api(node.api_prefix, vmid)?)));
-    let Some((vmid, id)) = id else {
-        return text;
-    };
     let mut result = String::new();
     let mut rest = text.as_str();
-    while let Some(start) = rest.find(&vmid) {
-        let (before, after) = (&rest[..start], &rest[start + vmid.len()..]);
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+        let (before, from) = rest.split_at(start);
         result.push_str(before);
-        let word = result.trim_end_matches(['\'', '"']);
-        let named = BEFORE_IDS.iter().any(|one| word.ends_with(one));
-        if named && !after.starts_with(|c: char| c.is_ascii_digit()) {
-            result.push_str(&id.to_string());
-        } else {
-            result.push_str(&vmid);
+        let end = from.find(|c: char| !c.is_ascii_digit());
+        let (digits, after) = from.split_at(end.unwrap_or(from.len()));
+        let id = digits.parse().ok().filter(|id| *id >= 100 && wanted(*id));
+        let id = id.filter(|_| stands_before_id(&result));
+        match id.and_then(|id| to_api(node.api_prefix, id)) {
+            Some(id) => result.push_str(&id.to_string()),
+            None => result.push_str(digits),
         }
         rest = after;
     }
     result + rest
+}
+
+/// Whether the text ends with one of the words, and not with a longer one such as "project".
+fn stands_before_id(text: &str) -> bool {
+    let text = text.trim_end_matches(['\'', '"']);
+    BEFORE_IDS.iter().any(|word| {
+        let before = text.strip_suffix(word);
+        before.is_some_and(|before| {
+            word.starts_with('/') || !before.ends_with(|c: char| c.is_alphanumeric())
+        })
+    })
 }
 
 /// Changes the node and the guest of a task ID:

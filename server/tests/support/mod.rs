@@ -254,6 +254,7 @@ pub fn downgrade(connection: &rusqlite::Connection, version: u32) {
          DELETE FROM settings WHERE key = 'last_api_prefix';",
         "DROP TABLE api_grants; DROP TABLE api_tokens; DROP TABLE api_actions;
          ALTER TABLE guests DROP COLUMN identity;",
+        "DROP TABLE api_tasks;",
     ];
     for sql in undo[version as usize - 1..].iter().rev() {
         connection.execute_batch(sql).unwrap();

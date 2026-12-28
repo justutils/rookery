@@ -151,8 +151,8 @@ An address there, such as `"192.0.2.5:8006"`, moves it.
 
 - No Proxmox logins and tickets, consoles, uploads, backups, or creating and deleting guests. Their privileges are in the form, closed.
 - Every wrong token waits before its answer, so guessing is slow.
-- The text of a task log is the one of the node, with its own IDs and names.
-- A token without `Sys.Audit` sees only the tasks among its last actions.
+- In task logs, names of disks and lines that repeat a command keep the real IDs.
+- Without `Sys.Audit`, a token sees its own last 10,000 tasks.
 - Rookery passes tags as they are. Give its token on the nodes only the privileges of the [installation guide](installation.md#4-create-a-token-on-each-node): with `Sys.Modify` there, a program could also set the tags that Proxmox reserves.
 - A program that asks for more than these calls may work in part. If you use one, compare the calls that it makes with this page.
 
