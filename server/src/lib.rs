@@ -31,6 +31,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use axum_server::tls_rustls::RustlsConfig;
+use rustls::ServerConfig;
 
 use crate::auth::Auth;
 use crate::cache::Cache;
@@ -145,16 +146,43 @@ impl Drop for StopAll {
     }
 }
 
-/// Polls the nodes and answers HTTPS requests on `listener` until the task is dropped.
-pub async fn serve(state: AppState, listener: TcpListener) -> Result<()> {
+/// Opens the port of the API. Something else can have it, for example Proxmox itself. The
+/// pages work all the same, and serve the API too.
+pub fn listen_for_api(address: SocketAddr) -> Option<TcpListener> {
+    match TcpListener::bind(address) {
+        Ok(listener) => {
+            tracing::info!("API on https://{address}/api2/json");
+            Some(listener)
+        }
+        Err(error) => {
+            tracing::warn!(
+                "the API cannot use {address}: {error}. It answers on the port of the pages"
+            );
+            None
+        }
+    }
+}
+
+/// Polls the nodes and answers HTTPS requests until the task is dropped. Only the API
+/// answers on `api`.
+pub async fn serve(state: AppState, listener: TcpListener, api: Option<TcpListener>) -> Result<()> {
     listener.set_nonblocking(true)?;
-    let tls = RustlsConfig::from_config(tls::server_config(&state).await?);
+    let config = tls::server_config(&state).await?;
     let _stop = StopAll(state.poller.clone(), state.jobs.clone());
     state.poller.start().await?;
     state.jobs.resume(&state).await?;
-    let app = api::router(state).into_make_service_with_connect_info::<SocketAddr>();
-    axum_server::from_tcp_rustls(listener, tls)?
-        .serve(app)
-        .await?;
+    let app = api::router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
+    let tls = RustlsConfig::from_config(config.clone());
+    let pages = axum_server::from_tcp_rustls(listener, tls)?.serve(app);
+    let Some(api) = api else {
+        return Ok(pages.await?);
+    };
+    api.set_nonblocking(true)?;
+    // HTTP/2 has no text in the status line, where Proxmox puts its errors.
+    let mut config = ServerConfig::clone(&config);
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let tls = RustlsConfig::from_config(Arc::new(config));
+    let api = axum_server::from_tcp_rustls(api, tls)?.serve(api::gateway_alone(state));
+    tokio::try_join!(pages, api)?;
     Ok(())
 }

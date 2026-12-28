@@ -48,7 +48,7 @@ async fn main() -> Result<()> {
 }
 
 async fn serve(config: Config) -> Result<()> {
-    let address = config.listen;
+    let (address, api) = (config.listen, config.api_address());
     let state = AppState::open(config).await?;
     if let Some(code) = state.auth.setup_code() {
         tracing::info!("no password yet. Open the console and enter this code: {code}");
@@ -56,9 +56,10 @@ async fn serve(config: Config) -> Result<()> {
     let listener =
         TcpListener::bind(address).with_context(|| format!("cannot listen on {address}"))?;
     tracing::info!("listening on https://{address}");
+    let api = api.and_then(rookery::listen_for_api);
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {
-        result = rookery::serve(state, listener) => result,
+        result = rookery::serve(state, listener, api) => result,
         _ = terminate.recv() => Ok(()),
         _ = tokio::signal::ctrl_c() => Ok(()),
     }

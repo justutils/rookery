@@ -37,6 +37,8 @@ done
 
 inside dpkg -i /root/rookery.deb
 health || fail "the service does not answer after the installation"
+api() { inside curl -ks -o /dev/null -w '%{http_code}' https://127.0.0.1:8006/api2/json/version; }
+[ "$(api)" = 401 ] || fail "the API does not answer on its port"
 inside systemctl is-enabled -q rookery || fail "the service does not start at boot"
 inside journalctl -u rookery --no-pager | grep -q "enter this code" || fail "no setup code in the log"
 [ "$(inside stat -c '%U %a' /var/lib/rookery)" = "rookery 700" ] || fail "wrong owner or mode of the data"

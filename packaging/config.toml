@@ -4,6 +4,10 @@
 # Address and port of the console.
 listen = "0.0.0.0:8443"
 
+# The API for the clients of Proxmox answers here, and on the port above too.
+# Without this line: port 8006 at the address above. "off" closes it.
+# api_listen = "0.0.0.0:8006"
+
 # Your own certificate, in place of the generated one. Set both or neither.
 # The user "rookery" must be able to read the files.
 # tls_cert = "/etc/rookery/cert.pem"

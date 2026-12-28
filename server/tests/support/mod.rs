@@ -15,7 +15,7 @@ use reqwest::{Method, RequestBuilder, Response};
 use rookery::clock::Clock;
 use rookery::{
     AppState,
-    config::{Config, Timing},
+    config::{ApiListen, Config, Timing},
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -34,6 +34,7 @@ thread_local! {
 pub fn config(data_dir: &Path) -> Config {
     Config {
         listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        api_listen: ApiListen::Off,
         data_dir: data_dir.to_owned(),
         tls_cert: None,
         tls_key: None,
@@ -72,6 +73,8 @@ pub struct TestServer {
     pub clock: Arc<TestClock>,
     pub dir: TempDir,
     pub address: SocketAddr,
+    /// Where only the API answers.
+    pub api: SocketAddr,
     pub http: reqwest::Client,
     task: tokio::task::JoinHandle<()>,
 }
@@ -89,8 +92,12 @@ impl TestServer {
         let served = state.clone();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = listener.local_addr().unwrap();
+        let api_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let api = api_listener.local_addr().unwrap();
         let task = tokio::spawn(async move {
-            rookery::serve(served, listener).await.unwrap();
+            rookery::serve(served, listener, Some(api_listener))
+                .await
+                .unwrap();
         });
         let http = reqwest::Client::builder()
             .no_proxy()
@@ -103,6 +110,7 @@ impl TestServer {
             clock,
             dir,
             address,
+            api,
             http,
             task,
         }

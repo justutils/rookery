@@ -59,6 +59,7 @@ A `dev.toml` for local use:
 
 ```toml
 listen = "127.0.0.1:8443"
+api_listen = "off"
 data_dir = "target/dev-data"
 ```
 

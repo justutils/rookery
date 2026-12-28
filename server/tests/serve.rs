@@ -90,3 +90,60 @@ async fn missing_key_with_existing_data_is_an_error() {
     assert!(error.to_string().contains("rookery.key"), "{error}");
     assert!(!key.exists());
 }
+
+#[tokio::test]
+async fn api_port_serves_only_the_api() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let client = support::client::Client::full(&server, &admin).await;
+    let url = |path: &str| format!("https://{}{path}", server.api);
+    for path in ["/", "/api/health", "/api/session", "/console.html", "/api3"] {
+        let response = server.http.get(url(path)).send().await.unwrap();
+        assert_eq!(response.status(), 404, "{path}");
+    }
+    // A client that knows HTTP/2 gets HTTP/1.1, which has a text in the status line.
+    let asked = server.http.get(url("/api2/json/version"));
+    let response = asked.send().await.unwrap();
+    assert_eq!(response.version(), reqwest::Version::HTTP_11);
+    let answer = support::client::reply(response).await;
+    assert_eq!(answer.error(), (401, "No ticket"));
+    let asked = server.http.get(url("/api2/json/nothing"));
+    let asked = asked.header("authorization", &client.header);
+    let answer = support::client::reply(asked.send().await.unwrap()).await;
+    let text = "Method 'GET /nothing' not implemented";
+    assert_eq!(answer.error(), (501, text));
+    for origin in [url(""), server.url("")] {
+        let asked = server
+            .http
+            .get(format!("{origin}/api2/json/access/permissions"));
+        let asked = asked.header("authorization", &client.header);
+        assert_eq!(asked.send().await.unwrap().status(), 200, "{origin}");
+    }
+    // Both ports have the same certificate.
+    let response = server.http.get(url("/")).send().await.unwrap();
+    let info = response
+        .extensions()
+        .get::<reqwest::tls::TlsInfo>()
+        .unwrap();
+    assert_eq!(info.peer_certificate().unwrap(), server.certificate().await);
+}
+
+#[tokio::test]
+async fn busy_api_port_does_not_stop_rookery() {
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = other.local_addr().unwrap();
+    assert!(rookery::listen_for_api(address).is_none());
+    drop(other);
+    assert!(rookery::listen_for_api(address).is_some());
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = rookery::AppState::open(support::config(dir.path()))
+        .await
+        .unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}/api/health", listener.local_addr().unwrap());
+    let task = tokio::spawn(rookery::serve(state, listener, None));
+    let http = support::client::http1();
+    assert_eq!(http.get(url).send().await.unwrap().status(), 200);
+    task.abort();
+}

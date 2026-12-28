@@ -64,7 +64,7 @@ async fn main() {
             "fingerprint": fake.fingerprint(),
         })),
     });
-    tokio::spawn(rookery::serve(state, listener));
+    tokio::spawn(rookery::serve(state, listener, None));
     println!("{info}");
 
     let (sender, mut commands) = tokio::sync::mpsc::channel(1);

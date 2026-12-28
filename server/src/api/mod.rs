@@ -112,6 +112,11 @@ fn gateway() -> Router<AppState> {
         .route("/api2/", any(gateway::serve))
 }
 
+/// What answers on the port of the API.
+pub fn gateway_alone(state: AppState) -> axum::routing::IntoMakeService<Router> {
+    gateway().with_state(state).into_make_service()
+}
+
 async fn health() -> Json<Value> {
     Json(json!({ "ok": true }))
 }

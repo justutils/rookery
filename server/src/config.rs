@@ -5,12 +5,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub listen: SocketAddr,
+    /// Where the API answers alone, for the clients of Proxmox.
+    pub api_listen: ApiListen,
     pub data_dir: PathBuf,
     /// PEM files of a certificate to use in place of the generated one.
     pub tls_cert: Option<PathBuf>,
@@ -20,6 +23,30 @@ pub struct Config {
     pub wake_port: u16,
     #[serde(skip)]
     pub timing: Timing,
+}
+
+/// In the file it is an address or "off".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ApiListen {
+    /// On the port of Proxmox, at the address of the pages.
+    #[default]
+    Usual,
+    At(SocketAddr),
+    Off,
+}
+
+/// The port that the clients of Proxmox try first.
+const API_PORT: u16 = 8006;
+
+impl<'de> Deserialize<'de> for ApiListen {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        let text = String::deserialize(input)?;
+        if text == "off" {
+            return Ok(ApiListen::Off);
+        }
+        let address = text.parse().map(ApiListen::At);
+        address.map_err(|_| D::Error::custom("use an address with a port, or \"off\""))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -60,6 +87,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             listen: SocketAddr::from((Ipv4Addr::UNSPECIFIED, 8443)),
+            api_listen: ApiListen::default(),
             data_dir: PathBuf::from("/var/lib/rookery"),
             tls_cert: None,
             tls_key: None,
@@ -70,6 +98,15 @@ impl Default for Config {
 }
 
 impl Config {
+    /// The address of the API alone, if it has one.
+    pub fn api_address(&self) -> Option<SocketAddr> {
+        match self.api_listen {
+            ApiListen::Usual => Some(SocketAddr::new(self.listen.ip(), API_PORT)),
+            ApiListen::At(address) => Some(address),
+            ApiListen::Off => None,
+        }
+    }
+
     pub fn load(path: &Path) -> Result<Config> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read {}", path.display()))?;
@@ -100,6 +137,23 @@ mod tests {
         let config = load("").unwrap();
         assert_eq!(config.listen.to_string(), "0.0.0.0:8443");
         assert_eq!(config.data_dir, Path::new("/var/lib/rookery"));
+    }
+
+    #[test]
+    fn api_has_the_port_of_proxmox_unless_told_otherwise() {
+        let address = |text: &str| {
+            let address = load(text).unwrap().api_address();
+            address.map(|address| address.to_string())
+        };
+        assert_eq!(address("").as_deref(), Some("0.0.0.0:8006"));
+        // A console that is not open to the network does not open the API either.
+        let local = address("listen = '127.0.0.1:8443'");
+        assert_eq!(local.as_deref(), Some("127.0.0.1:8006"));
+        let other = address("api_listen = '192.0.2.5:9000'");
+        assert_eq!(other.as_deref(), Some("192.0.2.5:9000"));
+        assert_eq!(address("api_listen = 'off'"), None);
+        let error = load("api_listen = 'no'").unwrap_err();
+        assert!(format!("{error:#}").contains("or \"off\""), "{error:#}");
     }
 
     #[test]
