@@ -88,6 +88,37 @@ sub clean_permissions {
 my %storages = map { $_ => $_ } qw(local local-lvm local-zfs);
 my $storage_count = 0;
 
+# The names of the files can tell what someone runs.
+sub clean_volumes {
+    my ($volumes, $kind, $ending) = @_;
+    my $count = 0;
+    return [map { +{
+        volid => "local:$kind-" . ++$count . $ending,
+        content => $_->{content}, format => $_->{format}, size => $_->{size}, ctime => $_->{ctime},
+    } } @$volumes];
+}
+
+sub clean_bridges {
+    my ($bridges) = @_;
+    my ($count, @clean) = (0);
+    for my $bridge (@$bridges) {
+        my %new = (iface => 'vmbr' . $count++);
+        exists $bridge->{$_} and $new{$_} = $bridge->{$_} for qw(type active autostart bridge_vlan_aware);
+        $new{comments} = "redacted\n" if defined $bridge->{comments};
+        push @clean, \%new;
+    }
+    return \@clean;
+}
+
+# The list is the same for everyone. Two entries are enough.
+sub clean_official {
+    my ($templates) = @_;
+    my @sorted = sort { $a->{template} cmp $b->{template} } @$templates;
+    my @kept = qw(template package os section type version headline architecture);
+    return [map { my $one = $_; +{ map { $_ => $one->{$_} } grep { defined $one->{$_} } @kept } }
+        grep { defined } @sorted[0, 1]];
+}
+
 sub clean_storages {
     my ($storages) = @_;
     my $clean = clean('', $storages);
@@ -95,6 +126,7 @@ sub clean_storages {
         my $name = $storages->[$i]->{storage};
         $storages{$name} //= 'storage-' . ++$storage_count;
         $clean->[$i]->{storage} = $storages{$name};
+        $clean->[$i]->{content} = $storages->[$i]->{content};
     }
     return $clean;
 }
@@ -315,6 +347,22 @@ sub optional {
         print "Left out $name: $reason.\n";
     }
 }
+
+for my $kind (['vztmpl', 'vztmpl/template', '.tar.zst'], ['iso', 'iso/image', '.iso']) {
+    my ($content, @names) = @$kind;
+    my ($storage) = grep { $_->{active} && ($_->{content} // '') =~ /\b$content\b/ }
+        @{ fetch("/nodes/$local/storage") };
+    if (!$storage) {
+        print "Left out storage-content-$content: no storage has them.\n";
+        next;
+    }
+    optional("storage-content-$content", 'it cannot be read', sub {
+        clean_volumes(fetch("/nodes/$local/storage/$storage->{storage}/content", '--content', $content), @names);
+    });
+}
+optional('network-bridges', 'it cannot be read',
+    sub { clean_bridges(fetch("/nodes/$local/network", '--type', 'any_bridge')) });
+optional('aplinfo', 'it cannot be read', sub { clean_official(fetch("/nodes/$local/aplinfo")) });
 
 for my $kind (qw(lxc qemu)) {
     my @guests = grep { !$_->{template} } @{ fetch("/nodes/$local/$kind") };

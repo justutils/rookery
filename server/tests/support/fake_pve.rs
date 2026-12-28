@@ -117,6 +117,22 @@ impl FakePve {
                 include_str!("../fixtures/pve/storage.json"),
             ),
             (
+                "/nodes/node-a/storage/local/content?content=vztmpl",
+                include_str!("../fixtures/pve/storage-content-vztmpl.json"),
+            ),
+            (
+                "/nodes/node-a/storage/local/content?content=iso",
+                include_str!("../fixtures/pve/storage-content-iso.json"),
+            ),
+            (
+                "/nodes/node-a/network",
+                include_str!("../fixtures/pve/network-bridges.json"),
+            ),
+            (
+                "/nodes/node-a/aplinfo",
+                include_str!("../fixtures/pve/aplinfo.json"),
+            ),
+            (
                 "/nodes/node-a/rrddata",
                 include_str!("../fixtures/pve/rrddata-hour.json"),
             ),
@@ -176,6 +192,7 @@ impl FakePve {
             fake.respond("GET", &path, 200, json!({ "hasFeature": 1 }));
         }
         fake.respond("POST", "/nodes/node-a/status", 200, Value::Null);
+        fake.respond("GET", "/cluster/nextid", 200, json!("103"));
         for (path, data) in fake_console::answers() {
             fake.respond("POST", path, 200, data);
         }

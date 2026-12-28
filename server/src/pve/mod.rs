@@ -10,14 +10,16 @@ pub(crate) use client::guest_path;
 pub(crate) use client::task_path;
 pub use client::{
     GuestCommand, NOT_CONNECTED, NodeCommand, PveClient, Raw, RawError, is_snapshot_name,
+    is_storage_name,
 };
 pub use console::{Console, FRAME, NodeSocket, Screen};
 pub use fingerprint::read_fingerprint;
 pub use journal::{LogPage, LogQuery};
 pub(crate) use types::into_config;
 pub use types::{
-    Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Interface, Level, LogEntry, NodeStatus,
-    Outcome, Package, Permissions, Range, Sample, Snapshot, Storage, Task, TaskState, Version,
+    Bridge, Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Holds, Interface, Level, LogEntry,
+    NodeStatus, Official, Outcome, Package, Permissions, Range, Sample, Snapshot, Storage, Task,
+    TaskState, Version, Volume,
 };
 
 /// The first version whose journal has levels.
@@ -45,6 +47,14 @@ pub fn missing_privileges(permissions: &Permissions, pve_node: &str) -> Vec<Miss
         ("/vms", "VM.Config.CPU"),
         ("/vms", "VM.Config.Memory"),
         ("/vms", "VM.Config.Network"),
+        ("/vms", "VM.Allocate"),
+        ("/vms", "VM.Clone"),
+        ("/vms", "VM.Config.Disk"),
+        ("/vms", "VM.Config.HWType"),
+        ("/vms", "VM.Config.Cloudinit"),
+        ("/storage", "Datastore.AllocateSpace"),
+        ("/storage", "Datastore.AllocateTemplate"),
+        ("/sdn", "SDN.Use"),
     ]
     .into_iter()
     .filter(|(path, privilege)| !permissions.has(path, privilege))

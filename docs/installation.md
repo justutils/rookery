@@ -37,7 +37,7 @@ Open `https://CONTAINER-ADDRESS:8443`. The browser warns about the certificate, 
 Run these commands on every node, as root:
 
 ```sh
-pveum role add Rookery --privs "Sys.Audit Sys.PowerMgmt Sys.Syslog Datastore.Audit VM.Audit VM.PowerMgmt VM.Console VM.Snapshot VM.GuestAgent.Audit VM.Config.Options VM.Config.CPU VM.Config.Memory VM.Config.Network"
+pveum role add Rookery --privs "Sys.Audit Sys.PowerMgmt Sys.Syslog Datastore.Audit VM.Audit VM.PowerMgmt VM.Console VM.Snapshot VM.GuestAgent.Audit VM.Config.Options VM.Config.CPU VM.Config.Memory VM.Config.Network VM.Allocate VM.Clone VM.Config.Disk VM.Config.HWType VM.Config.Cloudinit Datastore.AllocateSpace Datastore.AllocateTemplate SDN.Use"
 pveum user add rookery@pve
 pveum acl modify / --users rookery@pve --roles Rookery
 pveum user token add rookery@pve panel --privsep 1
@@ -59,14 +59,21 @@ The fourth command shows the token's secret. Proxmox does not show it again.
 | `VM.GuestAgent.Audit` | Reading the IP addresses of VMs, through their guest agent |
 | `VM.Config.Options` | Changing the name of a VM, and notes, tags and start at boot of every guest |
 | `VM.Config.CPU`, `VM.Config.Memory` | Changing cores, RAM and swap |
-| `VM.Config.Network` | Changing the name of a container |
+| `VM.Config.Network` | Changing the name of a container, and the network cards of every guest |
+| `VM.Allocate` | Creating and deleting guests |
+| `VM.Clone` | Creating a VM from a template |
+| `VM.Config.Disk` | Adding and growing disks |
+| `VM.Config.HWType`, `VM.Config.Cloudinit` | Creating VMs, and setting the user, SSH key and address of a clone |
+| `Datastore.AllocateSpace` | Making disks on the storages |
+| `Datastore.AllocateTemplate` | Downloading the official container templates |
+| `SDN.Use` | Connecting guests to the bridges |
 
 Every privilege after the first is optional. Without it Rookery says which one is missing where it needs it.
 
 If you created the role with an older version of Rookery, add the new privileges to it:
 
 ```sh
-pveum role modify Rookery --append 1 --privs "Sys.Syslog Datastore.Audit VM.PowerMgmt VM.Console VM.Snapshot VM.GuestAgent.Audit VM.Config.Options VM.Config.CPU VM.Config.Memory VM.Config.Network"
+pveum role modify Rookery --append 1 --privs "Sys.Syslog Datastore.Audit VM.PowerMgmt VM.Console VM.Snapshot VM.GuestAgent.Audit VM.Config.Options VM.Config.CPU VM.Config.Memory VM.Config.Network VM.Allocate VM.Clone VM.Config.Disk VM.Config.HWType VM.Config.Cloudinit Datastore.AllocateSpace Datastore.AllocateTemplate SDN.Use"
 ```
 
 Rookery refuses tokens of `root@pam`.

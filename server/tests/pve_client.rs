@@ -3,7 +3,7 @@ mod support;
 use std::time::{Duration, Instant};
 
 use rookery::pve::{
-    GuestCommand, GuestId, GuestKind, Level, NodeCommand, Outcome, Permissions, PveClient,
+    GuestCommand, GuestId, GuestKind, Holds, Level, NodeCommand, Outcome, Permissions, PveClient,
     PveError, Range, TaskState, read_fingerprint,
 };
 use serde_json::json;
@@ -552,4 +552,128 @@ async fn unsafe_task_id_is_not_sent() {
         assert!(client.task_log("node-a", upid, 0, 1).await.is_err());
     }
     assert!(fake.requests().is_empty());
+}
+
+fn owned(options: &[(&str, &str)]) -> Vec<(String, String)> {
+    let options = options.iter();
+    options
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect()
+}
+
+#[tokio::test]
+async fn storage_holds_both_spellings() {
+    let fake = FakePve::start().await;
+    let storages = client(&fake).storages("node-a").await.unwrap();
+    let (local, lvm) = (&storages[0], &storages[1]);
+    let of = |what| (local.holds(what), lvm.holds(what));
+    assert_eq!(of(Holds::Containers), (false, true));
+    assert_eq!(of(Holds::Vms), (false, true));
+    assert_eq!(of(Holds::Templates), (true, false));
+    assert_eq!(of(Holds::Images), (true, false));
+    let mut newer = lvm.clone();
+    newer.content = "ct-vol".into();
+    assert!(newer.holds(Holds::Containers) && !newer.holds(Holds::Vms));
+    newer.content = "backup,vm-vol".into();
+    assert!(!newer.holds(Holds::Containers) && newer.holds(Holds::Vms));
+}
+
+#[tokio::test]
+async fn volumes_and_bridges_are_read() {
+    let fake = FakePve::start().await;
+    let client = client(&fake);
+    let volumes = client.volumes("node-a", "local", Holds::Templates).await;
+    let volumes = volumes.unwrap();
+    let id = "local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst";
+    assert_eq!((volumes[0].id.as_str(), volumes[0].size), (id, 130_000_000));
+    let wrong = client.volumes("node-a", "../x", Holds::Images).await;
+    assert!(matches!(wrong, Err(PveError::Invalid(_))));
+    let bridges = client.bridges("node-a").await.unwrap();
+    let bridges: Vec<_> = bridges
+        .iter()
+        .map(|one| (one.name.as_str(), one.vlan_aware, one.comment.as_str()))
+        .collect();
+    assert_eq!(bridges, [("vmbr0", false, ""), ("vmbr1", true, "Lab")]);
+    assert_eq!(client.free_id(None).await.unwrap(), 103);
+    fake.respond("GET", "/cluster/nextid?vmid=101", 400, json!("in use"));
+    assert!(client.free_id(Some(101)).await.is_err());
+}
+
+#[tokio::test]
+async fn official_templates_are_read_and_downloaded() {
+    let fake = FakePve::start().await;
+    let client = client(&fake);
+    let templates = client.official_templates("node-a").await.unwrap();
+    let names: Vec<_> = templates.iter().map(|one| one.os.as_str()).collect();
+    assert_eq!(names, ["alpine", "debian-13"]);
+    fake.respond("POST", "/nodes/node-a/aplinfo", 200, json!("UPID:x"));
+    let task = client.download_template("node-a", "local", &templates[1].name);
+    assert_eq!(task.await.unwrap(), "UPID:x");
+    let last = fake.requests().pop().unwrap();
+    assert_eq!(
+        last.body,
+        "storage=local&template=debian-13-standard_13.1-2_amd64.tar.zst"
+    );
+}
+
+#[tokio::test]
+async fn creation_sends_each_option_once() {
+    let fake = FakePve::start().await;
+    let client = client(&fake);
+    for path in ["/lxc", "/qemu", "/qemu/900/clone"] {
+        let path = format!("/nodes/node-a{path}");
+        fake.respond("POST", &path, 200, json!(format!("UPID:{path}")));
+    }
+    let options = owned(&[("vmid", "103"), ("net0", "name=eth0,bridge=vmbr0")]);
+    let sent = "vmid=103&net0=name%3Deth0%2Cbridge%3Dvmbr0";
+    let kind = GuestKind::Container;
+    let task = client.create_guest("node-a", kind, &options).await;
+    assert_eq!(task.unwrap(), "UPID:/nodes/node-a/lxc");
+    let task = client.create_guest("node-a", GuestKind::Vm, &options).await;
+    assert_eq!(task.unwrap(), "UPID:/nodes/node-a/qemu");
+    client.clone_vm("node-a", 900, &options).await.unwrap();
+    let bodies: Vec<_> = fake.requests().into_iter().map(|one| one.body).collect();
+    assert_eq!(bodies, [sent; 3]);
+}
+
+#[tokio::test]
+async fn hardware_calls_of_a_guest() {
+    let fake = FakePve::start().await;
+    let client = client(&fake);
+    let guest = |kind, vmid| GuestId { kind, vmid };
+    let (ct, vm) = (guest(GuestKind::Container, 102), guest(GuestKind::Vm, 101));
+    fake.respond("DELETE", "/nodes/node-a/lxc/102", 200, json!("UPID:1"));
+    fake.respond("DELETE", "/nodes/node-a/qemu/101", 200, json!("UPID:2"));
+    client.delete_guest("node-a", ct, false).await.unwrap();
+    client.delete_guest("node-a", vm, true).await.unwrap();
+    fake.respond("PUT", "/nodes/node-a/lxc/102/resize", 200, json!("UPID:3"));
+    let grown = client.grow_disk("node-a", ct, "rootfs", 4, "abc").await;
+    assert_eq!(grown.unwrap(), "UPID:3");
+    let disk = owned(&[("mp0", "local-lvm:8,mp=/data")]);
+    // It ended before the answer.
+    fake.respond("PUT", "/nodes/node-a/lxc/102/config", 200, json!(null));
+    let added = client.change_hardware("node-a", ct, &disk, "abc").await;
+    assert_eq!(added.unwrap(), None);
+    fake.respond(
+        "POST",
+        "/nodes/node-a/qemu/101/config",
+        200,
+        json!("UPID:4"),
+    );
+    let added = client.change_hardware("node-a", vm, &disk, "").await;
+    assert_eq!(added.unwrap().as_deref(), Some("UPID:4"));
+    let sent = fake.requests().into_iter();
+    let sent: Vec<_> = sent
+        .map(|one| format!("{} {} {} {}", one.method, one.path, one.query, one.body))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "DELETE /nodes/node-a/lxc/102  ",
+            "DELETE /nodes/node-a/qemu/101 purge=1 ",
+            "PUT /nodes/node-a/lxc/102/resize  disk=rootfs&size=%2B4G&digest=abc",
+            "PUT /nodes/node-a/lxc/102/config  mp0=local-lvm%3A8%2Cmp%3D%2Fdata&digest=abc",
+            "POST /nodes/node-a/qemu/101/config  mp0=local-lvm%3A8%2Cmp%3D%2Fdata",
+        ]
+    );
 }

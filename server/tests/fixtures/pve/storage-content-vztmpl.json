@@ -1,0 +1,9 @@
+[
+    {
+        "volid": "local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst",
+        "content": "vztmpl",
+        "format": "tzst",
+        "size": 130000000,
+        "ctime": 1799000000
+    }
+]

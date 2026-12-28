@@ -14,16 +14,19 @@ use serde_json::Value;
 use super::fingerprint::Pin;
 use super::journal::{self, LogPage, LogQuery};
 use super::types::{
-    self, AgentAnswer, ClusterEntry, FeatureEntry, GuestEntry, InterfaceEntry, JournalRecord,
-    LineEntry, PendingEntry, SnapshotEntry, StorageEntry, TaskEntry, TaskStatusEntry, VersionEntry,
+    self, AgentAnswer, BridgeEntry, ClusterEntry, FeatureEntry, GuestEntry, InterfaceEntry,
+    JournalRecord, LineEntry, PendingEntry, SnapshotEntry, StorageEntry, TaskEntry,
+    TaskStatusEntry, VersionEntry,
 };
 use super::{
-    Endpoint, Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Interface, Level, LogEntry,
-    NodeStatus, Package, Permissions, PveError, Range, Sample, Snapshot, Storage, Task, TaskState,
-    Token, Version,
+    Bridge, Endpoint, Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Holds, Interface, Level,
+    LogEntry, NodeStatus, Official, Package, Permissions, PveError, Range, Sample, Snapshot,
+    Storage, Task, TaskState, Token, Version, Volume,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// A container gets its new disk before Proxmox answers.
+const DISK_TIMEOUT: Duration = Duration::from_secs(600);
 /// For answers that make the node read disks, databases or logs.
 const SLOW_TIMEOUT: Duration = Duration::from_secs(30);
 const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
@@ -167,6 +170,127 @@ impl PveClient {
             .collect();
         storages.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(storages)
+    }
+
+    /// An ID that no guest has. With `wanted`, that one or an error.
+    pub async fn free_id(&self, wanted: Option<u32>) -> Result<u32, PveError> {
+        let query = wanted.map_or(String::new(), |id| format!("?vmid={id}"));
+        let number: types::PerlNumber = self.get(&format!("/cluster/nextid{query}")).await?;
+        Ok(number.0)
+    }
+
+    /// The files of a storage, sorted by name.
+    pub async fn volumes(
+        &self,
+        node: &str,
+        storage: &str,
+        what: Holds,
+    ) -> Result<Vec<Volume>, PveError> {
+        check_storage_name(storage)?;
+        let what = what.names()[0];
+        let path = format!("/nodes/{node}/storage/{storage}/content?content={what}");
+        let mut volumes: Vec<Volume> = self.get_slow(&path).await?;
+        volumes.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(volumes)
+    }
+
+    /// The bridges that the token can use. The others are left out, with no error.
+    pub async fn bridges(&self, node: &str) -> Result<Vec<Bridge>, PveError> {
+        let path = format!("/nodes/{node}/network?type=any_bridge");
+        let entries: Vec<BridgeEntry> = self.get_slow(&path).await?;
+        let mut bridges: Vec<_> = entries.into_iter().map(Bridge::from).collect();
+        bridges.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(bridges)
+    }
+
+    /// The templates that Proxmox offers for download.
+    pub async fn official_templates(&self, node: &str) -> Result<Vec<Official>, PveError> {
+        let path = format!("/nodes/{node}/aplinfo");
+        let mut templates: Vec<Official> = self.get_slow(&path).await?;
+        templates.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(templates)
+    }
+
+    pub async fn download_template(
+        &self,
+        node: &str,
+        storage: &str,
+        name: &str,
+    ) -> Result<String, PveError> {
+        let path = format!("/nodes/{node}/aplinfo");
+        let form = [("storage", storage), ("template", name)];
+        self.change(Method::POST, &path, &form).await
+    }
+
+    pub async fn create_guest(
+        &self,
+        node: &str,
+        kind: GuestKind,
+        options: &[(String, String)],
+    ) -> Result<String, PveError> {
+        let path = format!("/nodes/{node}/{}", kind_path(kind));
+        self.change(Method::POST, &path, &pairs(options)).await
+    }
+
+    pub async fn clone_vm(
+        &self,
+        node: &str,
+        template: u32,
+        options: &[(String, String)],
+    ) -> Result<String, PveError> {
+        let path = format!("/nodes/{node}/qemu/{template}/clone");
+        self.change(Method::POST, &path, &pairs(options)).await
+    }
+
+    /// `purge` also takes it out of the backup and replication jobs.
+    pub async fn delete_guest(
+        &self,
+        node: &str,
+        guest: GuestId,
+        purge: bool,
+    ) -> Result<String, PveError> {
+        let purge = if purge { "?purge=1" } else { "" };
+        let path = format!("{}{purge}", guest_path(node, guest));
+        self.change(Method::DELETE, &path, &[]).await
+    }
+
+    pub async fn grow_disk(
+        &self,
+        node: &str,
+        guest: GuestId,
+        disk: &str,
+        add_gib: u32,
+        digest: &str,
+    ) -> Result<String, PveError> {
+        let path = format!("{}/resize", guest_path(node, guest));
+        let size = format!("+{add_gib}G");
+        let mut form = vec![("disk", disk), ("size", &size)];
+        if !digest.is_empty() {
+            form.push(("digest", digest));
+        }
+        self.change(Method::PUT, &path, &form).await
+    }
+
+    /// Changes options that can make Proxmox work for a while, such as a new disk. Answers
+    /// with the task, if it has not already ended.
+    pub async fn change_hardware(
+        &self,
+        node: &str,
+        guest: GuestId,
+        changes: &[(String, String)],
+        digest: &str,
+    ) -> Result<Option<String>, PveError> {
+        let path = format!("{}/config", guest_path(node, guest));
+        let mut form = pairs(changes);
+        if !digest.is_empty() {
+            form.push(("digest", digest));
+        }
+        // Only VMs have the call that makes a task.
+        let (method, limit) = match guest.kind {
+            GuestKind::Vm => (Method::POST, SLOW_TIMEOUT),
+            GuestKind::Container => (Method::PUT, DISK_TIMEOUT),
+        };
+        self.change_within(method, &path, &form, limit).await
     }
 
     pub async fn history(&self, node: &str, range: Range) -> Result<Vec<Sample>, PveError> {
@@ -328,10 +452,7 @@ impl PveClient {
     ) -> Result<(), PveError> {
         let path = format!("{}/config", guest_path(node, guest));
         let delete = delete.join(",");
-        let mut form: Vec<_> = changes
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .collect();
+        let mut form = pairs(changes);
         if !delete.is_empty() {
             form.push(("delete", &delete));
         }
@@ -540,8 +661,18 @@ impl PveClient {
         path: &str,
         form: &[(&str, &str)],
     ) -> Result<T, PveError> {
+        self.change_within(method, path, form, SLOW_TIMEOUT).await
+    }
+
+    async fn change_within<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        form: &[(&str, &str)],
+        limit: Duration,
+    ) -> Result<T, PveError> {
         let request = self.http.request(method, format!("{}{path}", self.base));
-        let response = self.send(request.timeout(SLOW_TIMEOUT).form(form)).await?;
+        let response = self.send(request.timeout(limit).form(form)).await?;
         read_data(path, response).await
     }
 
@@ -598,11 +729,35 @@ async fn read_data<T: DeserializeOwned>(path: &str, response: Response) -> Resul
 }
 
 pub(crate) fn guest_path(node: &str, guest: GuestId) -> String {
-    let kind = match guest.kind {
+    format!("/nodes/{node}/{}/{}", kind_path(guest.kind), guest.vmid)
+}
+
+fn kind_path(kind: GuestKind) -> &'static str {
+    match kind {
         GuestKind::Vm => "qemu",
         GuestKind::Container => "lxc",
-    };
-    format!("/nodes/{node}/{kind}/{}", guest.vmid)
+    }
+}
+
+fn pairs(options: &[(String, String)]) -> Vec<(&str, &str)> {
+    let options = options.iter();
+    options
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect()
+}
+
+/// The names that Proxmox accepts, which are also safe inside an address and an option.
+pub fn is_storage_name(name: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(plain)
+}
+
+fn check_storage_name(name: &str) -> Result<(), PveError> {
+    if is_storage_name(name) {
+        Ok(())
+    } else {
+        Err(PveError::Invalid("this storage name is not valid".into()))
+    }
 }
 
 /// The names that Proxmox accepts, without "current", which it uses for the present state.

@@ -2,7 +2,7 @@
     {
         "storage": "local",
         "type": "dir",
-        "content": "redacted",
+        "content": "iso,vztmpl,backup",
         "active": 1,
         "enabled": 1,
         "shared": 0,
@@ -14,7 +14,7 @@
     {
         "storage": "local-lvm",
         "type": "lvmthin",
-        "content": "redacted",
+        "content": "rootdir,images",
         "active": 1,
         "enabled": 1,
         "shared": 0,
@@ -26,7 +26,7 @@
     {
         "storage": "storage-1",
         "type": "nfs",
-        "content": "redacted",
+        "content": "images,iso",
         "active": 0,
         "enabled": 1,
         "shared": 1,

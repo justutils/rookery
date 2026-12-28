@@ -1,0 +1,22 @@
+[
+    {
+        "template": "debian-13-standard_13.1-2_amd64.tar.zst",
+        "package": "debian-13-standard",
+        "os": "debian-13",
+        "section": "system",
+        "type": "lxc",
+        "version": "13.1-2",
+        "headline": "Debian 13 Trixie (standard)",
+        "architecture": "amd64"
+    },
+    {
+        "template": "alpine-3.22-default_20250617_amd64.tar.xz",
+        "package": "alpine-3.22-default",
+        "os": "alpine",
+        "section": "system",
+        "type": "lxc",
+        "version": "20250617",
+        "headline": "LXC default image for alpine 3.22 (20250617)",
+        "architecture": "amd64"
+    }
+]

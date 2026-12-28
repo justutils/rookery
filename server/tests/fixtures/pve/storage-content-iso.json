@@ -1,0 +1,9 @@
+[
+    {
+        "volid": "local:iso/debian-13.1.0-amd64-netinst.iso",
+        "content": "iso",
+        "format": "iso",
+        "size": 780000000,
+        "ctime": 1799000000
+    }
+]

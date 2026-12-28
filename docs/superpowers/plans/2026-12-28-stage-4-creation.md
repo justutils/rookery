@@ -32,6 +32,8 @@ Read in `pve-container` 6.1.30, `qemu-server` 9.2.26, `pve-storage` 9.1.26, `pve
 | `GET /cluster/nextid` | a login | A free ID. With `vmid=N` it refuses one in use. It follows the range set in Proxmox |
 | `GET /nodes/{n}/storage` | `Datastore.Audit` | `content` is a list: `vztmpl`, `iso`, and for guest disks `rootdir` and `images`, or the newer `ct-vol` and `vm-vol`. Both spellings count |
 | `GET /nodes/{n}/storage/{s}/content?content=vztmpl` | `Datastore.Audit` | `volid`, `size`. The same with `iso` |
+| `GET /nodes/{n}/aplinfo` | a login | The official templates of Proxmox: `template`, `os`, `section`, `headline`. The node refreshes the list by itself, and it is empty on a node that never did |
+| `POST /nodes/{n}/aplinfo` | `Datastore.AllocateTemplate` on the storage | `storage`, `template`. Returns a UPID. The node checks the checksum |
 | `GET /nodes/{n}/network?type=any_bridge` | `SDN.Use` or `SDN.Audit` on the bridge | A bridge without the privilege is **left out, with no error** |
 | `POST /nodes/{n}/lxc` | `VM.Allocate`, `Datastore.AllocateSpace`, `SDN.Use`, and the `VM.Config.*` of each option. `VM.PowerMgmt` with `start` | Returns a UPID. `unprivileged` is 1 if missing. `unprivileged=0` needs `Sys.Modify` on `/`. `password` has at least 5 characters |
 | `POST /nodes/{n}/qemu` | the same, with `VM.Config.HWType` for `scsihw` | Returns a UPID. Makes the MAC addresses |
@@ -56,6 +58,7 @@ Read in `pve-container` 6.1.30, `qemu-server` 9.2.26, `pve-storage` 9.1.26, `pve
 - `purge` is a box in the dialog, off as in Proxmox, with an explanation.
 - The clone of a template asks for user name, SSH key and address only if the template has a cloud-init drive.
 - Templates and ISOs are the ones that the chosen node can see, on its own storages and on shared ones such as NFS. Proxmox has no call to read them from a node, so Rookery cannot copy them from another one.
+- A node can download an official template from the page of creation, as the user asked on 2026-12-28. The download belongs to the node: it goes on if the page closes, and Rookery keeps nothing about it. ISOs are still added in Proxmox.
 - Removing disks and adding or removing network cards stay in Proxmox: the design lists only add and grow, and changes to a card.
 - The compatible API of the tokens does not get these calls here. `VM.Allocate` and the others stay closed. Serving them needs the IDs of volumes and new guests translated both ways, so it gets its own plan after this stage.
 
@@ -96,12 +99,15 @@ web/src/authority-section.ts     settings, and the command to paste
 ```rust
 pub struct Volume { pub id: String, pub size: u64 }                 // "local:vztmpl/debian-13.tar.zst"
 pub struct Bridge { pub name: String, pub vlan_aware: bool, pub comment: String }
+pub struct Official { pub name: String, pub os: String, pub section: String, pub headline: String }
 pub enum Holds { Containers, Vms, Templates, Images }               // both spellings of Proxmox
 impl Storage { pub fn holds(&self, what: Holds) -> bool; }
 impl PveClient {
     pub async fn free_id(&self, wanted: Option<u32>) -> Result<u32, PveError>;
     pub async fn volumes(&self, node: &str, storage: &str, what: Holds) -> Result<Vec<Volume>, PveError>;
     pub async fn bridges(&self, node: &str) -> Result<Vec<Bridge>, PveError>;
+    pub async fn official_templates(&self, node: &str) -> Result<Vec<Official>, PveError>;
+    pub async fn download_template(&self, node: &str, storage: &str, name: &str) -> Result<String, PveError>;
     pub async fn create_guest(&self, node: &str, kind: GuestKind, options: &[(String, String)]) -> Result<String, PveError>;
     pub async fn clone_vm(&self, node: &str, template: u32, options: &[(String, String)]) -> Result<String, PveError>;
     pub async fn delete_guest(&self, node: &str, guest: GuestId, purge: bool) -> Result<String, PveError>;
@@ -110,9 +116,9 @@ impl PveClient {
 }
 ```
 
-New privileges in `missing_privileges`: on `/vms` `VM.Allocate`, `VM.Clone`, `VM.Config.Disk`, `VM.Config.HWType`, `VM.Config.Cloudinit`. On `/storage` `Datastore.AllocateSpace`. On `/sdn` `SDN.Use`.
+New privileges in `missing_privileges`: on `/vms` `VM.Allocate`, `VM.Clone`, `VM.Config.Disk`, `VM.Config.HWType`, `VM.Config.Cloudinit`. On `/storage` `Datastore.AllocateSpace`, `Datastore.AllocateTemplate`. On `/sdn` `SDN.Use`.
 
-- [ ] **Step 1:** write the tests. `storage_holds_both_spellings`: `rootdir` and `ct-vol` give `Containers`, `images` and `vm-vol` give `Vms`, `backup` gives none. `volumes_and_bridges_are_read` compares with the fixtures. `creation_sends_each_option_once` compares the form that the fake received. `added_disk_can_end_at_once`: `data: null` gives `None`. `old_token_lacks_the_new_privileges` lists the seven.
+- [ ] **Step 1:** write the tests. `storage_holds_both_spellings`: `rootdir` and `ct-vol` give `Containers`, `images` and `vm-vol` give `Vms`, `backup` gives none. `volumes_and_bridges_are_read` compares with the fixtures. `creation_sends_each_option_once` compares the form that the fake received. `added_disk_can_end_at_once`: `data: null` gives `None`. `official_templates_are_read_and_downloaded`. `old_token_lists_what_it_lacks` also names the eight new ones.
 - [ ] **Step 2:** `cargo test --test pve_client --test nodes`. Expected: does not compile, the methods are missing.
 - [ ] **Step 3:** implement. `add_disk` waits up to 10 minutes for a container, the others 30 seconds.
 - [ ] **Step 4:** the same command. Expected: PASS.
@@ -181,7 +187,7 @@ A full clone can last longer than an hour: the present limit counts silence, not
 
 **Files:** Create `server/src/api/create.rs`, `web/src/{create-page,create-rules}.ts`, `web/test/create-rules.test.ts`, `web/e2e/create.spec.ts`. Modify `server/src/api/mod.rs`, `web/src/{main,guests-page,guest-actions,types}.ts`, `web/src/i18n/*`. Test: `server/tests/create.rs`.
 
-**Produces:** `GET /api/nodes/{id}/create-options` → `{free_id, containers: [storage], vms: [storage], templates: [{id, size}], images: [{id, size}], bridges: [bridge], vm_templates: [{vmid, name, cloud_init, disk}], missing: [privilege]}`. Each part is read by itself: one that fails is empty and its reason is in `problems`. `POST /api/nodes/{id}/guests` takes `{type: "container"|"vm"|"clone", ...}` and answers 202 with the job.
+**Produces:** `GET /api/nodes/{id}/create-options` → `{free_id, containers: [storage], vms: [storage], templates: [{id, size}], images: [{id, size}], bridges: [bridge], vm_templates: [{vmid, name, cloud_init, disk}], missing: [privilege]}`. Each part is read by itself: one that fails is empty and its reason is in `problems`. `POST /api/nodes/{id}/guests` takes `{type: "container"|"vm"|"clone", ...}` and answers 202 with the job. `GET /api/nodes/{id}/official-templates` gives the list. `POST` on it with `{storage, name}` answers `{upid}`, and `GET /api/nodes/{id}/task-state?upid=` says how it goes.
 
 The page is `#/new`, from a button on the list of guests. First the server, among those that are on. Then container, VM from an ISO, or VM from a template. The fields come in the order of the design, the rare ones under "Advanced". Swap, VLAN, IPv6 and nesting are there. Nesting is on by default for containers, as in Proxmox. A storage shows its free space. When the job is accepted the page goes to the page of the guest, which shows the steps until it exists.
 
@@ -189,7 +195,7 @@ The page is `#/new`, from a button on the list of guests. First the server, amon
 - [ ] **Step 2:** write the unit tests of the form: free ID, address with its gateway in the same network, disk larger than the free space is a warning and not an error.
 - [ ] **Step 3:** run both. Expected: FAIL.
 - [ ] **Step 4:** implement server and page.
-- [ ] **Step 5:** write the browser tests: a container from start to end, a VM from an ISO, a clone with cloud-init, a template without cloud-init shows no such fields, no template on the node says how to download one in Proxmox, a missing `SDN.Use` says so instead of "no bridge", 360 px.
+- [ ] **Step 5:** write the browser tests: a container from start to end, a VM from an ISO, a clone with cloud-init, a template without cloud-init shows no such fields, a template is downloaded and then chosen, no ISO on the node says to add one in Proxmox, a missing `SDN.Use` says so instead of "no bridge", 360 px.
 - [ ] **Step 6:** `cargo test --test create`, `npm test`, `npx playwright test create`. Expected: PASS.
 - [ ] **Step 7:** commit `feat: create containers and VMs`.
 
@@ -296,4 +302,4 @@ The option in the creation form only makes the page of the new container show th
 
 ## Left for later
 
-Creation and deletion through the compatible API, in its own plan. Removing disks, adding and removing network cards, downloading templates and ISOs and guided Windows VMs stay in Proxmox. Updates and the agent are in stage 5.
+Creation and deletion through the compatible API, in its own plan. Removing disks, adding and removing network cards, adding ISOs and guided Windows VMs stay in Proxmox. Updates and the agent are in stage 5.

@@ -169,6 +169,70 @@ pub struct Storage {
     pub used: u64,
     #[serde(default)]
     pub total: u64,
+    /// What Proxmox allows on it, with commas in between.
+    #[serde(default)]
+    pub content: String,
+}
+
+impl Storage {
+    pub fn holds(&self, what: Holds) -> bool {
+        let mut content = self.content.split(',').map(str::trim);
+        content.any(|one| what.names().contains(&one))
+    }
+}
+
+/// What a storage can have on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holds {
+    /// The disks of containers.
+    Containers,
+    /// The disks of VMs.
+    Vms,
+    /// What containers are made from.
+    Templates,
+    /// ISO files.
+    Images,
+}
+
+impl Holds {
+    /// Newer nodes have other names for the disks.
+    pub(super) fn names(self) -> &'static [&'static str] {
+        match self {
+            Holds::Containers => &["rootdir", "ct-vol"],
+            Holds::Vms => &["images", "vm-vol"],
+            Holds::Templates => &["vztmpl"],
+            Holds::Images => &["iso"],
+        }
+    }
+}
+
+/// A file of a storage, for example `local:iso/debian.iso`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Volume {
+    #[serde(alias = "volid")]
+    pub id: String,
+    #[serde(default)]
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Bridge {
+    pub name: String,
+    pub vlan_aware: bool,
+    pub comment: String,
+}
+
+/// A template that Proxmox offers for download.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Official {
+    #[serde(alias = "template")]
+    pub name: String,
+    #[serde(default)]
+    pub os: String,
+    #[serde(default)]
+    pub section: String,
+    #[serde(default)]
+    pub headline: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -340,6 +404,9 @@ pub(super) fn perl_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<
     };
     number.ok_or_else(|| serde::de::Error::custom("expected a number"))
 }
+
+#[derive(Deserialize)]
+pub(super) struct PerlNumber(#[serde(deserialize_with = "perl_number")] pub u32);
 
 fn perl_decimal<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
     Ok(match Value::deserialize(deserializer)? {
@@ -539,6 +606,25 @@ pub(super) struct StorageEntry {
     pub active: bool,
     #[serde(flatten)]
     pub storage: Storage,
+}
+
+#[derive(Deserialize)]
+pub(super) struct BridgeEntry {
+    iface: String,
+    #[serde(default, deserialize_with = "perl_bool")]
+    bridge_vlan_aware: bool,
+    #[serde(default)]
+    comments: Option<String>,
+}
+
+impl From<BridgeEntry> for Bridge {
+    fn from(entry: BridgeEntry) -> Bridge {
+        Bridge {
+            name: entry.iface,
+            vlan_aware: entry.bridge_vlan_aware,
+            comment: entry.comments.unwrap_or_default().trim().to_owned(),
+        }
+    }
 }
 
 #[derive(Deserialize)]

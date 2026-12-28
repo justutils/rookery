@@ -141,6 +141,14 @@ async fn old_token_lists_what_it_lacks() {
             { "path": "/vms", "privilege": "VM.Config.CPU" },
             { "path": "/vms", "privilege": "VM.Config.Memory" },
             { "path": "/vms", "privilege": "VM.Config.Network" },
+            { "path": "/vms", "privilege": "VM.Allocate" },
+            { "path": "/vms", "privilege": "VM.Clone" },
+            { "path": "/vms", "privilege": "VM.Config.Disk" },
+            { "path": "/vms", "privilege": "VM.Config.HWType" },
+            { "path": "/vms", "privilege": "VM.Config.Cloudinit" },
+            { "path": "/storage", "privilege": "Datastore.AllocateSpace" },
+            { "path": "/storage", "privilege": "Datastore.AllocateTemplate" },
+            { "path": "/sdn", "privilege": "SDN.Use" },
         ])
     );
 }

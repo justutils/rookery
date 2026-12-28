@@ -14,7 +14,12 @@ case $2 in
   /version) echo '{"version":"9.1.2","release":"9.1","repoid":"abc123"}' ;;
   /cluster/status) echo '[{"type":"node","id":"node/realname","name":"realname","ip":"10.9.8.7","local":1,"online":1,"nodeid":0,"level":""}]' ;;
   /nodes) echo '[{"node":"realname","id":"node/realname","type":"node","status":"online","uptime":120,"maxmem":8000,"ssl_fingerprint":"DE:AD:BE:EF"}]' ;;
-  /nodes/realname/storage) echo '[{"storage":"local","type":"dir","active":1,"enabled":1,"shared":0,"used":10,"total":100,"content":"iso"},{"storage":"secretstore","type":"nfs","active":1,"enabled":1,"shared":1,"used":20,"total":200}]' ;;
+  /nodes/realname/storage) echo '[{"storage":"local","type":"dir","active":1,"enabled":1,"shared":0,"used":10,"total":100,"content":"iso,vztmpl"},{"storage":"secretstore","type":"nfs","active":1,"enabled":1,"shared":1,"used":20,"total":200}]' ;;
+  /nodes/realname/storage/local/content)
+    if [[ $* == *"--content iso"* ]]; then echo '[{"volid":"local:iso/secret.iso","content":"iso","format":"iso","size":700,"ctime":1799000000}]'
+    else echo '[{"volid":"local:vztmpl/secret.tar.zst","content":"vztmpl","format":"tzst","size":100,"ctime":1799000000,"notes":"secret"}]'; fi ;;
+  /nodes/realname/network) [[ $* == *"--type any_bridge"* ]] || exit 1; echo '[{"iface":"secretbridge","type":"bridge","active":1,"bridge_vlan_aware":1,"comments":"secret text","address":"10.9.8.7","bridge_ports":"secretport"}]' ;;
+  /nodes/realname/aplinfo) echo '[{"template":"debian-13-standard_13.1-2_amd64.tar.zst","os":"debian-13","section":"system","type":"lxc","headline":"Debian 13","maintainer":"secret"}]' ;;
   /nodes/realname/rrddata) [[ $* == *"--timeframe hour"* ]] || exit 1; echo '[{"time":1800000000,"cpu":0.25,"netin":1500.5},{"time":1800000060}]' ;;
   /nodes/realname/tasks) echo '[{"upid":"UPID:realname:000A:0001:6B49D200:qmstart:101:secretuser@pam:","node":"realname","pid":10,"pstart":1,"starttime":1800000000,"endtime":1800000005,"type":"qmstart","id":"101","user":"secretuser@pam","status":"OK"},{"upid":"UPID:realname:000B:0002:6B49D201:imgcopy:secretimage:secretuser@pam!secrettoken:","node":"realname","pid":11,"pstart":2,"starttime":1800000001,"endtime":1800000006,"type":"imgcopy","id":"secretimage","user":"secretuser@pam","tokenid":"secrettoken","status":"cannot open secretimage"}]' ;;
   /nodes/realname/journal)
@@ -67,6 +72,12 @@ expect lxc.json '"vmid" : "102"'
 expect permissions.json '"/nodes/node-a"'
 expect storage.json '"storage" : "local"'
 expect storage.json '"storage" : "storage-1"'
+expect storage.json '"content" : "iso,vztmpl"'
+expect storage-content-iso.json '"volid" : "local:iso/image-1.iso"'
+expect storage-content-vztmpl.json '"volid" : "local:vztmpl/template-1.tar.zst"'
+expect network-bridges.json '"iface" : "vmbr0"'
+expect network-bridges.json '"bridge_vlan_aware" : 1'
+expect aplinfo.json '"os" : "debian-13"'
 expect rrddata-hour.json '"cpu" : 0.25'
 expect tasks.json '"user" : "user@pve"'
 expect tasks.json '"upid" : "UPID:node-a:0000000A:00000001:6B49D200:qmstart:101:user@pve:"'
