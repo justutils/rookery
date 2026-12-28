@@ -55,6 +55,7 @@ Read in `pve-container` 6.1.30, `qemu-server` 9.2.26, `pve-storage` 9.1.26, `pve
 - The password and the code travel in one request. Rookery makes both logins and keeps nothing between requests.
 - `purge` is a box in the dialog, off as in Proxmox, with an explanation.
 - The clone of a template asks for user name, SSH key and address only if the template has a cloud-init drive.
+- Templates and ISOs are the ones that the chosen node can see, on its own storages and on shared ones such as NFS. Proxmox has no call to read them from a node, so Rookery cannot copy them from another one.
 - Removing disks and adding or removing network cards stay in Proxmox: the design lists only add and grow, and changes to a card.
 - The compatible API of the tokens does not get these calls here. `VM.Allocate` and the others stay closed. Serving them needs the IDs of volumes and new guests translated both ways, so it gets its own plan after this stage.
 
@@ -221,7 +222,7 @@ pub fn change(kind: GuestKind, old: &str, card: &Card) -> Result<String, Wrong>;
 ```
 `POST /api/nodes/{id}/guests/{vmid}/disks` `{storage, gib, mount?, backup, digest}`, `POST .../disks/{name}/grow` `{gib, digest}`, both 202 with a job. `PUT .../networks/{name}` with the card and `digest` answers with the configuration, as the settings do.
 
-The new disk name also looks at the pending options, or a disk that waits for a restart would be replaced. A mount point is an absolute path without `..`. "In the backups" is on. For VMs the page says that the system inside must use the new space.
+The new disk name also looks at the pending options, or a disk that waits for a restart would be replaced. A mount point is an absolute path without `..`. "In the backups" starts as in Proxmox: off for a mount point of a container, on for a disk of a VM. For VMs the page says that the system inside must use the new space.
 
 - [ ] **Step 1:** write the module tests. `card_keeps_unknown_options` for both kinds: only the bridge changes in the text. `card_without_vlan_loses_the_tag`. `free_name_counts_pending_and_unused`. `disk_sizes_are_read`: `8G`, `512M`, `1T`. `cdrom_and_cloud_init_do_not_grow`. `mount_stays_inside`: `/`, `a`, `/a/../b` and `/a,ro=1` are refused.
 - [ ] **Step 2:** write the server tests: `disk_grows`, `changed_elsewhere_is_refused` with 409 `config_changed`, `container_disk_waits_for_its_answer`, `network_after_restart_is_said`.
