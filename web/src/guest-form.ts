@@ -1,4 +1,5 @@
 import { ApiError, call, messageOf } from "./api.ts";
+import { deviceList } from "./devices-section.ts";
 import { diskList } from "./disks-section.ts";
 import { checkbox, field, h } from "./dom.ts";
 import { taskForm } from "./form.ts";
@@ -29,7 +30,7 @@ export function configSection(store: Store, path: string): Section {
     if (!known) return;
     const job = lastJob(store, row.node.node.id, row.guest.status.vmid);
     const busy = job !== undefined && job.step !== "done";
-    drawHardware(diskList(row, known, path, busy), cardList(row, known, path, busy, accept));
+    drawHardware(diskList(row, known, path, busy), cardList(row, known, path, busy, accept), deviceList(row, known, path, busy, accept));
   };
   const accept = (found: Configuration) => {
     known = found;

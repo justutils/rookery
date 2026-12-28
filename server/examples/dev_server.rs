@@ -115,6 +115,8 @@ async fn main() {
                 let reason = data;
                 fake.respond("POST", &path, 500, json!(reason));
             }
+            // `root 0 password`, or `root 0 password {"totp":true} code`.
+            "root" => fake.set_root(value, data.split_once(' ')),
             "close_consoles" => fake.consoles().close_all(),
             "refuse_put" => fake.respond("PUT", &path, 500, json!(data)),
             "answer" => {

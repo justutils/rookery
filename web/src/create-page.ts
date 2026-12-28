@@ -1,10 +1,12 @@
 import { ApiError, call, messageOf } from "./api.ts";
 import { fieldOf, fileName, filled } from "./create-rules.ts";
+import { deviceFields } from "./devices-section.ts";
 import { checkbox, choice, field, h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
 import { AUTO, addressFields, bridgeField, type Control, DHCP, diskFields, FIXED, NONE, numberInput, storageChoice, tick } from "./hardware-fields.ts";
 import { guestAddress } from "./guest-actions.ts";
 import { bytes, t } from "./i18n.ts";
+import { askRoot, type Proof } from "./password-dialog.ts";
 import { privilegeHint } from "./privilege.ts";
 import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
@@ -26,6 +28,8 @@ interface Form {
   /** Where an error of the server leads. */
   controls: Record<string, Control>;
   values: () => Record<string, unknown>;
+  /** What needs the password of root@pam, in words. */
+  special?: () => string[];
 }
 
 /** Creates a VM or a container on one of the servers that are on. */
@@ -85,8 +89,13 @@ export function createPage(store: Store, query: string): Page {
       async () => {
         try {
           const wanted = filled({ type: chosen, vmid: id.valueAsNumber, name: name.value.trim(), ...made.values() });
-          const job = await call<Job>("POST", `/nodes/${node.node.id}/guests`, wanted);
-          if (!closed) location.hash = guestAddress(job.node_id, job.vmid);
+          const send = async (proof?: Proof) => {
+            const job = await call<Job>("POST", `/nodes/${node.node.id}/guests`, proof ? { ...wanted, proof } : wanted);
+            if (!closed) location.hash = guestAddress(job.node_id, job.vmid);
+          };
+          const special = made.special?.() ?? [];
+          if (special.length === 0) await send();
+          else askRoot(t("root.title", { name: name.value.trim() }), special, node.node.name, send);
         } catch (error) {
           const control = error instanceof ApiError ? controls[fieldOf(error.code) ?? ""] : undefined;
           control?.closest("details")?.setAttribute("open", "");
@@ -213,7 +222,8 @@ function containerForm(options: CreateOptions, node: NodeView, again: () => Prom
   const vlan = h("input", { type: "number", min: 1, max: 4094, step: 1 });
   const v4 = addressFields("v4", [DHCP(), FIXED(), NONE()], "dhcp");
   const v6 = addressFields("v6", [NONE(), DHCP(), AUTO(), FIXED()], "none");
-  const [boot, start, nesting] = [tick(false), tick(true), tick(true)];
+  const [boot, start, nesting, privileged] = [tick(false), tick(true), tick(true), tick(false)];
+  const hardware = deviceFields({ devices: [], features: [] });
   return {
     main: [
       templateField,
@@ -229,17 +239,26 @@ function containerForm(options: CreateOptions, node: NodeView, again: () => Prom
       h("div", { class: "fields" }, field(t("config.swap"), swap), field(t("create.vlan"), vlan)),
       v6.element,
       checkbox(t("create.nesting"), nesting),
+      h("p", { class: "hint" }, t("create.root_only")),
+      checkbox(t("create.privileged"), privileged),
+      ...hardware.elements,
     ],
     controls: {
       template, password, keys, no_way_in: password, storage, disk, cores, memory, bridge, vlan,
-      address: v4.address, gateway: v4.gateway,
+      address: v4.address, gateway: v4.gateway, device: hardware.devices, features: privileged,
     },
     values: () => ({
       template: template.value, password: password.value, ssh_keys: keys.value, storage: storage.value,
       disk_gib: disk.valueAsNumber, cores: cores.valueAsNumber, memory: memory.valueAsNumber, swap: swap.valueAsNumber,
       net: filled({ bridge: bridge.value, vlan: vlan.valueAsNumber, v4: v4.value(), v6: v6.value() }),
       start_at_boot: boot.checked, start: start.checked, nesting: nesting.checked,
+      privileged: privileged.checked, ...hardware.value(),
     }),
+    special: () => {
+      const { devices, features } = hardware.value();
+      const lines = [...devices.map((path) => t("root.device", { path })), ...features.map((one) => t(`devices.${one}`))];
+      return privileged.checked ? [t("root.privileged"), ...lines] : lines;
+    },
   };
 }
 

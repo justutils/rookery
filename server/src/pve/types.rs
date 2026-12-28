@@ -4,6 +4,9 @@ use std::net::IpAddr;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use super::PveError;
+use crate::secrets::Secret;
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Version {
     pub version: String,
@@ -754,5 +757,59 @@ mod tests {
         assert!(version("9.2.10").is_at_least(&[9, 2, 4]));
         assert!(!version("9.2.3").is_at_least(&[9, 2, 4]));
         assert!(!version("9.2").is_at_least(&[9, 2, 4]));
+    }
+}
+
+/// The answer to a login.
+#[derive(Debug)]
+pub struct Login {
+    pub ticket: Secret,
+    pub csrf: Secret,
+    /// The second factors it still asks for. The ticket is then only good for answering.
+    pub factors: Option<Factors>,
+}
+
+/// The ones that Rookery can answer.
+#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Factors {
+    #[serde(default)]
+    pub totp: bool,
+}
+
+#[derive(Deserialize)]
+pub(super) struct LoginEntry {
+    ticket: Secret,
+    #[serde(rename = "CSRFPreventionToken")]
+    csrf: Secret,
+    #[serde(rename = "NeedTFA", default)]
+    second: Option<Value>,
+}
+
+impl TryFrom<LoginEntry> for Login {
+    type Error = PveError;
+
+    fn try_from(entry: LoginEntry) -> Result<Login, PveError> {
+        let LoginEntry {
+            ticket,
+            csrf,
+            second,
+        } = entry;
+        let asks = ticket.as_str().starts_with("PVE:!tfa!") || second.is_some();
+        // For example `PVE:!tfa!{"totp"%3Atrue}:68F7BB2C::…`.
+        let read = || {
+            let text = ticket.as_str().split(':').nth(1)?.strip_prefix("!tfa!")?;
+            serde_json::from_str(&crate::gateway::unescape(text)?).ok()
+        };
+        let factors = match asks {
+            true => Some(read().ok_or_else(|| {
+                PveError::Invalid("the second factor is not readable".to_owned())
+            })?),
+            false => None,
+        };
+        Ok(Login {
+            ticket,
+            csrf,
+            factors,
+        })
     }
 }

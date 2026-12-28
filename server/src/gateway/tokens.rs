@@ -345,7 +345,7 @@ fn parse_header(header: &str) -> Option<(String, String)> {
 }
 
 /// Reads `%21` as `!`.
-pub(super) fn unescape(text: &str) -> Option<String> {
+pub(crate) fn unescape(text: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();
     while let Some((&first, after)) = rest.split_first() {

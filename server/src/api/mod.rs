@@ -98,6 +98,10 @@ pub fn router(state: AppState) -> Router {
             "/nodes/{id}/guests/{vmid}/networks/{name}",
             put(config::save_card),
         )
+        .route(
+            "/nodes/{id}/guests/{vmid}/devices",
+            put(config::save_devices),
+        )
         .route("/jobs/{id}", delete(jobs::dismiss))
         .route("/nodes/{id}/task-list", get(logs::tasks))
         .route("/nodes/{id}/task-log", get(logs::task_text))

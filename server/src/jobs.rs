@@ -22,6 +22,7 @@ use crate::pve::{
     GuestCommand, GuestId, GuestKind, NOT_CONNECTED, Outcome, PveClient, PveError, Raw, RawError,
     TaskState, is_snapshot_name,
 };
+use crate::root::{Proof, RootError};
 use crate::settings::NodeOff;
 use crate::state::View;
 
@@ -185,8 +186,6 @@ pub enum JobError {
     OtherName,
     #[error("Another guest has taken the place of this one")]
     Replaced,
-    #[error("Only root@pam can create it")]
-    NeedsRoot,
     #[error("This configuration was changed elsewhere")]
     ConfigChanged,
     #[error("A field is not valid: {0:?}")]
@@ -460,7 +459,11 @@ enum Request {
     DeleteSnapshot {
         name: String,
     },
-    Create(Vec<(String, String)>),
+    Create {
+        options: Vec<(String, String)>,
+        /// Only for what a token cannot do. It is dropped once Proxmox has answered.
+        root: Option<PveClient>,
+    },
     Clone {
         template: u32,
         options: Vec<(String, String)>,
@@ -512,7 +515,10 @@ impl Request {
             }
             Request::RollBack { name, start } => client.roll_back(node, guest, name, *start).await,
             Request::DeleteSnapshot { name } => client.delete_snapshot(node, guest, name).await,
-            Request::Create(options) => client.create_guest(node, guest.kind, options).await,
+            Request::Create { options, root } => {
+                let client = root.as_ref().unwrap_or(client);
+                client.create_guest(node, guest.kind, options).await
+            }
             Request::Clone { template, options } => client.clone_vm(node, *template, options).await,
             Request::Delete { purge } => client.delete_guest(node, guest, *purge).await,
             Request::AddDisk { options, digest } => {
@@ -674,25 +680,37 @@ pub enum New {
     Clone(NewClone),
 }
 
-/// Makes a guest. What fails before Proxmox gets the request leaves nothing behind.
-pub async fn create(state: &AppState, node_id: i64, new: New) -> Result<Job> {
+/// Makes a guest. What fails before Proxmox gets the request leaves nothing behind. `proof`
+/// is only for what a token cannot do.
+pub async fn create(state: &AppState, node_id: i64, new: New, proof: Option<Proof>) -> Result<Job> {
     let checked = match &new {
         New::Container(new) => new.check(),
         New::Vm(new) => new.check(),
         New::Clone(new) => new.check(),
     };
     checked.map_err(JobError::Invalid)?;
-    let (kind, vmid, name, action, request, left) = match new {
+    let needs_root = matches!(&new, New::Container(new) if new.needs_root());
+    let proof = match (needs_root, proof) {
+        (true, None) => return Err(RootError::PasswordNeeded.into()),
+        (true, proof) => proof,
+        (false, _) => None,
+    };
+    let (kind, vmid, name, action, mut request, left) = match new {
         New::Container(new) => {
-            if new.needs_root() {
-                return Err(JobError::NeedsRoot.into());
-            }
-            let request = Request::Create(new.options());
+            let options = new.options();
+            let request = Request::Create {
+                options,
+                root: None,
+            };
             let kind = GuestKind::Container;
             (kind, new.vmid, new.name, Action::Create, request, vec![])
         }
         New::Vm(new) => {
-            let request = Request::Create(new.options());
+            let options = new.options();
+            let request = Request::Create {
+                options,
+                root: None,
+            };
             let kind = GuestKind::Vm;
             (kind, new.vmid, new.name, Action::Create, request, vec![])
         }
@@ -712,6 +730,9 @@ pub async fn create(state: &AppState, node_id: i64, new: New) -> Result<Job> {
     // The list can lack guests that the token cannot see. The node knows them all.
     if let Err(PveError::Api { .. }) = client.free_id(Some(vmid)).await {
         return Err(JobError::IdTaken.into());
+    }
+    if let (Some(proof), Request::Create { root, .. }) = (proof, &mut request) {
+        *root = Some(state.roots.enter(state, node_id, proof).await?);
     }
     let asked = Asked {
         guest: GuestId { kind, vmid },

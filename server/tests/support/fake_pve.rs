@@ -29,6 +29,8 @@ pub struct Recorded {
     pub path: String,
     pub query: String,
     pub authorization: String,
+    pub cookie: String,
+    pub csrf: String,
     pub body: String,
 }
 
@@ -39,8 +41,20 @@ struct Answer {
     delay: Duration,
 }
 
+/// The login of root@pam.
+#[derive(Clone)]
+pub struct Root {
+    pub password: String,
+    /// What Proxmox writes in the challenge, such as `{"totp":true}`, and the right answer.
+    pub second: Option<(String, String)>,
+}
+
+pub const TICKET: &str = "PVE:root@pam:6B49D200::cm9vdC10aWNrZXQ+/w==";
+pub const CSRF: &str = "6B49D200:Y3NyZi10b2tlbg";
+
 #[derive(Default)]
 struct Shared {
+    root: Option<Root>,
     answers: HashMap<(String, String), Answer>,
     requests: Vec<Recorded>,
     consoles: Consoles,
@@ -239,6 +253,13 @@ impl FakePve {
         }
     }
 
+    pub fn set_root(&self, password: &str, second: Option<(&str, &str)>) {
+        self.shared.lock().unwrap().root = Some(Root {
+            password: password.to_owned(),
+            second: second.map(|(kinds, code)| (kinds.to_owned(), code.to_owned())),
+        });
+    }
+
     pub fn respond(&self, method: &str, path: &str, status: u16, data: Value) {
         self.respond_after(Duration::ZERO, method, path, status, data);
     }
@@ -321,17 +342,19 @@ async fn answer(State(shared): State<Arc<Mutex<Shared>>>, request: Request) -> R
     let body: Bytes = to_bytes(body, usize::MAX).await.unwrap();
     let method = parts.method.to_string();
     let path = parts.uri.path().strip_prefix("/api2/json").unwrap_or("?");
+    let header = |name: &str| {
+        let value = parts.headers.get(name);
+        value.map_or(String::new(), |value| value.to_str().unwrap().to_owned())
+    };
     let found = {
         let mut shared = shared.lock().unwrap();
         shared.requests.push(Recorded {
             method: method.clone(),
             path: path.to_owned(),
             query: parts.uri.query().unwrap_or_default().to_owned(),
-            authorization: parts
-                .headers
-                .get("authorization")
-                .map(|value| value.to_str().unwrap().to_owned())
-                .unwrap_or_default(),
+            authorization: header("authorization"),
+            cookie: header("cookie"),
+            csrf: header("csrfpreventiontoken"),
             body: String::from_utf8(body.to_vec()).unwrap(),
         });
         // An answer for this very query comes first.
@@ -353,6 +376,14 @@ async fn answer(State(shared): State<Arc<Mutex<Shared>>>, request: Request) -> R
         let query = parts.uri.query().unwrap_or_default();
         return consoles.open(screen, query, socket.unwrap());
     }
+    let root = shared.lock().unwrap().root.clone();
+    let found = match root {
+        Some(root) if path == "/access/ticket" => {
+            let (status, data) = log_in(&root, &body);
+            Some((status, data, Duration::ZERO))
+        }
+        _ => found,
+    };
     let Some((status, data, delay)) = found else {
         return StatusCode::NOT_IMPLEMENTED.into_response();
     };
@@ -379,4 +410,41 @@ async fn answer(State(shared): State<Arc<Mutex<Shared>>>, request: Request) -> R
         .extensions_mut()
         .insert(ReasonPhrase::try_from(reason).unwrap());
     response
+}
+
+fn log_in(root: &Root, body: &[u8]) -> (u16, Value) {
+    let body = std::str::from_utf8(body).unwrap();
+    let form = reqwest::Url::parse(&format!("form:?{body}")).unwrap();
+    let form: HashMap<String, String> = form.query_pairs().into_owned().collect();
+    let get = |name: &str| form.get(name).map_or("", String::as_str);
+    let ticket = |ticket: &str| {
+        let user = get("username");
+        json!({ "username": user, "ticket": ticket, "CSRFPreventionToken": CSRF })
+    };
+    let refused = (401, json!("authentication failure"));
+    if get("username") != "root@pam" {
+        return refused;
+    }
+    let challenge = |kinds: &str| {
+        let kinds = kinds.replace(':', "%3A");
+        format!("PVE:!tfa!{kinds}:6B49D200::aGFsZi10aWNrZXQ=")
+    };
+    match &root.second {
+        Some((kinds, code)) if form.contains_key("tfa-challenge") => {
+            let known = get("tfa-challenge") == challenge(kinds);
+            let right = known && get("password") == format!("totp:{code}");
+            if right {
+                (200, ticket(TICKET))
+            } else {
+                refused
+            }
+        }
+        _ if get("password") != root.password => refused,
+        Some((kinds, _)) => {
+            let mut answer = ticket(&challenge(kinds));
+            answer["NeedTFA"] = json!(1);
+            (200, answer)
+        }
+        None => (200, ticket(TICKET)),
+    }
 }

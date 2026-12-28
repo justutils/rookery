@@ -8,12 +8,14 @@ use serde::{Deserialize, Serialize};
 use super::jobs::{Accepted, accepted};
 use super::{Admin, ApiError, Body};
 use crate::AppState;
-use crate::create::Grow;
+use crate::create::{Feature, Grow, Wrong as WrongField};
+use crate::guest_devices::{self, Hardware};
 use crate::guest_disks::{self, DiskView, NewDisk};
 use crate::guest_networks::{self, Card};
 use crate::guest_settings::{self, Field, Settings, Wrong};
 use crate::jobs::{self, DiskChange, JobError};
-use crate::pve::{GuestId, PveClient, PveError};
+use crate::pve::{GuestId, GuestKind, PveClient, PveError};
+use crate::root::{Proof, RootError};
 
 #[derive(Serialize)]
 pub struct Configuration {
@@ -24,6 +26,8 @@ pub struct Configuration {
     sockets: Option<u32>,
     disks: Vec<DiskView>,
     networks: Vec<Card>,
+    /// Only for containers.
+    hardware: Option<Hardware>,
 }
 
 #[derive(Deserialize)]
@@ -171,6 +175,60 @@ pub async fn save_card(
     Ok(Json(read(&client, &node, guest).await?))
 }
 
+#[derive(Deserialize)]
+pub struct ChangeDevices {
+    devices: Vec<String>,
+    features: Vec<Feature>,
+    digest: String,
+    #[serde(default)]
+    proof: Option<Proof>,
+}
+
+/// Changes what only `root@pam` can. The change is made before the answer.
+pub async fn save_devices(
+    _: Admin,
+    State(state): State<AppState>,
+    Path((id, vmid)): Path<(i64, u32)>,
+    Body(change): Body<ChangeDevices>,
+) -> Result<Json<Configuration>, ApiError> {
+    // It ends even when the page closes, so a login never stays without its change.
+    let action = async move { set_devices(&state, id, vmid, change).await };
+    let result = tokio::spawn(action).await;
+    Ok(Json(result.map_err(anyhow::Error::from)??))
+}
+
+async fn set_devices(
+    state: &AppState,
+    id: i64,
+    vmid: u32,
+    change: ChangeDevices,
+) -> Result<Configuration, ApiError> {
+    let (client, node, guest) = open(state, id, vmid).await?;
+    if guest.kind != GuestKind::Container {
+        return Err(JobError::Invalid(WrongField::Device).into());
+    }
+    let config = client.guest_config(&node, guest).await?;
+    let digest = &change.digest;
+    if config.digest != *digest {
+        return Err(changed_elsewhere());
+    }
+    let waiting = client.pending(&node, guest).await?;
+    let new = guest_devices::changes(&config, &waiting, &change.devices, &change.features);
+    let (set, delete) = new.map_err(JobError::Invalid)?;
+    if set.is_empty() && delete.is_empty() {
+        return Ok(read(&client, &node, guest).await?);
+    }
+    let proof = change.proof.ok_or(&RootError::PasswordNeeded)?;
+    let root = state.roots.enter(state, id, proof).await?;
+    root.save_guest_config(&node, guest, &set, &delete, digest)
+        .await
+        .map_err(refusal)?;
+    drop(root);
+    let names: Vec<_> = set.iter().map(|(name, _)| name).chain(&delete).collect();
+    tracing::info!("guest {vmid}: root@pam changed {names:?}");
+    Ok(read(&client, &node, guest).await?)
+}
+
 async fn open(
     state: &AppState,
     id: i64,
@@ -191,6 +249,7 @@ async fn read(client: &PveClient, node: &str, guest: GuestId) -> Result<Configur
         sockets: guest_settings::sockets(guest, &config),
         disks: guest_disks::disks(&config),
         networks: guest_networks::cards(guest.kind, &config),
+        hardware: (guest.kind == GuestKind::Container).then(|| guest_devices::hardware(&config)),
         pending,
         digest: config.digest,
     })

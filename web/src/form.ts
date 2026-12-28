@@ -50,11 +50,12 @@ export function taskForm(
 }
 
 /** Opens a dialog. It removes itself from the page when it closes. */
-export function openDialog(title: string, build: (close: () => void) => HTMLElement[]): void {
+export function openDialog(title: string, build: (close: () => void) => HTMLElement[], closing = () => {}): void {
   const opener = document.activeElement?.getAttribute("data-focus");
   const heading = h("h2", { id: "dialog-title" }, title);
   const dialog = h("dialog", { "aria-labelledby": "dialog-title", onclose: closed });
   function closed() {
+    closing();
     dialog.remove();
     if (opener) restoreFocus(opener);
   }

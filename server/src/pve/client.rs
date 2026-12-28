@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hyper::ext::ReasonPhrase;
-use reqwest::header::{AUTHORIZATION, HeaderValue};
+use reqwest::header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Method, RequestBuilder, Response, redirect};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -15,14 +15,15 @@ use super::fingerprint::Pin;
 use super::journal::{self, LogPage, LogQuery};
 use super::types::{
     self, AgentAnswer, BridgeEntry, ClusterEntry, FeatureEntry, GuestEntry, InterfaceEntry,
-    JournalRecord, LineEntry, PendingEntry, SnapshotEntry, StorageEntry, TaskEntry,
+    JournalRecord, LineEntry, LoginEntry, PendingEntry, SnapshotEntry, StorageEntry, TaskEntry,
     TaskStatusEntry, VersionEntry,
 };
 use super::{
     Bridge, Endpoint, Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Holds, Interface, Level,
-    LogEntry, NodeStatus, Official, Package, Permissions, PveError, Range, Sample, Snapshot,
+    LogEntry, Login, NodeStatus, Official, Package, Permissions, PveError, Range, Sample, Snapshot,
     Storage, Task, TaskState, Token, Version, Volume,
 };
+use crate::secrets::Secret;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// A container gets its new disk before Proxmox answers.
@@ -31,6 +32,9 @@ const DISK_TIMEOUT: Duration = Duration::from_secs(600);
 const SLOW_TIMEOUT: Duration = Duration::from_secs(30);
 const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
 
+/// Proxmox wants it with a ticket, for every request that changes something.
+const CSRF: HeaderName = HeaderName::from_static("csrfpreventiontoken");
+
 /// Talks to one node. The certificate is checked before the token is sent.
 #[derive(Clone)]
 pub struct PveClient {
@@ -38,7 +42,8 @@ pub struct PveClient {
     pin: Arc<Pin>,
     fingerprint: String,
     base: String,
-    authorization: HeaderValue,
+    /// They say who is asking.
+    credentials: HeaderMap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +106,40 @@ impl PveClient {
             pin,
             fingerprint: fingerprint.to_owned(),
             base: format!("{}/api2/json", endpoint.url()),
-            authorization,
+            credentials: HeaderMap::from_iter([(AUTHORIZATION, authorization)]),
+        })
+    }
+
+    /// Asks for a ticket. With `challenge`, the password is the answer to a second factor.
+    /// The certificate is the saved one, or nothing is sent.
+    pub async fn log_in(
+        &self,
+        user: &str,
+        password: &str,
+        challenge: Option<&Secret>,
+    ) -> Result<Login, PveError> {
+        let mut form = vec![("username", user), ("password", password)];
+        form.extend(challenge.map(|ticket| ("tfa-challenge", ticket.as_str())));
+        let path = "/access/ticket";
+        let request = self.http.post(self.address(path)).form(&form);
+        let response = self.exchange(request.timeout(SLOW_TIMEOUT)).await?;
+        let entry: LoginEntry = read_data(path, response).await?;
+        entry.try_into()
+    }
+
+    /// The same node, as the user who logged in.
+    pub fn with_ticket(&self, login: &Login) -> Result<PveClient, PveError> {
+        let header = |text: &str| {
+            let mut value = HeaderValue::from_str(text)
+                .map_err(|_| PveError::Invalid("the ticket has odd characters".into()))?;
+            value.set_sensitive(true);
+            Ok::<_, PveError>(value)
+        };
+        let cookie = header(&format!("PVEAuthCookie={}", login.ticket.as_str()))?;
+        let csrf = header(login.csrf.as_str())?;
+        Ok(PveClient {
+            credentials: HeaderMap::from_iter([(COOKIE, cookie), (CSRF, csrf)]),
+            ..self.clone()
         })
     }
 
@@ -603,7 +641,7 @@ impl PveClient {
             true => request.query(params),
             false => request.form(params),
         };
-        let request = request.header(AUTHORIZATION, self.authorization.clone());
+        let request = request.headers(self.credentials.clone());
         // Proxmox uses the same two numbers for a node of the cluster that does not answer.
         let failed = |error: reqwest::Error| {
             let status = if error.is_connect() {
@@ -639,8 +677,8 @@ impl PveClient {
         })
     }
 
-    pub(super) fn authorization(&self) -> HeaderValue {
-        self.authorization.clone()
+    pub(super) fn credentials(&self) -> HeaderMap {
+        self.credentials.clone()
     }
 
     pub(super) fn address(&self, path: &str) -> String {
@@ -695,7 +733,11 @@ impl PveClient {
     }
 
     async fn send(&self, request: RequestBuilder) -> Result<Response, PveError> {
-        let request = request.header(AUTHORIZATION, self.authorization.clone());
+        self.exchange(request.headers(self.credentials.clone()))
+            .await
+    }
+
+    async fn exchange(&self, request: RequestBuilder) -> Result<Response, PveError> {
         let response = match request.send().await {
             Ok(response) => response,
             Err(error) => {

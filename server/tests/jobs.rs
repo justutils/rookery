@@ -732,10 +732,12 @@ async fn create_follows_its_task() {
     let admin = server.set_up().await;
     accept(&fake, "POST", "/lxc", "vzcreate", running());
     let id = add(&server, &admin, &fake, None).await;
-    let job = jobs::create(&server.state, id, container()).await.unwrap();
+    let job = jobs::create(&server.state, id, container(), None)
+        .await
+        .unwrap();
     wait(&server, job.id, step("running")).await;
     // Nobody else can take the ID meanwhile.
-    let again = jobs::create(&server.state, id, container()).await;
+    let again = jobs::create(&server.state, id, container(), None).await;
     assert_eq!(refused(again), "Busy(Create)");
     fake.respond(
         "GET",
@@ -753,7 +755,7 @@ async fn create_follows_its_task() {
     );
     assert!(server.state.guests.get(id, 105).is_ok());
     assert_eq!(changes(&fake).len(), 1);
-    let again = jobs::create(&server.state, id, container()).await;
+    let again = jobs::create(&server.state, id, container(), None).await;
     assert_eq!(refused(again), "IdTaken");
 }
 
@@ -764,7 +766,7 @@ async fn hidden_guest_also_keeps_its_id() {
     let id = add(&server, &admin, &fake, None).await;
     let taken = json!("VM 105 already exists");
     fake.respond("GET", "/cluster/nextid?vmid=105", 400, taken);
-    let result = jobs::create(&server.state, id, container()).await;
+    let result = jobs::create(&server.state, id, container(), None).await;
     assert_eq!(refused(result), "IdTaken");
     assert!(changes(&fake).is_empty());
 }
@@ -776,7 +778,9 @@ async fn create_without_answer_is_unknown() {
     let never = Duration::from_secs(20);
     fake.respond_after(never, "POST", &format!("{NODE}/lxc"), 200, json!("x"));
     let id = add(&server, &admin, &fake, None).await;
-    let job = jobs::create(&server.state, id, container()).await.unwrap();
+    let job = jobs::create(&server.state, id, container(), None)
+        .await
+        .unwrap();
     while changes(&fake).is_empty() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
@@ -797,7 +801,9 @@ async fn restart_while_creating_sends_nothing() {
     let never = Duration::from_secs(20);
     fake.respond_after(never, "POST", &format!("{NODE}/lxc"), 200, json!("x"));
     let id = add(&server, &admin, &fake, None).await;
-    let job = jobs::create(&server.state, id, container()).await.unwrap();
+    let job = jobs::create(&server.state, id, container(), None)
+        .await
+        .unwrap();
     while changes(&fake).is_empty() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
@@ -814,7 +820,9 @@ async fn password_is_not_in_the_job() {
     let admin = server.set_up().await;
     accept(&fake, "POST", "/lxc", "vzcreate", running());
     let id = add(&server, &admin, &fake, None).await;
-    let job = jobs::create(&server.state, id, container()).await.unwrap();
+    let job = jobs::create(&server.state, id, container(), None)
+        .await
+        .unwrap();
     wait(&server, job.id, step("running")).await;
     assert!(changes(&fake)[0].contains("password=very-secret"));
     let rows = server.state.db.call(|connection| {
@@ -829,7 +837,9 @@ async fn password_is_not_in_the_job() {
 async fn clone_then_settings_disk_and_start() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let id = ready_to_clone(&server, &fake).await;
-    let job = jobs::create(&server.state, id, clone()).await.unwrap();
+    let job = jobs::create(&server.state, id, clone(), None)
+        .await
+        .unwrap();
     let found = wait(&server, job.id, step("done")).await;
     assert_eq!(
         (&found["outcome"], &found["left"]),
@@ -844,7 +854,9 @@ async fn clone_settings_that_fail_stop_there() {
     let id = ready_to_clone(&server, &fake).await;
     let path = format!("{NODE}/qemu/105/config");
     fake.respond("POST", &path, 500, json!("no such option"));
-    let job = jobs::create(&server.state, id, clone()).await.unwrap();
+    let job = jobs::create(&server.state, id, clone(), None)
+        .await
+        .unwrap();
     let found = wait(&server, job.id, step("done")).await;
     assert_eq!(
         (&found["outcome"], &found["reason"]),
@@ -870,7 +882,9 @@ async fn clone_whose_disk_task_fails_does_not_start() {
         "resize",
         ended("no space"),
     );
-    let job = jobs::create(&server.state, id, clone()).await.unwrap();
+    let job = jobs::create(&server.state, id, clone(), None)
+        .await
+        .unwrap();
     let found = wait(&server, job.id, step("done")).await;
     assert_eq!(
         (&found["outcome"], &found["reason"], &found["message"]),
@@ -890,7 +904,9 @@ async fn failed_clone_has_no_next_steps() {
         "qmclone",
         ended("no space"),
     );
-    let job = jobs::create(&server.state, id, clone()).await.unwrap();
+    let job = jobs::create(&server.state, id, clone(), None)
+        .await
+        .unwrap();
     let found = wait(&server, job.id, step("done")).await;
     assert_eq!(found["outcome"], "failed");
     assert_eq!(changes(&fake), [CLONE]);
@@ -901,7 +917,9 @@ async fn restart_between_the_steps_of_a_clone() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let id = ready_to_clone(&server, &fake).await;
     accept(&fake, "POST", "/qemu/105/config", "qmconfig", running());
-    let job = jobs::create(&server.state, id, clone()).await.unwrap();
+    let job = jobs::create(&server.state, id, clone(), None)
+        .await
+        .unwrap();
     let waiting = |job: &Value| job["upid"] == task_id("qmconfig");
     wait(&server, job.id, waiting).await;
     let server = server.restart().await;
@@ -916,7 +934,9 @@ async fn restart_keeps_the_failed_step_of_a_clone() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let id = ready_to_clone(&server, &fake).await;
     accept(&fake, "PUT", "/qemu/105/resize", "resize", running());
-    let job = jobs::create(&server.state, id, clone()).await.unwrap();
+    let job = jobs::create(&server.state, id, clone(), None)
+        .await
+        .unwrap();
     wait(&server, job.id, |job| job["upid"] == task_id("resize")).await;
     let server = server.restart().await;
     accept(

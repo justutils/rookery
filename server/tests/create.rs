@@ -130,7 +130,7 @@ async fn wrong_values_name_the_field() {
         ("name", json!("a b"), "create_name"),
         ("password", json!(""), "create_no_way_in"),
         ("net", json!({ "bridge": "" }), "create_bridge"),
-        ("privileged", json!(true), "needs_root"),
+        ("privileged", json!(true), "root_password_needed"),
         ("vmid", json!(102), "id_taken"),
     ] {
         let mut new = container();

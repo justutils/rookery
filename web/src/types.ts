@@ -185,6 +185,17 @@ export interface Configuration {
   sockets: number | null;
   disks: DiskView[];
   networks: Card[];
+  /** Only for containers. */
+  hardware: Hardware | null;
+}
+
+export type Feature = "keyctl" | "fuse" | "mknod";
+
+/** What only root@pam can change. */
+export interface Hardware {
+  privileged: boolean;
+  devices: string[];
+  features: Feature[];
 }
 
 export interface DiskView {

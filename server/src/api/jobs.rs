@@ -117,7 +117,6 @@ impl From<&JobError> for ApiError {
             JobError::Running => (StatusCode::CONFLICT, "guest_running"),
             JobError::OtherName => (StatusCode::UNPROCESSABLE_ENTITY, "other_name"),
             JobError::Replaced => (StatusCode::CONFLICT, "guest_replaced"),
-            JobError::NeedsRoot => (StatusCode::UNPROCESSABLE_ENTITY, "needs_root"),
             JobError::ConfigChanged => (StatusCode::CONFLICT, "config_changed"),
             JobError::Invalid(wrong) => (StatusCode::UNPROCESSABLE_ENTITY, wrong_field(*wrong)),
         };

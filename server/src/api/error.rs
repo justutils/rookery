@@ -13,6 +13,7 @@ use crate::jobs::JobError;
 use crate::nodes::SaveError;
 use crate::power::PowerError;
 use crate::pve::PveError;
+use crate::root::RootError;
 
 /// Every API error reaches the browser as `{"error": {"code", "message"}}`.
 #[derive(Clone, Debug)]
@@ -46,6 +47,9 @@ impl From<anyhow::Error> for ApiError {
             return GuestNotFound.into();
         }
         if let Some(error) = error.downcast_ref::<JobError>() {
+            return error.into();
+        }
+        if let Some(error) = error.downcast_ref::<RootError>() {
             return error.into();
         }
         if let Some(error) = error.downcast_ref::<DashboardError>() {
@@ -89,6 +93,25 @@ impl From<PveError> for ApiError {
             PveError::Invalid(_) => (StatusCode::BAD_GATEWAY, "invalid_answer"),
         };
         ApiError::new(status, code, error.to_string())
+    }
+}
+
+impl From<&RootError> for ApiError {
+    fn from(error: &RootError) -> ApiError {
+        // Not 401, which tells the browser to log in to Rookery.
+        let (status, code) = match error {
+            RootError::PasswordNeeded => (StatusCode::FORBIDDEN, "root_password_needed"),
+            RootError::WrongPassword => (StatusCode::FORBIDDEN, "root_password_wrong"),
+            RootError::CodeNeeded => (StatusCode::FORBIDDEN, "root_code_needed"),
+            RootError::WrongCode => (StatusCode::FORBIDDEN, "root_code_wrong"),
+            RootError::OnlyHardwareKeys => (StatusCode::CONFLICT, "root_other_factor"),
+            RootError::Wait(_) => (StatusCode::TOO_MANY_REQUESTS, "too_many_attempts"),
+        };
+        let mut answer = ApiError::new(status, code, error.to_string());
+        if let RootError::Wait(seconds) = error {
+            answer.retry_after = Some(*seconds);
+        }
+        answer
     }
 }
 

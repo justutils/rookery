@@ -8,6 +8,7 @@ pub mod create;
 pub mod dashboard;
 pub mod db;
 pub mod gateway;
+pub mod guest_devices;
 pub mod guest_disks;
 pub mod guest_networks;
 pub mod guest_reader;
@@ -21,6 +22,7 @@ pub mod poller;
 pub mod power;
 pub mod pve;
 pub mod readings;
+pub mod root;
 pub mod secrets;
 pub mod settings;
 pub mod state;
@@ -48,6 +50,7 @@ use crate::guest_store::Guests;
 use crate::jobs::Jobs;
 use crate::nodes::NodeStore;
 use crate::poller::Poller;
+use crate::root::Roots;
 use crate::secrets::SecretBox;
 use crate::settings::SettingsStore;
 
@@ -64,6 +67,7 @@ pub struct AppState {
     pub cache: Cache<api::ApiError>,
     pub dashboard: DashboardStore,
     pub jobs: Jobs,
+    pub roots: Roots,
     pub settings: SettingsStore,
     pub consoles: Consoles,
     pub tokens: Tokens,
@@ -115,6 +119,7 @@ impl AppState {
             poller,
             secrets,
             auth,
+            roots: Roots::default(),
             jobs: Jobs::new(db.clone(), clock.clone()),
             settings: SettingsStore::new(db.clone()),
             consoles: Consoles::default(),

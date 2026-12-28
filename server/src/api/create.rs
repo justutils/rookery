@@ -19,6 +19,7 @@ use crate::jobs::{self, New};
 use crate::pve::{
     Bridge, GuestConfig, GuestKind, Holds, Official, Outcome, PveClient, Storage, TaskState, Volume,
 };
+use crate::root::Proof;
 
 #[derive(Default, Serialize)]
 pub struct Options {
@@ -174,11 +175,19 @@ pub enum NewGuest {
     Clone(NewClone),
 }
 
+#[derive(Deserialize)]
+pub struct Creation {
+    #[serde(flatten)]
+    new: NewGuest,
+    #[serde(default)]
+    proof: Option<Proof>,
+}
+
 pub async fn create(
     _: Admin,
     State(state): State<AppState>,
     Path(id): Path<i64>,
-    Body(new): Body<NewGuest>,
+    Body(Creation { new, proof }): Body<Creation>,
 ) -> Accepted {
     let new = match new {
         NewGuest::Container(new) => New::Container(new),
@@ -186,7 +195,7 @@ pub async fn create(
         NewGuest::Clone(new) => New::Clone(new),
     };
     // It goes on when the page closes, so an accepted job is never left without its task.
-    let action = async move { jobs::create(&state, id, new).await };
+    let action = async move { jobs::create(&state, id, new, proof).await };
     accepted(tokio::spawn(action).await)
 }
 

@@ -12,7 +12,6 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::error::Error as SocketError;
-use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tokio_tungstenite::{WebSocketStream, client_async_with_config};
@@ -107,9 +106,7 @@ impl PveClient {
             .replacen("https", "wss", 1)
             .into_client_request()
             .map_err(|_| PveError::Invalid("the address of the console".to_owned()))?;
-        request
-            .headers_mut()
-            .insert(AUTHORIZATION, self.authorization());
+        request.headers_mut().extend(self.credentials());
 
         let host = url.host_str().unwrap_or_default();
         let host = host.trim_start_matches('[').trim_end_matches(']');

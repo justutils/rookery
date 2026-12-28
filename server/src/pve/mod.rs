@@ -17,9 +17,9 @@ pub use fingerprint::read_fingerprint;
 pub use journal::{LogPage, LogQuery};
 pub(crate) use types::into_config;
 pub use types::{
-    Bridge, Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Holds, Interface, Level, LogEntry,
-    NodeStatus, Official, Outcome, Package, Permissions, Range, Sample, Snapshot, Storage, Task,
-    TaskState, Version, Volume,
+    Bridge, Factors, Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Holds, Interface, Level,
+    LogEntry, Login, NodeStatus, Official, Outcome, Package, Permissions, Range, Sample, Snapshot,
+    Storage, Task, TaskState, Version, Volume,
 };
 
 /// The first version whose journal has levels.
