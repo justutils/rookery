@@ -17,12 +17,17 @@ const USER: &str = "root@pam";
 const FREE_FAILURES: u32 = 3;
 const FIRST_WAIT: i64 = 30;
 const LONGEST_WAIT: i64 = 15 * 60;
+/// Proxmox blocks the codes of a user after 8 wrong ones in a row.
+const MOST_WRONG_CODES: u32 = 5;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Proof {
     pub password: Secret,
     #[serde(default)]
     pub code: Option<Secret>,
+    /// The user has just logged in to Proxmox with a code, so its count starts again.
+    #[serde(default)]
+    pub codes_work: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -35,14 +40,15 @@ pub enum RootError {
     CodeNeeded,
     #[error("The one-time code is wrong, or already used")]
     WrongCode,
+    #[error("Too many wrong codes in a row. Log in to Proxmox with a code first")]
+    CodesStopped,
     #[error("root@pam has no one-time codes, only other second factors")]
     OnlyHardwareKeys,
     #[error("Too many attempts. Wait {0} seconds")]
     Wait(i64),
 }
 
-/// The attempts on each node. Proxmox locks the codes of a user after 8 wrong ones in a row,
-/// so Rookery slows down well before.
+/// The attempts on each node.
 #[derive(Clone, Default)]
 pub struct Roots {
     nodes: Arc<Mutex<HashMap<i64, Arc<AsyncMutex<Attempts>>>>>,
@@ -51,6 +57,8 @@ pub struct Roots {
 #[derive(Clone, Copy, Default)]
 struct Attempts {
     failures: u32,
+    /// Wrong codes in a row. Waiting does not clear them, as in Proxmox.
+    codes: u32,
     blocked_until: i64,
 }
 
@@ -88,11 +96,17 @@ impl Roots {
         let mut attempts = attempts.lock().await;
         let now = state.clock.now();
         attempts.check(now)?;
+        if proof.codes_work {
+            attempts.codes = 0;
+        }
+        if attempts.codes >= MOST_WRONG_CODES {
+            return Err(RootError::CodesStopped.into());
+        }
         let client = state.nodes.client(node_id).await?;
         // It counts as failed until the end, even if this never gets there.
         let before = *attempts;
         attempts.fail(now);
-        let result = log_in(&client, &proof).await;
+        let result = log_in(&client, &proof, &mut attempts.codes).await;
         match &result {
             Ok(_) => *attempts = Attempts::default(),
             Err(error) => {
@@ -101,7 +115,9 @@ impl Roots {
                     Some(RootError::WrongPassword | RootError::WrongCode)
                 );
                 if !wrong {
-                    *attempts = before;
+                    // A code without an answer may have been counted by Proxmox.
+                    let codes = attempts.codes;
+                    *attempts = Attempts { codes, ..before };
                 }
             }
         }
@@ -114,7 +130,8 @@ impl Roots {
     }
 }
 
-async fn log_in(client: &PveClient, proof: &Proof) -> anyhow::Result<PveClient> {
+/// `codes` goes up before a code is sent.
+async fn log_in(client: &PveClient, proof: &Proof, codes: &mut u32) -> anyhow::Result<PveClient> {
     let refused = |error: PveError, wrong: RootError| match error {
         PveError::Unauthorized => anyhow::Error::from(wrong),
         error => error.into(),
@@ -133,6 +150,7 @@ async fn log_in(client: &PveClient, proof: &Proof) -> anyhow::Result<PveClient> 
     };
     let answer = Secret::from(format!("totp:{code}"));
     let challenge = Some(&first.ticket);
+    *codes += 1;
     let second = client.log_in(USER, answer.as_str(), challenge).await;
     let second: Login = second.map_err(|error| refused(error, RootError::WrongCode))?;
     if second.factors.is_some() {

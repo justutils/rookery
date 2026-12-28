@@ -125,7 +125,7 @@ function actionName(job: Job): string {
 }
 
 /** What Rookery is doing to a guest that is not in the list, or how it went. Null if it did nothing to it. */
-export function jobOfAbsent(store: Store, node: number, vmid: number): HTMLElement | null {
+export function jobOfAbsent(store: Store, node: number, vmid: number, title: "h1" | "h2" = "h1"): HTMLElement | null {
   const job = lastJob(store, node, vmid);
   if (!job) return null;
   const said = h("p", { class: "alert", role: "alert", hidden: true });
@@ -136,7 +136,18 @@ export function jobOfAbsent(store: Store, node: number, vmid: number): HTMLEleme
   const text = job.step !== "done" ? h("span", { class: "state busy", role: "status" }, stepText(job, ""))
     : job.outcome !== "ok" && outcome(job, guestKey(node, vmid), refuse);
   if (!text) return null;
-  return h("section", { class: "card", "aria-label": job.guest_name }, h("h1", {}, job.guest_name), text, said);
+  return h("section", { class: "card", "aria-label": job.guest_name }, h(title, {}, job.guest_name), text, said);
+}
+
+/** The guests that are being made, or that could not be made. They are in no list of Proxmox. */
+export function creations(store: Store): HTMLElement[] {
+  const last = new Map(store.jobs.map((job) => [guestKey(job.node_id, job.vmid), job]));
+  return [...last.values()].flatMap((job) => {
+    if (job.action !== "create" && job.action !== "clone") return [];
+    const guests = store.guests.get(job.node_id);
+    if (guests?.guests.some(({ status }) => status.vmid === job.vmid)) return [];
+    return jobOfAbsent(store, job.node_id, job.vmid, "h2") ?? [];
+  });
 }
 
 /** An action that did not end well. It stays until someone puts it away. */

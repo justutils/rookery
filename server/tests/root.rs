@@ -220,6 +220,33 @@ async fn wrong_password_then_wait() {
     assert_eq!(try_with("no", None).await.1, wrong);
 }
 
+/// Proxmox blocks the codes after 8 wrong ones in a row, whatever the time between them.
+#[tokio::test]
+async fn wrong_codes_stop_before_proxmox_blocks_them() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&server, &admin, &fake).await;
+    fake.set_root(PASSWORD, Some(TOTP));
+    let code = async |code| privileged(&admin, id, proof(PASSWORD, Some(code))).await;
+    for _ in 0..5 {
+        assert_eq!(code("1").await, (403, json!("root_code_wrong")));
+        server.clock.advance(900);
+    }
+    fake.forget_requests();
+    let stopped = (409, json!("root_codes_stopped"));
+    for _ in 0..3 {
+        server.clock.advance(86_400);
+        assert_eq!(code(CODE).await, stopped);
+    }
+    assert!(sent(&fake, "/access/ticket").is_empty());
+    // A login on the page of Proxmox starts its count again.
+    let again = |code| json!({ "password": PASSWORD, "code": code, "codes_work": true });
+    let wrong = privileged(&admin, id, again("1")).await;
+    assert_eq!(wrong, (403, json!("root_code_wrong")));
+    server.clock.advance(900);
+    assert_eq!(code(CODE).await.0, 202);
+}
+
 #[tokio::test]
 async fn attempts_are_per_node() {
     let server = TestServer::start().await;

@@ -794,6 +794,27 @@ async fn create_without_answer_is_unknown() {
     assert_eq!(changes(&fake).len(), 1);
 }
 
+/// Proxmox stops waiting for its own worker after 30 seconds, and the worker goes on.
+#[tokio::test]
+async fn timeout_inside_proxmox_is_unknown() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&server, &admin, &fake, None).await;
+    let expected = [
+        (595, "failed"),
+        (596, "unknown"),
+        (597, "unknown"),
+        (599, "unknown"),
+    ];
+    for (status, outcome) in expected {
+        fake.respond("POST", &format!("{NODE}/lxc"), status, Value::Null);
+        let job = jobs::create(&server.state, id, container(), None);
+        let job = job.await.unwrap();
+        let found = wait(&server, job.id, step("done")).await;
+        assert_eq!(found["outcome"], outcome, "{status}");
+    }
+}
+
 #[tokio::test]
 async fn restart_while_creating_sends_nothing() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);

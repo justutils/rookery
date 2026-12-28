@@ -104,6 +104,7 @@ impl From<&RootError> for ApiError {
             RootError::WrongPassword => (StatusCode::FORBIDDEN, "root_password_wrong"),
             RootError::CodeNeeded => (StatusCode::FORBIDDEN, "root_code_needed"),
             RootError::WrongCode => (StatusCode::FORBIDDEN, "root_code_wrong"),
+            RootError::CodesStopped => (StatusCode::CONFLICT, "root_codes_stopped"),
             RootError::OnlyHardwareKeys => (StatusCode::CONFLICT, "root_other_factor"),
             RootError::Wait(_) => (StatusCode::TOO_MANY_REQUESTS, "too_many_attempts"),
         };

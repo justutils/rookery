@@ -710,8 +710,15 @@ impl PveClient {
         limit: Duration,
     ) -> Result<T, PveError> {
         let request = self.http.request(method, format!("{}{path}", self.base));
-        let response = self.send(request.timeout(limit).form(form)).await?;
-        read_data(path, response).await
+        match self.send(request.timeout(limit).form(form)).await {
+            // Proxmox lost its own worker, which may still be doing it. 595 is not here: then
+            // the worker never got the request.
+            Err(PveError::Api {
+                status: 596 | 597 | 599,
+                message,
+            }) => Err(PveError::Unreachable(message)),
+            answer => read_data(path, answer?).await,
+        }
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, PveError> {

@@ -1,11 +1,12 @@
 import { ApiError } from "./api.ts";
-import { field, h } from "./dom.ts";
+import { checkbox, field, h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
 import { t } from "./i18n.ts";
 
 export interface Proof {
   password: string;
   code: string | null;
+  codes_work: boolean;
 }
 
 /** The password of root@pam, and the one-time code once the server asks for it. */
@@ -17,15 +18,21 @@ export function rootFields(server: string) {
   const note = h("p", { class: "hint", role: "status", hidden: true });
   const codeField = field(t("root.code"), code);
   codeField.hidden = true;
+  const works = h("input", { type: "checkbox" });
+  const worksField = checkbox(t("root.codes_work"), works);
+  worksField.hidden = true;
   return {
-    elements: [field(t("root.password", { server }), password, t("root.password_hint")), codeField, note],
-    proof: (): Proof => ({ password: password.value, code: codeField.hidden ? null : code.value }),
+    elements: [field(t("root.password", { server }), password, t("root.password_hint")), codeField, worksField, note],
+    proof: (): Proof => ({ password: password.value, code: codeField.hidden ? null : code.value, codes_work: works.checked }),
     /** Whether the error only asks for the code. The password stays, so nobody types it twice. */
     asksCode: (error: unknown): boolean => {
       const why = error instanceof ApiError ? error.code : "";
       note.hidden = true;
       if (why === "root_password_wrong") password.select();
-      if (why === "root_code_wrong") {
+      if (why === "root_code_wrong" || why === "root_codes_stopped") {
+        works.checked = false;
+        works.required = why === "root_codes_stopped";
+        worksField.hidden = !works.required;
         code.value = "";
         code.focus();
       }

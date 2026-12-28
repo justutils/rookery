@@ -10,7 +10,7 @@ Open **VMs and containers** and choose **New**. The node must be on. Its templat
 - **VM from an ISO image:** Rookery makes the VM and you install the system from its console. For Windows, use Proxmox: it needs more disks and drivers.
 - **VM from a template:** Rookery clones it. If the template has a cloud-init drive, you can set the user, the SSH keys and the address.
 
-The page of the new guest shows the progress and the log of Proxmox. It goes on if you close the page.
+The page of the new guest says how it goes, and shows the log of Proxmox if something goes wrong. The creation goes on if you close the page. If it fails, the list of guests says so too.
 
 If Proxmox does not answer, or Rookery stops halfway, the outcome is unknown. Rookery says so and does not try again. Look at the list of guests before you repeat it.
 
@@ -44,7 +44,7 @@ Proxmox gives some choices only to `root@pam`, and never to a token:
 Rookery then asks for the password of `root@pam` on that node, and for the one-time code if the login needs it. It is the same as doing it from the page of Proxmox.
 
 - Rookery uses them for that request only. It never writes them to the database or to the log.
-- After three wrong answers Rookery makes you wait, longer each time. Proxmox blocks the codes of a user after eight.
+- After three wrong answers Rookery makes you wait, longer each time. After five wrong codes in a row it stops, because Proxmox blocks the codes of a user after eight. Log in to the page of Proxmox with a code, then tick the box in Rookery. The count starts again when Rookery restarts.
 - A code works once. If you just used it, wait for the next one.
 - Security keys and recovery keys do not work here. Use the page of Proxmox.
 

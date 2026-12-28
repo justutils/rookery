@@ -75,6 +75,22 @@ test("a creation that fails says why", async ({ page }) => {
   await expect(page.getByText("does not exist any more")).toBeVisible();
 });
 
+test("a creation that fails is told in the list too", async ({ page }) => {
+  await open(page, [`accept 0 /lxc ${UPID}`]);
+  await card(page).getByLabel("Name").fill("web");
+  await card(page).getByLabel("Public SSH keys").fill("ssh-ed25519 AAAAC3 me@example");
+  await create(page);
+  await expect(page.getByText("Creating", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: /^VMs and containers/ }).first().click();
+  const told = page.getByRole("region", { name: "web" });
+  await expect(told).toContainText("Creating");
+  await ended("no space left");
+  await expect(told.getByRole("alert")).toContainText("Creating: failed. no space left");
+  await shot(page, "list-failed");
+  await told.getByRole("button", { name: "Dismiss" }).click();
+  await expect(told).toBeHidden();
+});
+
 test("a VM is created from an ISO", async ({ page }) => {
   await open(page, [`accept 0 /qemu ${UPID}`]);
   await card(page).getByLabel("VM from an ISO").check();

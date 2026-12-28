@@ -1,6 +1,6 @@
 import { choice, field, h } from "./dom.ts";
 import { restoreFocus } from "./form.ts";
-import { guestActions, guestAddress, guestKey } from "./guest-actions.ts";
+import { creations, guestActions, guestAddress, guestKey } from "./guest-actions.ts";
 import { addressNote, describeGuest, type Filter, filterOf, matches, type Row, sorted, STATES, textOf } from "./guest-state.ts";
 import { counted, t } from "./i18n.ts";
 import { linkList } from "./links-card.ts";
@@ -41,6 +41,7 @@ export function guestsPage(store: Store, query: string): Page {
   const hints = h("div", { class: "notes" });
   const notice = h("p", { class: "notice", role: "status", hidden: news === "" }, news);
   news = "";
+  const making = h("div", { class: "notes" });
   const list = h("ul", { class: "guest-list" });
   const count = h("p", { class: "hint" });
   const clear = h("button", { onclick: () => void change(filterOf("")) }, t("guests.clear"));
@@ -58,6 +59,7 @@ export function guestsPage(store: Store, query: string): Page {
     filters,
     hints,
     said,
+    making,
     list,
     none,
   );
@@ -106,6 +108,7 @@ export function guestsPage(store: Store, query: string): Page {
 
   const rows = new Map<string, { element: HTMLElement; content: string }>();
   let hinted = "";
+  let made = "";
   const show = () => {
     if (store.nodes === null) return;
     const all = sorted(rowsOf(store));
@@ -132,6 +135,10 @@ export function guestsPage(store: Store, query: string): Page {
       list.replaceChildren(...elements);
       if (focused) restoreFocus(focused, list);
     }
+    const unfinished = creations(store);
+    const present = unfinished.map((one) => one.outerHTML).join("");
+    if (present !== made) making.replaceChildren(...unfinished);
+    made = present;
     const needed = store.nodes.flatMap((node) => {
       const own = all.filter((row) => row.node === node);
       const agent = own.some(({ guest }) => guest.address_problem === "missing_privilege");

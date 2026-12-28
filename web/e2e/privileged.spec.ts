@@ -84,3 +84,28 @@ test("devices of a container change after a restart", async ({ page }) => {
   await answer({ dev0: "/dev/net/tun" });
   await expect(card.getByText("after a restart")).toBeVisible();
 });
+
+test("too many wrong codes need a login on Proxmox first", async ({ page }) => {
+  await newContainer(page);
+  await command('root 0 secret-root {"totp":true} 314159');
+  // The waits between the attempts are too long for a test: the server's own tests cover them.
+  await page.route("**/api/nodes/*/guests", async (route) => {
+    const { proof } = route.request().postDataJSON();
+    if (proof.codes_work) return route.continue();
+    const error = proof.code === null ? { code: "root_code_needed", message: "" } : { code: "root_codes_stopped", message: "" };
+    return route.fulfill({ status: 409, json: { error } });
+  });
+  await page.getByRole("button", { name: "Create" }).click();
+  const send = dialog(page).getByRole("button", { name: "Create" });
+  await password(page).fill("secret-root");
+  await send.click();
+  const box = dialog(page).getByLabel("I have just logged in to Proxmox with a code");
+  await expect(box).toBeHidden();
+  await code(page).fill("314159");
+  await send.click();
+  await expect(dialog(page).getByRole("alert")).toContainText("Five wrong codes");
+  await box.check();
+  await code(page).fill("314159");
+  await send.click();
+  await expect(page).toHaveURL(/guests\/1\/105/);
+});
