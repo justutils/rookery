@@ -6,7 +6,7 @@ use reqwest::Method;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use support::fake_pve::FakePve;
-use support::{Admin, TestServer, downgrade, node_input};
+use support::{Admin, PASSWORD, TestServer, downgrade, node_input};
 
 const LXC: &str = "/nodes/node-a/lxc";
 const CONFIG: &str = "/nodes/node-a/lxc/102/config";
@@ -507,4 +507,132 @@ async fn waiting_change_can_be_cancelled() {
         (409, &json!("config_changed"))
     );
     assert_eq!(saved(&fake).len(), 1);
+}
+
+const DELETED: &str = "UPID:node-a:0000000A:00000001:6B49D200:vzdestroy:102:user@pve!panel:";
+
+/// Container 102 is off, and can be deleted.
+async fn deletable(admin: &Admin<'_>, server: &TestServer, fake: &FakePve) -> i64 {
+    fake.respond("GET", LXC, 200, container(102, "guest-102", "stopped"));
+    fake.respond("DELETE", &format!("{LXC}/102"), 200, json!(DELETED));
+    let done = json!({ "status": "stopped", "exitstatus": "OK" });
+    let path = format!("/nodes/node-a/tasks/{DELETED}/status");
+    fake.respond("GET", &path, 200, done);
+    let id = add(admin, fake).await;
+    wait(server, id, 102, |guest| guest["networks"][0].is_object()).await;
+    id
+}
+
+async fn delete(admin: &Admin<'_>, id: i64, identity: &Value) -> (u16, Value) {
+    let body = json!({ "name": "guest-102", "identity": identity, "purge": true });
+    let path = format!("/api/nodes/{id}/guests/102");
+    admin.send(Method::DELETE, &path, body).await
+}
+
+/// Time for a test to change the answers before a task is known.
+const SLOW: Duration = Duration::from_millis(100);
+
+/// Waits for the end of the last job, and gives what Proxmox wrote.
+async fn ended(server: &TestServer) -> String {
+    for _ in 0..500 {
+        let jobs = server.state.jobs.snapshot();
+        if let Some(job) = jobs.last().filter(|job| job.ended.is_some()) {
+            return job.message.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("it did not end");
+}
+
+fn deletions(fake: &FakePve) -> Vec<String> {
+    let requests = fake.requests().into_iter();
+    let deletions = requests.filter(|request| request.method == "DELETE");
+    deletions.map(|request| request.query).collect()
+}
+
+#[tokio::test]
+async fn deletion_checks_with_the_node() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let old = json!({
+        "hostname": "guest-102", "meta": "ctime=1800000000,create-pve=9.1.2",
+        "net0": "name=eth0,hwaddr=02:00:00:00:01:02,ip=dhcp",
+    });
+    fake.respond("GET", CONFIG, 200, old.clone());
+    let id = deletable(&admin, &server, &fake).await;
+    let identity = guest(&server, id, 102)["identity"].clone();
+    // The same name, made again a moment ago.
+    let mut new = old;
+    new["meta"] = json!("ctime=1800000900,create-pve=9.1.2");
+    fake.respond("GET", CONFIG, 200, new);
+    let (status, body) = delete(&admin, id, &identity).await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (409, &json!("guest_replaced"))
+    );
+    for nobody in [json!(""), json!("0"), json!("x")] {
+        let (_, body) = delete(&admin, id, &nobody).await;
+        assert_eq!(body["error"]["code"], "guest_replaced");
+    }
+    assert!(deletions(&fake).is_empty());
+    let identity = guest(&server, id, 102)["identity"].clone();
+    assert_eq!(delete(&admin, id, &identity).await.0, 202);
+}
+
+#[tokio::test]
+async fn deletion_forgets_links_and_choices() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = deletable(&admin, &server, &fake).await;
+    choose(&admin, id, 102, "always", json!(["dns"])).await;
+    let old = guest(&server, id, 102)["identity"].clone();
+    fake.respond_after(SLOW, "DELETE", &format!("{LXC}/102"), 200, json!(DELETED));
+    assert_eq!(delete(&admin, id, &old).await.0, 202);
+    fake.respond("GET", LXC, 200, json!([]));
+    ended(&server).await;
+    assert_eq!(deletions(&fake), ["purge=1"]);
+    // The next one has the same name and the same card.
+    fake.respond("GET", LXC, 200, container(102, "guest-102", "running"));
+    let found = wait(&server, id, 102, Value::is_object).await;
+    assert_eq!(
+        (&found["mode"], &found["labels"]),
+        (&json!("on_demand"), &json!([]))
+    );
+    assert_ne!(found["identity"], old);
+}
+
+#[tokio::test]
+async fn deletion_ends_the_permissions_of_tokens() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = deletable(&admin, &server, &fake).await;
+    let grants = json!([{ "node_id": id, "vmid": 102, "privileges": ["VM.Audit"] }]);
+    let token =
+        json!({ "name": "mine", "expires_at": null, "grants": grants, "password": PASSWORD });
+    let (status, body) = admin.send(Method::POST, "/api/tokens", token).await;
+    assert_eq!(status, 201, "{body}");
+    let identity = guest(&server, id, 102)["identity"].clone();
+    fake.respond_after(SLOW, "DELETE", &format!("{LXC}/102"), 200, json!(DELETED));
+    delete(&admin, id, &identity).await;
+    fake.respond("GET", LXC, 200, json!([]));
+    ended(&server).await;
+    fake.respond("GET", LXC, 200, container(102, "guest-102", "running"));
+    wait(&server, id, 102, Value::is_object).await;
+    let (_, list) = admin.get("/api/tokens").await;
+    assert_eq!(list["tokens"][0]["grants"][0]["ended"], true);
+}
+
+#[tokio::test]
+async fn protected_guest_shows_the_words_of_proxmox() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = deletable(&admin, &server, &fake).await;
+    let text = json!("can't remove CT 102 - protection mode enabled");
+    fake.respond("DELETE", &format!("{LXC}/102"), 500, text);
+    let identity = guest(&server, id, 102)["identity"].clone();
+    let (_, job) = delete(&admin, id, &identity).await;
+    assert_eq!(job["action"], "delete");
+    let message = ended(&server).await;
+    assert!(message.contains("protection mode enabled"), "{message}");
+    assert!(guest(&server, id, 102).is_object());
 }

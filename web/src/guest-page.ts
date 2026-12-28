@@ -1,11 +1,12 @@
 import { call, messageOf } from "./api.ts";
+import { deleteCard } from "./delete-dialog.ts";
 import { checkbox, h } from "./dom.ts";
 import { restoreFocus } from "./form.ts";
-import { guestActions, guestKey, jobOfAbsent } from "./guest-actions.ts";
+import { guestActions, guestKey, jobOfAbsent, lastJob } from "./guest-actions.ts";
 import { configSection } from "./guest-form.ts";
 import { tasksSection } from "./guest-tasks.ts";
 import { describeGuest, type Row } from "./guest-state.ts";
-import { copier, networkList } from "./guests-page.ts";
+import { copier, networkList, sayOnList } from "./guests-page.ts";
 import { bytes, duration, language, percent, t } from "./i18n.ts";
 import { privilegeHint } from "./privilege.ts";
 import { linksCard } from "./links-card.ts";
@@ -66,6 +67,7 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
     ["facts", (row) => factsCard(row, store)],
     ["links", (row) => (row.guest.status.template ? null : linksCard(row, store, path))],
     ["network", (row) => networkCard(row, copy)],
+    ["delete", (row) => deleteCard(row, store, path, `${guestKey(node, vmid)}-delete`)],
     ["options", (row) => (row.guest.status.template ? null : optionsCard(wanted ?? row.guest, choose, failure))],
   ];
   const draw = (name: string, fresh: HTMLElement | null): HTMLElement[] => {
@@ -81,11 +83,18 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
     if (wanted.length === parent.children.length && wanted.every((one, i) => parent.children[i] === one)) return;
     parent.replaceChildren(...wanted);
   };
+  let seen: string | null = null;
   const show = () => {
     const view = store.nodes?.find((view) => view.node.id === node);
     const guests = store.guests.get(node);
     const guest = guests?.guests.find(({ status }) => status.vmid === vmid);
     if (!view || !guest) {
+      const last = lastJob(store, node, vmid);
+      if (seen !== null && last?.action === "delete" && last.outcome === "ok") {
+        sayOnList(t("delete.done", { name: seen }));
+        location.hash = "#/guests";
+        return;
+      }
       // Until the first list comes, nobody knows.
       const gone = store.nodes !== null && (!view || (guests !== undefined && guests.at !== null));
       const job = jobOfAbsent(store, node, vmid);
@@ -99,8 +108,9 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
     snapshots.show(row);
     config.show(row);
     tasks.show(row);
-    const [facts, links, ...others] = parts.map(([name, build]) => draw(name, build(row)));
-    put(sections, [...facts!, ...links!, ...(guest.status.template ? [] : [snapshots.element]), ...others.flat(), config.element, tasks.element]);
+    seen = guest.status.name;
+    const [facts, links, network, remove, ...others] = parts.map(([name, build]) => draw(name, build(row)));
+    put(sections, [...facts!, ...links!, ...(guest.status.template ? [] : [snapshots.element]), ...network!, ...others.flat(), config.element, tasks.element, ...remove!]);
     if (focused) restoreFocus(focused, element);
   };
   show();

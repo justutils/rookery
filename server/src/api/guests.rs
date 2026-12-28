@@ -5,10 +5,12 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
 
+use super::jobs::{Accepted, accepted};
 use super::{Admin, ApiError, Body};
 use crate::AppState;
 use crate::guest_store::GuestNotFound;
 use crate::guests::{GuestMode, GuestView, Label, Link};
+use crate::jobs;
 use crate::links::{check_links, first_address, suggest};
 
 /// Reads the addresses now, so that the page of a guest is never old.
@@ -39,6 +41,30 @@ pub async fn choose(
         .choose(id, vmid, choices.mode, choices.labels)
         .await?;
     Ok(Json(view))
+}
+
+#[derive(Deserialize)]
+pub struct Deletion {
+    /// Typed again by the user.
+    name: String,
+    /// Of the guest that the page showed.
+    identity: String,
+    /// Also from the backup and replication jobs.
+    #[serde(default)]
+    purge: bool,
+}
+
+pub async fn delete(
+    _: Admin,
+    State(state): State<AppState>,
+    Path((id, vmid)): Path<(i64, u32)>,
+    Body(asked): Body<Deletion>,
+) -> Accepted {
+    // No guest has 0.
+    let identity = asked.identity.parse().unwrap_or(0);
+    let action =
+        async move { jobs::delete(&state, id, vmid, identity, &asked.name, asked.purge).await };
+    accepted(tokio::spawn(action).await)
 }
 
 pub async fn set_links(

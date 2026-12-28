@@ -75,6 +75,9 @@ pub enum AddressProblem {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GuestView {
     pub status: GuestStatus,
+    /// Tells it from others that had or will have its ID. It is empty while nobody knows, and
+    /// a text because JavaScript has no numbers this large.
+    pub identity: String,
     pub state: GuestState,
     pub mode: GuestMode,
     pub labels: Vec<Label>,

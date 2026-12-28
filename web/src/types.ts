@@ -129,6 +129,8 @@ export interface Address {
 
 export interface GuestView {
   status: GuestStatus;
+  /** Tells it from others with its ID. Empty while the server is not sure. */
+  identity: string;
   state: GuestState;
   mode: Mode;
   labels: Label[];

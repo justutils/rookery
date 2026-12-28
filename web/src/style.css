@@ -454,3 +454,4 @@ fieldset > .hint { margin: 0.25rem 0 0; }
 .config .cloud { display: grid; gap: 1.1rem; }
 .config .fields[hidden], .config .cloud[hidden], .field[hidden] { display: none; }
 .config .field + .fields { margin-top: 0.8rem; }
+main > .notice { margin-bottom: 1rem; }

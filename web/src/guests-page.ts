@@ -27,11 +27,20 @@ export function rowsOf(store: Store): Row[] {
   );
 }
 
+let news = "";
+
+/** The list says this once, the next time it opens. */
+export function sayOnList(text: string): void {
+  news = text;
+}
+
 /** Every VM and container of every server. */
 export function guestsPage(store: Store, query: string): Page {
   let filter = filterOf(query);
   const said = h("p", { class: "spoken", role: "status" });
   const hints = h("div", { class: "notes" });
+  const notice = h("p", { class: "notice", role: "status", hidden: news === "" }, news);
+  news = "";
   const list = h("ul", { class: "guest-list" });
   const count = h("p", { class: "hint" });
   const clear = h("button", { onclick: () => void change(filterOf("")) }, t("guests.clear"));
@@ -45,6 +54,7 @@ export function guestsPage(store: Store, query: string): Page {
     "main",
     {},
     h("div", { class: "title" }, h("h1", {}, t("kind.guests")), count, h("a", { class: "page-link", href: "#/new" }, t("create.open"))),
+    notice,
     filters,
     hints,
     said,

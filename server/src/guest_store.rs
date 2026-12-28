@@ -144,6 +144,11 @@ impl Entry {
         }
     }
 
+    fn identity(&self) -> Option<i64> {
+        let sure = self.last.present && self.last.known_as == self.last.status.name;
+        Some(self.choices.identity).filter(|identity| sure && *identity != 0)
+    }
+
     fn view(&self, online: bool) -> GuestView {
         let status = self.last.status.clone();
         let mode = if status.template {
@@ -160,6 +165,7 @@ impl Entry {
         GuestView {
             state: next_state(online, status.running, mode, stopped, self.stopped_readings),
             status,
+            identity: self.identity().map_or(String::new(), |one| one.to_string()),
             mode,
             labels: self.choices.labels.clone(),
             links: self.choices.links.clone(),
@@ -243,8 +249,7 @@ impl Guests {
     pub fn identity(&self, node_id: i64, vmid: u32) -> Option<i64> {
         let books = lock(&self.books);
         let entry = books.get(&node_id)?.entries.get(&vmid)?;
-        let sure = entry.last.present && entry.last.known_as == entry.last.status.name;
-        Some(entry.choices.identity).filter(|identity| sure && *identity != 0)
+        entry.identity()
     }
 
     /// Takes the guests of a node from the database.
@@ -574,19 +579,24 @@ impl Guests {
         }
     }
 
-    /// A list asked for before the end must not bring it back.
+    /// Forgets a guest that Rookery deleted, with everything that the user decided about it.
+    /// A list asked for before that must not bring it back.
     pub(crate) async fn mark_deleted(&self, node_id: i64, vmid: u32) {
         let Some(reading) = self.reading_lock(node_id) else {
             return;
         };
         let _reading = reading.lock().await;
         self.change(node_id, |book| {
-            if let Some(entry) = book.entries.get_mut(&vmid) {
-                entry.last.present = false;
-                entry.choices.identity = new_identity();
-                entry.unsaved = true;
-            }
+            book.entries.remove(&vmid);
         });
+        let forget = self.db.call(move |connection| {
+            let sql = "DELETE FROM guests WHERE node_id = ?1 AND vmid = ?2";
+            connection.execute(sql, params![node_id, vmid])?;
+            Ok(())
+        });
+        if let Err(error) = forget.await {
+            tracing::error!("guest {vmid}: cannot forget it: {error:#}");
+        }
     }
 
     /// Saves before it tells the pages, so they never see what a restart would lose.

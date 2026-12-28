@@ -57,7 +57,7 @@ pub fn router(state: AppState) -> Router {
         .route("/nodes/{id}/task-state", get(create::task_state))
         .route(
             "/nodes/{id}/guests/{vmid}",
-            get(guests::get).put(guests::choose),
+            get(guests::get).put(guests::choose).delete(guests::delete),
         )
         .route("/nodes/{id}/guests/{vmid}/start", post(jobs::start))
         .route("/nodes/{id}/guests/{vmid}/shutdown", post(jobs::shutdown))
