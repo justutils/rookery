@@ -141,7 +141,7 @@ pub fn check(before: &Settings, after: &Settings) -> Result<(), Wrong> {
     Ok(())
 }
 
-fn is_host_name(name: &str) -> bool {
+pub(crate) fn is_host_name(name: &str) -> bool {
     let is_label = |label: &str| {
         let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
         !label.is_empty()

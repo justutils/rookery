@@ -4,6 +4,7 @@ pub mod cache;
 pub mod clock;
 pub mod config;
 pub mod console;
+pub mod create;
 pub mod dashboard;
 pub mod db;
 pub mod gateway;
