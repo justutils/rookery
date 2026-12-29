@@ -4,7 +4,7 @@ A light console for independent Proxmox VE nodes.
 
 Rookery is for people who manage several Proxmox VE nodes that are not joined in a cluster, including nodes that are powered on only when needed.
 
-**Status: early development.** There is no release yet.
+**Status: early development.** Published versions are on the [releases](https://github.com/justutils/rookery/releases) page.
 
 ![The dashboard with two nodes, one of them off](docs/images/dashboard.png)
 
@@ -31,7 +31,7 @@ Rookery is for people who manage several Proxmox VE nodes that are not joined in
 
 The [installation guide](docs/installation.md) covers the server and the permissions that it needs on each node. The [guide to guests](docs/guests.md) explains how to create, change and delete them. The [API guide](docs/api.md) lists the calls that programs can use.
 
-## Planned for the first version
+## Planned
 
 - Install updates on nodes, and see and install those of guests.
 
@@ -66,6 +66,13 @@ data_dir = "target/dev-data"
 ```
 
 Rookery creates its own certificate, so the browser shows a warning on the first visit.
+
+### New version
+
+1. Set the same number in `server/Cargo.toml` and `web/package.json`. `cargo build` updates `Cargo.lock`, and `npm --prefix web install --package-lock-only` updates `web/package-lock.json`.
+2. Add its section to [CHANGELOG.md](CHANGELOG.md).
+3. Merge into `main`. When the tests pass, the version is tagged and a draft release is made with the package, the executable and the checksums.
+4. Try the package, then publish the draft.
 
 ## License
 
