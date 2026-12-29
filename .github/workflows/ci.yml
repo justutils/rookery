@@ -43,6 +43,7 @@ jobs:
           python3 scripts/third-party-notices.py --check
 
   package:
+    # An older system than Debian 13, so the executable runs there.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -51,3 +52,44 @@ jobs:
           node-version: 22
       - run: bash packaging/build.sh
       - run: bash packaging/test-install.sh dist/rookery_*_amd64.deb
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Checks the version and its changelog notes. After a push to main, tags a version that has no tag yet.
+  release:
+    needs: [checks, package]
+    permissions:
+      contents: write
+    uses: justutils/.github/.github/workflows/release.yml@master
+    with:
+      version-file: |
+        server/Cargo.toml
+        web/package.json
+      github-release: false
+
+  # The release stays a draft: publish it by hand after trying the package.
+  draft:
+    needs: release
+    if: needs.release.outputs.created == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release create "$TAG" dist/* --draft --verify-tag --title "$TAG" --notes-file notes.md

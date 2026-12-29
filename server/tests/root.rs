@@ -22,6 +22,8 @@ static LOG: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
         .with_ansi(false)
+        // The six digits of the microseconds sometimes are the same as a code.
+        .without_time()
         .with_writer(|| Log)
         .init();
     Mutex::default()
@@ -322,8 +324,11 @@ async fn nothing_secret_is_kept() {
     for (place, bytes) in places {
         for secret in secrets {
             let mut parts = bytes.windows(secret.len());
-            let found = parts.any(|part| part == secret.as_bytes());
-            assert!(!found, "{secret} is in {place}");
+            if let Some(at) = parts.position(|part| part == secret.as_bytes()) {
+                let around = &bytes[at.saturating_sub(200)..bytes.len().min(at + 200)];
+                let around = String::from_utf8_lossy(around);
+                panic!("{secret} is in {place}: {around}");
+            }
         }
     }
 }
