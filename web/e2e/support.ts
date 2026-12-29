@@ -41,8 +41,8 @@ export async function setUp(page: Page): Promise<void> {
   await page.getByLabel("New password").fill(PASSWORD);
   await page.getByLabel("Repeat the password").fill(PASSWORD);
   await page.getByRole("button", { name: "Set password" }).click();
-  await expect(page.getByRole("heading", { name: "No servers yet" })).toBeVisible();
-  await page.getByRole("link", { name: "Servers" }).click();
+  await expect(page.getByRole("heading", { name: "No nodes yet" })).toBeVisible();
+  await page.getByRole("link", { name: "Nodes" }).click();
 }
 
 interface Options {
@@ -54,7 +54,7 @@ interface Options {
 
 export async function add(page: Page, index: number, name: string, options: Options = {}): Promise<void> {
   const node = info.nodes[index]!;
-  await page.getByRole("button", { name: "Add server" }).first().click();
+  await page.getByRole("button", { name: "Add node" }).first().click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Address").fill(`https://${node.host}/`);
   await dialog.getByRole("button", { name: "Continue" }).click();
@@ -71,7 +71,7 @@ export async function add(page: Page, index: number, name: string, options: Opti
     // A wake-up packet must not leave this computer.
     await dialog.getByLabel("Broadcast address").fill("127.0.0.1");
   }
-  if (options.hostsPanel) await dialog.getByLabel("Rookery runs on this server").check();
+  if (options.hostsPanel) await dialog.getByLabel("Rookery runs on this node").check();
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
 }

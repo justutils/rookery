@@ -28,7 +28,7 @@ async function newContainer(page: Page): Promise<void> {
   await page.getByLabel("Repeat the password").fill("12345");
   await page.getByText("Advanced").click();
   await page.getByLabel(/^Privileged/).check();
-  await page.getByLabel("Devices of the server").fill("/dev/ttyUSB0\n");
+  await page.getByLabel("Devices of the node").fill("/dev/ttyUSB0\n");
 }
 
 test("a privileged container asks for the password and the code", async ({ page }) => {
@@ -73,7 +73,7 @@ test("devices of a container change after a restart", async ({ page }) => {
   const card = page.getByRole("region", { name: "Configuration" });
   await expect(card).toContainText("Unprivileged");
   await card.locator('[data-focus="devices"]').click();
-  await dialog(page).getByLabel("Devices of the server").fill("/dev/net/tun");
+  await dialog(page).getByLabel("Devices of the node").fill("/dev/net/tun");
   await password(page).fill("secret-root");
   await page.setViewportSize({ width: 360, height: 800 });
   expect(await overflow(page)).toBeLessThanOrEqual(0);
@@ -114,7 +114,7 @@ test("a wrong field is said before the password", async ({ page }) => {
   await newContainer(page);
   await page.getByLabel("ID", { exact: true }).fill("102");
   await page.getByRole("button", { name: "Create" }).click();
-  await expect(page.getByRole("alert")).toContainText("Another guest of this server has this ID.");
+  await expect(page.getByRole("alert")).toContainText("Another guest of this node has this ID.");
   await expect(page.getByLabel("ID", { exact: true })).toBeFocused();
   await expect(dialog(page)).toBeHidden();
   await page.getByLabel("ID", { exact: true }).fill("105");

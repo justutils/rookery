@@ -6,7 +6,7 @@ Rookery runs on Debian 13 or newer, on x86-64. A small container on one of your 
 
 - Template: Debian 13, unprivileged, with **nesting** enabled. The service's protections need it.
 - Resources: 1 core, 256 MB of memory, 2 GB of disk.
-- Network: a fixed address, on the same network as the servers to power on. Wake-on-LAN packets do not cross routers.
+- Network: a fixed address, on the same network as the nodes to power on. Wake-on-LAN packets do not cross routers.
 - Start at boot: yes.
 
 Rookery must reach port 8006 of every node.
@@ -80,13 +80,13 @@ Rookery refuses tokens of `root@pam`.
 
 ## 5. Add the nodes
 
-Choose **Add server** and enter the node's address. Rookery shows the fingerprint of its certificate. Compare it with the output of this command on the node:
+Choose **Add node** and enter the node's address. Rookery shows the fingerprint of its certificate. Compare it with the output of this command on the node:
 
 ```sh
 pvenode cert info
 ```
 
-From then on Rookery talks only to a server with that certificate. If you renew it, Rookery stops and asks you to confirm the new one.
+From then on Rookery talks only to a node with that certificate. If you renew it, Rookery stops and asks you to confirm the new one.
 
 For **When it is off**, choose whether a node that is off is an error or not.
 
@@ -96,9 +96,9 @@ The first page has a widget for every node until you change it. Choose **Edit** 
 
 | Widget | Privileges | Read from the node |
 | --- | --- | --- |
-| Server: state, CPU, RAM | `Sys.Audit`, and `Sys.PowerMgmt` for the buttons | Every 10 seconds, the charts every minute |
-| Server: network | `Sys.Audit` | Every minute |
-| Server: disks | `Datastore.Audit` | Every minute |
+| Node: state, CPU, RAM | `Sys.Audit` | Every 10 seconds, the charts every minute |
+| Node: network | `Sys.Audit` | Every minute |
+| Node: disks | `Datastore.Audit` | Every minute |
 | VMs and containers | `VM.Audit` | Every 10 seconds |
 | Links | None | Nothing: you write them in the page of each guest |
 | Updates | `Sys.Audit` | Every hour, and when the node comes back on |
@@ -107,7 +107,9 @@ The first page has a widget for every node until you change it. Choose **Edit** 
 
 Charts, tasks and logs are read only while someone looks at them. When a privilege is missing, the widget names it and shows the command to add it.
 
-- **The widget of a server** changes with its width. A wide one has rings for CPU and RAM with one chart for both. A narrow one has a chart for each value. In its settings you can fix one of the two drawings, and switch each part on or off: CPU, RAM, network, disks, VMs and containers, updates and the Proxmox version.
+- **The dashboard only shows.** Turn a node on, off or restart it in **Nodes**: its name in the widget leads there. Start and stop a guest in **VMs and containers** or in its own page.
+- **Details of a chart:** click CPU, RAM or network. A window shows the present value, and the history of the last hour, day, week, month or year with its values on both axes. It can also show them as a table. The history needs the node to be on.
+- **The widget of a node** changes with its width. A wide one has rings for CPU and RAM with one chart for both. A narrow one has a chart for each value. In its settings you can fix one of the two drawings, and switch each part on or off: CPU, RAM, network, disks, VMs and containers, updates and the Proxmox version.
 - **A dashboard saved with version 0.1.2 or older** had widgets for one measure, such as CPU or disks. A widget for each node takes their place. The other widgets stay.
 - **A node that is off** keeps its last values, in grey and with their time. Rookery saves them every 10 minutes, and as soon as the node stops answering.
 - **Totals** add up only the nodes that are on.
@@ -150,10 +152,10 @@ Programs made for Proxmox VE can call Rookery with a token of its own. See [API]
 
 Skip this for nodes that you never power on from Rookery.
 
-1. In the server's BIOS, enable Wake-on-LAN. Its name varies: "Wake on LAN", "Power on by PCI-E", "Resume by LAN". Disable "ErP" or "Deep sleep" if present: they cut power to the network card.
+1. In the node's BIOS, enable Wake-on-LAN. Its name varies: "Wake on LAN", "Power on by PCI-E", "Resume by LAN". Disable "ErP" or "Deep sleep" if present: they cut power to the network card.
 2. On the node, find the physical network card and its MAC address with `ip link`. The card is not `vmbr0`.
 3. Check the card with `ethtool CARD | grep Wake-on`. The second line must show `g`. If it shows `d`, run `ethtool -s CARD wol g`. To keep it after a reboot, add `post-up /usr/sbin/ethtool -s CARD wol g` under that card in `/etc/network/interfaces`.
-4. Enter the MAC address in Rookery, shut the node down from Rookery and power it on again. Do this while you can reach the server's power button.
+4. Enter the MAC address in Rookery, shut the node down from Rookery and power it on again. Do this while you can reach the node's power button.
 
 ## Maintenance
 

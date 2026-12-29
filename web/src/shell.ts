@@ -23,7 +23,7 @@ export interface Page {
 /** Each page gets what comes after the question mark. */
 const PAGES: Record<string, (store: Store, query: string) => Page> = {
   "#/": dashboardPage,
-  "#/servers": nodesPage,
+  "#/nodes": nodesPage,
   "#/guests": guestsPage,
   "#/updates": updatesPage,
   "#/logs": logsPage,
@@ -59,7 +59,7 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
   };
   const links = [
     h("a", { href: "#/" }, t("nav.dashboard")),
-    h("a", { href: "#/servers" }, t("nav.servers")),
+    h("a", { href: "#/nodes" }, t("nav.servers")),
   ];
   const alarms = h("span", { class: "alarms", hidden: true });
   const guests = h("a", { href: "#/guests" }, t("kind.guests"), alarms);

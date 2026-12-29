@@ -60,8 +60,8 @@ export function uptimeText(startedAt: number): string {
   return t("nodes.uptime", { duration: duration(Date.now() / 1000 - startedAt) });
 }
 
-/** The buttons for the power of a server, and where they say what went wrong. */
-export function powerControls(view: NodeView): { buttons: HTMLElement[]; failure: HTMLElement } {
+/** The buttons for the power of a node, and where they say what went wrong. */
+function powerControls(view: NodeView): { buttons: HTMLElement[]; failure: HTMLElement } {
   const { node } = view;
   const failure = h("p", { class: "alert", role: "alert", hidden: true });
   const run = async (action: Action, button: HTMLButtonElement) => {
@@ -89,11 +89,15 @@ export function powerControls(view: NodeView): { buttons: HTMLElement[]; failure
     );
     return button;
   });
-  if (needsNewCertificate(view)) {
-    const check = () => editNode(node, true);
-    buttons.push(h("button", { "data-focus": `${node.id}-certificate`, onclick: check }, t("nodes.check_certificate")));
-  }
-  return { buttons, failure };
+  const certificate = certificateButton(view);
+  return { buttons: certificate ? [...buttons, certificate] : buttons, failure };
+}
+
+/** Null when the certificate is the known one. */
+export function certificateButton(view: NodeView): HTMLElement | null {
+  if (!needsNewCertificate(view)) return null;
+  const check = () => editNode(view.node, true);
+  return h("button", { "data-focus": `${view.node.id}-certificate`, onclick: check }, t("nodes.check_certificate"));
 }
 
 function card(view: NodeView, startedAt: number | null): HTMLElement {

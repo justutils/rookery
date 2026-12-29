@@ -55,6 +55,13 @@ export function moment(unixSeconds: number, lang: Language = language, now = new
   return new Intl.DateTimeFormat(lang, options).format(date);
 }
 
+const named = (options: Intl.DateTimeFormatOptions) => (unixSeconds: number, lang: Language = language) =>
+  new Intl.DateTimeFormat(lang, options).format(new Date(unixSeconds * 1000));
+/** Short names for the marks of a chart. */
+export const timeName = named({ hour: "2-digit", minute: "2-digit" });
+export const dayName = named({ day: "numeric", month: "short" });
+export const monthName = named({ month: "short" });
+
 const UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
 
 /** Sizes in the units that Proxmox shows. */

@@ -8,7 +8,7 @@ Only the calls listed here are served. Rookery adds no fields of its own to the 
 
 1. Open **Settings**, then **API tokens**, and choose **New token**.
 2. Give it a name. It becomes `rookery@pve!NAME`.
-3. Choose what it can do, and where: on every server, on one server or on one guest. The privileges are those of Proxmox. A new token starts with the three that only read.
+3. Choose what it can do, and where: on every node, on one node or on one guest. The privileges are those of Proxmox. A new token starts with the three that only read.
 4. Enter the password of Rookery.
 
 The secret is shown once. Rookery keeps only its hash. To replace a secret, revoke the token and create another.
@@ -84,7 +84,7 @@ A node that is off stays in the lists as `offline`, and its guests as `unknown`.
 | `GET /nodes` | None |
 | `GET /access/permissions` | None |
 | `GET /cluster/resources` | None. The list holds what the token can read |
-| `GET /cluster/status` | `Sys.Audit` on every server |
+| `GET /cluster/status` | `Sys.Audit` on every node |
 | `GET /nodes/{node}/status` | `Sys.Audit` |
 | `GET /nodes/{node}/rrddata` | `Sys.Audit` |
 | `GET /nodes/{node}/apt/update` | `Sys.Audit` |

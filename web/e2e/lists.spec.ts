@@ -9,10 +9,10 @@ const HTML = "<img src=x onerror=alert(1)>";
 
 const dashboard = (page: Page) => page.getByRole("link", { name: "Dashboard" }).click();
 
-test("the icon counts servers and opens the list", async ({ page }) => {
+test("the icon counts nodes and opens the list", async ({ page }) => {
   await setUp(page);
   await add(page, 0, "node-a");
-  await page.getByRole("link", { name: "Updates: 1 server", exact: true }).click();
+  await page.getByRole("link", { name: "Updates: 1 node", exact: true }).click();
   const list = page.getByRole("region", { name: "node-a" });
   await expect(list.getByText("3 packages")).toBeVisible();
   await expect(list.getByText("pve-manager")).toBeVisible();
@@ -26,7 +26,7 @@ test("the icon counts servers and opens the list", async ({ page }) => {
   expect(await overflow(page)).toBe(0);
 });
 
-test("a server that never looked for updates says so", async ({ page }) => {
+test("a node that never looked for updates says so", async ({ page }) => {
   await setUp(page);
   await command("answer 0 /tasks []");
   await command("answer 0 /apt/update []");
@@ -113,7 +113,7 @@ test("a refused log names the privilege", async ({ page }) => {
   await expect(widget(page, "Log").getByText("Sys.Syslog").first()).toBeVisible();
 });
 
-test("the server list names a missing privilege", async ({ page }) => {
+test("the node list names a missing privilege", async ({ page }) => {
   await setUp(page);
   await add(page, 0, "node-a");
   await command('answer 0 //access/permissions {"/":{"Sys.Audit":1,"Sys.PowerMgmt":1,"VM.Audit":1,"Datastore.Audit":1}}');

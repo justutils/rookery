@@ -379,6 +379,11 @@ function grid(store: Store): Page {
           element.querySelector(`.tool.${action}`)!.setAttribute("aria-label", t(`widget.${action}`, { name }));
         }
       }
+      // While it is being arranged, the name of a node does not lead to its page.
+      const linked = widget.kind === "server" && widget.node !== null && !draft;
+      if (linked !== (heading.firstElementChild !== null)) {
+        heading.replaceChildren(linked ? h("a", { href: "#/nodes" }, name) : name);
+      }
       for (const [property, value] of [["--x", widget.x + 1], ["--y", widget.y + 1], ["--w", widget.w], ["--h", widget.h]] as const) {
         element.style.setProperty(property, String(value));
       }

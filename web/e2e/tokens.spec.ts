@@ -56,7 +56,7 @@ test("a token is created and shown once", async ({ page, request }) => {
 
   const row = tokens(page).getByRole("listitem", { name: "reader" });
   await expect(row).toContainText("Datastore.Audit");
-  await expect(row).toContainText("on every server");
+  await expect(row).toContainText("on every node");
   await expect(row).toContainText("Never used");
   const answer = await ask(request, header, "/nodes");
   expect((await answer.json()).data[0].node).toBe("node-a");
@@ -112,7 +112,7 @@ test("a token with two permissions is made with the keyboard and changed", async
   await dialog(page).getByLabel("Password").fill(PASSWORD);
   await dialog(page).getByRole("button", { name: "Save" }).click();
   await expect(dialog(page)).toHaveCount(0);
-  await expect(row).not.toContainText("on every server");
+  await expect(row).not.toContainText("on every node");
   await expect(row).toContainText("No expiry");
 });
 
@@ -216,7 +216,7 @@ test("a double name asks for another", async ({ page }) => {
   await add(page, 0, "First");
   await add(page, 1, "Second");
   await open(page);
-  await expect(page.getByText("The API leaves out Second, because another server is called node-a too.")).toBeVisible();
+  await expect(page.getByText("The API leaves out Second, because another node is called node-a too.")).toBeVisible();
   await page.getByRole("button", { name: "Give it another name" }).click();
   await dialog(page).getByText("Advanced").click();
   await dialog(page).getByLabel("Name in the API").fill("node-b");

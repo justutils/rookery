@@ -90,7 +90,7 @@ test("the system log has filters and older messages", async ({ page }) => {
   await page.reload();
   await expect(page.getByLabel("Messages")).toHaveValue("error");
   await command("stop 0");
-  await expect(page.getByText("cannot be read while the server is off")).toBeVisible();
+  await expect(page.getByText("cannot be read while the node is off")).toBeVisible();
 });
 
 test("a cut log says how many messages it shows", async ({ page }) => {

@@ -2,7 +2,7 @@
 
 A light console for independent Proxmox VE nodes.
 
-Rookery is for people who manage several Proxmox VE servers that are not joined in a cluster, including servers that are powered on only when needed.
+Rookery is for people who manage several Proxmox VE nodes that are not joined in a cluster, including nodes that are powered on only when needed.
 
 **Status: early development.** There is no release yet.
 

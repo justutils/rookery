@@ -1,6 +1,6 @@
 import { h, svg } from "./dom.ts";
-import { moment, t } from "./i18n.ts";
-import type { Point } from "./series.ts";
+import { dayName, moment, monthName, t, timeName } from "./i18n.ts";
+import { type Point, timeTicks } from "./series.ts";
 
 export type { Point };
 
@@ -17,6 +17,8 @@ interface Options {
   format: (value: number) => string;
   /** Without the scale and the times, for a small one. */
   bare?: boolean;
+  /** Values to mark on the scale, from nothing to `max` at equal steps. The times get marks too. */
+  ticks?: number[];
 }
 
 /** The drawing is 1000 by 100 and stretches to its box. Text and dots are HTML, so they do not. */
@@ -24,7 +26,7 @@ const WIDTH = 1000;
 const HEIGHT = 100;
 
 /** A line for each series over the same times. */
-export function lineChart(lines: Line[], { label, max, format, bare = false }: Options): HTMLElement {
+export function lineChart(lines: Line[], { label, max, format, bare = false, ticks }: Options): HTMLElement {
   const times = [...new Set(lines.flatMap((line) => line.points.map((point) => point.time)))].sort((a, b) => a - b);
   const first = times[0] ?? 0;
   const last = times.at(-1) ?? first;
@@ -43,6 +45,14 @@ export function lineChart(lines: Line[], { label, max, format, bare = false }: O
   const dots = lines.map((line) => h("div", { class: `dot tone-${line.tone}`, hidden: true }));
   const tip = h("div", { class: "tip", role: "status" });
   const plot = h("div", { class: "plot", role: "img", tabindex: 0, "aria-label": label });
+  const mark = (side: "left" | "bottom", share: number) => {
+    const rule = h("div", { class: `rule ${side}` });
+    rule.style.setProperty(side, `${share * 100}%`);
+    return rule;
+  };
+  const marked = ticks ? timeTicks(first, last) : null;
+  const names = { time: timeName, day: dayName, month: monthName };
+  if (ticks) plot.append(...ticks.slice(1, -1).map((value) => mark("bottom", up(value))), ...marked!.times.map((time) => mark("left", across(time))));
   plot.append(drawing, cross, ...dots);
 
   let index = -1;
@@ -100,12 +110,20 @@ export function lineChart(lines: Line[], { label, max, format, bare = false }: O
     event.preventDefault();
     point(next);
   });
+  const scale = ticks ? ticks.toReversed() : [max, 0];
+  const under = marked
+    ? marked.times.map((time) => {
+        const text = h("span", {}, names[marked.unit](time));
+        text.style.setProperty("left", `${across(time) * 100}%`);
+        return text;
+      })
+    : [h("span", {}, moment(first)), h("span", {}, moment(last))];
   return h(
     "div",
-    { class: bare ? "chart bare" : "chart" },
-    !bare && h("div", { class: "scale", "aria-hidden": "true" }, h("span", {}, format(max)), h("span", {}, format(0))),
+    { class: `chart${bare ? " bare" : ""}${ticks ? " marked" : ""}` },
+    !bare && h("div", { class: "scale", "aria-hidden": "true" }, ...scale.map((value) => h("span", {}, format(value)))),
     h("div", { class: "area" }, plot, tip),
-    !bare && h("div", { class: "times", "aria-hidden": "true" }, h("span", {}, moment(first)), h("span", {}, moment(last))),
+    !bare && h("div", { class: "times", "aria-hidden": "true" }, ...under),
   );
 }
 

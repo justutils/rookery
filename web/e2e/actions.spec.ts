@@ -27,18 +27,17 @@ async function openGuest(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { name: "proxy", level: 1 })).toBeVisible();
 }
 
-test("a guest starts and stops from the widget", async ({ page }) => {
+test("a guest starts and stops from the list", async ({ page }) => {
   await setUp(page);
   await accept();
   await list("stopped");
   await task({ status: "running" });
   await add(page, 0, "node-a");
-  await layout(page, [{ kind: "guests" }]);
-  await page.getByRole("link", { name: "Dashboard" }).click();
-  const item = widget(page, "VMs and containers").getByRole("listitem").filter({ hasText: "proxy" });
+  await open(page);
+  const item = row(page, "proxy");
   await item.getByRole("button", { name: "Start", exact: true }).click();
   await expect(item.getByText("Starting")).toBeVisible();
-  await expect(item.getByRole("button")).toHaveCount(0);
+  await expect(item.getByRole("button", { name: /^(Start|Shut down)$/ })).toHaveCount(0);
   await list("running");
   await task({ status: "stopped", exitstatus: "OK" });
   await item.getByRole("button", { name: "Shut down" }).click();
@@ -81,12 +80,12 @@ test("a guest that serves the network has a warning", async ({ page }) => {
   await page.reload();
   await expect(page.getByLabel("DNS")).toBeChecked();
   // So does its server.
-  await page.getByRole("link", { name: "Servers", exact: true }).click();
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
   await card(page, "node-a").getByRole("button", { name: "Shut down" }).click();
   await expect(page.getByRole("dialog")).toContainText("It provides DNS to the network");
 });
 
-test("a server that is off is turned on after a yes", async ({ page }) => {
+test("a node that is off is turned on after a yes", async ({ page }) => {
   await setUp(page);
   await accept();
   await list("stopped");
@@ -106,7 +105,7 @@ test("a server that is off is turned on after a yes", async ({ page }) => {
   await expect(page.getByText("running", { exact: true })).toBeVisible();
 });
 
-test("a setting decides about the server that is off", async ({ page }) => {
+test("a setting decides about the node that is off", async ({ page }) => {
   await setUp(page);
   await list("stopped");
   await add(page, 0, "node-a", { mac: MAC });
@@ -122,14 +121,14 @@ test("a setting decides about the server that is off", async ({ page }) => {
   await expect(row(page, "proxy").getByRole("button", { name: "Start", exact: true })).toBeDisabled();
   await expect(row(page, "proxy")).toContainText("node-a cannot be reached. Turn it on first.");
   await settings.click();
-  await page.getByLabel(/^Turn on the server too/).check();
+  await page.getByLabel(/^Turn on the node too/).check();
   await expect(page.getByText("Saved.")).toBeVisible();
   await open(page);
   await row(page, "proxy").getByRole("button", { name: "Turn on node-a and start" }).click();
   await expect(row(page, "proxy")).toContainText("Turning on node-a");
 });
 
-test("a server without a MAC address cannot be turned on", async ({ page }) => {
+test("a node without a MAC address cannot be turned on", async ({ page }) => {
   await setUp(page);
   await list("stopped");
   await add(page, 0, "node-a");

@@ -38,7 +38,7 @@ test("the list shows MAC and IP and is filtered", async ({ page }) => {
   await expect(first).toContainText("192.0.2.20");
   await expect(first).toContainText("fixed");
   await expect(first).toContainText("node-a");
-  await page.getByLabel("Server", { exact: true }).selectOption("node-b");
+  await page.getByLabel("Node", { exact: true }).selectOption("node-b");
   await expect(row(page, "guest-102")).toHaveCount(1);
   await page.getByLabel("State", { exact: true }).selectOption("stopped");
   await expect(page.getByRole("listitem")).toHaveCount(2);
@@ -46,7 +46,7 @@ test("the list shows MAC and IP and is filtered", async ({ page }) => {
   await page.getByLabel("Tag", { exact: true }).selectOption("tag-1");
   await expect(page.getByRole("listitem").filter({ hasText: "guest-" })).toHaveCount(1);
   // Going away and back keeps the filter.
-  await page.getByRole("link", { name: "Servers", exact: true }).click();
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
   await page.goBack();
   await expect(page.getByLabel("Tag", { exact: true })).toHaveValue("tag-1");
   await expect(row(page, "guest-102")).toHaveCount(1);
@@ -70,7 +70,7 @@ test("cards inside a guest are behind a count", async ({ page }) => {
   await expect(vm.getByText("198.51.100.1")).toBeVisible();
 });
 
-test("a guest of a server that is off keeps its last address", async ({ page }) => {
+test("a guest of a node that is off keeps its last address", async ({ page }) => {
   await setUp(page);
   await add(page, 0, "node-a");
   await open(page);

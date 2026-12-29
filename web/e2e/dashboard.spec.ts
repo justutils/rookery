@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import { add, command, info, layout, overflow, setUp, useServer, widget } from "./support.ts";
+import { add, card, command, info, layout, overflow, setUp, useServer, widget } from "./support.ts";
 
 useServer();
 
@@ -80,7 +80,7 @@ test("widgets are added, renamed and removed", async ({ page }) => {
   await expect(dialog.getByLabel("Drawing")).toBeHidden();
   await expect(dialog.getByRole("switch")).toHaveCount(0);
   await dialog.getByLabel("Content").selectOption("Updates");
-  await dialog.getByLabel("Server").selectOption("node-a");
+  await dialog.getByLabel("Node").selectOption("node-a");
   await dialog.getByRole("button", { name: "Add" }).click();
   await expect(widget(page, "Updates: node-a")).toBeVisible();
 
@@ -106,12 +106,12 @@ test("cancel and leaving give nothing up by surprise", async ({ page }) => {
 
   await button(page, "Edit").click();
   await button(page, "Remove Recent tasks").click();
-  await page.getByRole("link", { name: "Servers" }).click();
+  await page.getByRole("link", { name: "Nodes" }).click();
   await button(page, "Stay here").click();
   await expect(button(page, "Save")).toBeVisible();
-  await page.getByRole("link", { name: "Servers" }).click();
+  await page.getByRole("link", { name: "Nodes" }).click();
   await button(page, "Leave").click();
-  await expect(page.getByRole("heading", { name: "Servers", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Nodes", exact: true })).toBeVisible();
 });
 
 test("two pages that edit do not lose work", async ({ page, context }) => {
@@ -141,11 +141,11 @@ test("two pages that edit do not lose work", async ({ page, context }) => {
   await expect(widget(other, "Recent tasks")).toBeVisible();
 });
 
-test("a new server brings its widget and a removed one takes it away", async ({ page }) => {
+test("a new node brings its widget and a removed one takes it away", async ({ page }) => {
   await open(page);
   // Nobody has changed the dashboard, so the new server appears by itself.
-  await page.getByRole("link", { name: "Servers" }).click();
-  await page.getByRole("button", { name: "Add server" }).first().click();
+  await page.getByRole("link", { name: "Nodes" }).click();
+  await page.getByRole("button", { name: "Add node" }).first().click();
   await page.getByRole("dialog").getByLabel("Address").fill(`https://${info.nodes[1]!.host}/`);
   await page.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("dialog").getByLabel("Name", { exact: true })).toBeVisible();
@@ -159,7 +159,7 @@ test("a new server brings its widget and a removed one takes it away", async ({ 
   await page.getByRole("link", { name: "Dashboard" }).click();
   expect(await place(widget(page, "node-b"))).toBe("7 1 6 4");
 
-  await page.getByRole("link", { name: "Servers" }).click();
+  await page.getByRole("link", { name: "Nodes" }).click();
   await page.getByRole("article", { name: "node-a" }).getByRole("button", { name: "Remove" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await page.getByRole("link", { name: "Dashboard" }).click();
@@ -167,33 +167,41 @@ test("a new server brings its widget and a removed one takes it away", async ({ 
   await expect(page.locator(".widget-head h2")).toHaveText(["node-b", "Recent tasks"]);
 });
 
-test("a new server can stay out of the dashboard", async ({ page }) => {
+test("a new node can stay out of the dashboard", async ({ page }) => {
   await open(page);
   await layout(page, [{ kind: "server", node: 1 }]);
-  await page.getByRole("link", { name: "Servers" }).click();
+  await page.getByRole("link", { name: "Nodes" }).click();
   await add(page, 1, "node-b", { widget: false });
   await page.getByRole("link", { name: "Dashboard" }).click();
   await expect(widget(page, "node-a")).toBeVisible();
   await expect(widget(page, "node-b")).toHaveCount(0);
 });
 
-test("a widget of a server that is no more can be removed", async ({ page }) => {
+test("a widget of a node that is no more can be removed", async ({ page }) => {
   await open(page);
   // As when another page saves a layout that it had open before the removal.
   await layout(page, [{ kind: "guests", node: 99 }, { kind: "tasks" }]);
   await expect(widget(page, "Recent tasks").getByRole("link", { name: "All tasks" })).toBeVisible();
-  await expect(widget(page, "VMs and containers").getByText("This server was removed")).toBeVisible();
+  await expect(widget(page, "VMs and containers").getByText("This node was removed")).toBeVisible();
   await button(page, "Remove the widget").click();
-  await expect(page.getByText("This server was removed")).toHaveCount(0);
+  await expect(page.getByText("This node was removed")).toHaveCount(0);
 });
 
-test("a node is powered from the dashboard", async ({ page }) => {
+test("nothing is powered from the dashboard", async ({ page }) => {
   await setUp(page);
-  await add(page, 0, "node-a", { mac: "02:00:00:00:00:01", hostsPanel: true });
+  await add(page, 0, "node-a", { mac: "02:00:00:00:00:01" });
   await page.getByRole("link", { name: "Dashboard" }).click();
+  const guests = widget(page, "VMs and containers");
+  await expect(guests.getByRole("link", { name: "Console" }).first()).toBeVisible();
+  await expect(guests.getByText("stopped", { exact: true }).first()).toBeVisible();
+  const power = page.getByRole("main").getByRole("button", { name: /^(Power on|Start|Shut down|Reboot|Stop)/ });
+  await expect(power).toHaveCount(0);
   await command("stop 0");
-  await widget(page, "node-a").getByRole("button", { name: "Power on" }).click();
-  await expect(widget(page, "node-a").getByText("starting", { exact: true })).toBeVisible();
+  await expect(widget(page, "node-a").getByText("off", { exact: true })).toBeVisible();
+  await expect(power).toHaveCount(0);
+  // The name leads to where it is done.
+  await widget(page, "node-a").getByRole("link", { name: "node-a" }).click();
+  await expect(card(page, "node-a").getByRole("button", { name: "Power on" })).toBeVisible();
 });
 
 test("one column on a phone", async ({ page }) => {
@@ -225,9 +233,9 @@ test("leaving waits for a save on its way", async ({ page }) => {
   await button(page, "Save").click();
   // What changes now would not be in the save.
   await expect(page.locator(".grid")).toHaveJSProperty("inert", true);
-  await page.getByRole("link", { name: "Servers" }).click();
+  await page.getByRole("link", { name: "Nodes" }).click();
   release();
-  await expect(page.getByRole("heading", { name: "Servers", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Nodes", exact: true })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 

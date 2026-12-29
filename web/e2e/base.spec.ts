@@ -12,7 +12,7 @@ test("first start, logout and login", async ({ page }) => {
   await expect(page.getByRole("alert")).toHaveText("The password is wrong.");
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Log in" }).click();
-  await expect(page.getByText("No servers yet")).toBeVisible();
+  await expect(page.getByText("No nodes yet")).toBeVisible();
 });
 
 test("a node turns off and back on", async ({ page }) => {
@@ -80,7 +80,7 @@ test("names are text, and removal asks first", async ({ page }) => {
   await card(page, "node-a").getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("dialog").getByText("Remember to revoke the token")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
-  await expect(page.getByText("No servers yet")).toBeVisible();
+  await expect(page.getByText("No nodes yet")).toBeVisible();
 });
 
 test("a lost connection is shown", async ({ page }) => {
@@ -104,7 +104,7 @@ test("a connection that dies silently is shown", async ({ page }) => {
 
 test("a whole token can be pasted as its ID", async ({ page }) => {
   await setUp(page);
-  await page.getByRole("button", { name: "Add server" }).first().click();
+  await page.getByRole("button", { name: "Add node" }).first().click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Address").fill(info.nodes[0]!.host);
   await dialog.getByRole("button", { name: "Continue" }).click();
@@ -170,7 +170,7 @@ test("many tabs do not block each other", async ({ page, context }) => {
   for (let i = 0; i < 7; i++) {
     const tab = await context.newPage();
     await tab.goto(info.url);
-    await expect(tab.getByText("No servers yet")).toBeVisible();
+    await expect(tab.getByText("No nodes yet")).toBeVisible();
   }
   await add(page, 0, "node-a");
   await expect(card(page, "node-a").getByText("on", { exact: true })).toBeVisible();
@@ -219,7 +219,7 @@ test("works on a phone", async ({ browser }) => {
   await page.getByLabel("Nuova password").fill(PASSWORD);
   await page.getByLabel("Ripeti la password").fill(PASSWORD);
   await page.getByRole("button", { name: "Imposta password" }).click();
-  await page.getByRole("button", { name: "Aggiungi server" }).first().click();
+  await page.getByRole("button", { name: "Aggiungi nodo" }).first().click();
   await page.getByLabel("Indirizzo").fill(info.nodes[0]!.host);
   await page.getByRole("button", { name: "Continua" }).click();
   await expect(page.getByText("Impronta del certificato")).toBeVisible();

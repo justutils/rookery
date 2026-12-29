@@ -160,7 +160,7 @@ test("a template is downloaded and then chosen", async ({ page }) => {
   await expect(card(page).getByLabel("Name")).toHaveValue("web");
 });
 
-test("what the server lacks is said", async ({ page }) => {
+test("what the node lacks is said", async ({ page }) => {
   await open(page, [
     "answer 0 /storage/local/content?content=iso []",
     "answer 0 /network []",
@@ -171,11 +171,11 @@ test("what the server lacks is said", async ({ page }) => {
   );
   await card(page).getByLabel("VM from an ISO").check();
   await expect(card(page)).toContainText("Add one in Proxmox");
-  await page.getByRole("link", { name: "Servers" }).click();
+  await page.getByRole("link", { name: "Nodes" }).click();
   await expect(page.getByRole("article")).toContainText("SDN.Use");
   await page.goBack();
   await card(page).getByLabel("VM from an ISO").check();
-  await expect(card(page)).toContainText("The token cannot see the networks of this server.");
+  await expect(card(page)).toContainText("The token cannot see the networks of this node.");
   await expect(card(page).getByText(/SDN\.Use/).first()).toBeVisible();
   await card(page).getByLabel("VM from a template").check();
   await expect(card(page)).toContainText("no VM templates");
@@ -191,10 +191,10 @@ test("the form fits a phone", async ({ page }) => {
   await shot(page, "create-phone");
 });
 
-test("without a server that is on there is nothing to fill in", async ({ page }) => {
+test("without a node that is on there is nothing to fill in", async ({ page }) => {
   await setUp(page);
   await command("stop 0");
   await page.goto(`${info.url}/#/new`);
-  await expect(page.getByText("No server is on.")).toBeVisible();
+  await expect(page.getByText("No node is on.")).toBeVisible();
   await expect(card(page)).toBeHidden();
 });

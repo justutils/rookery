@@ -27,8 +27,8 @@ export function lastJob(store: Store, node: number, vmid: number): Job | undefin
   return store.jobs.filter((job) => job.node_id === node && job.vmid === vmid).at(-1);
 }
 
-/** What can be done to a guest now, what is being done, and what went wrong. `compact` has only the main one. */
-export function guestActions(row: Row, store: Store, { compact }: { compact: boolean }): HTMLElement {
+/** What can be done to a guest now, what is being done, and what went wrong. `compact` has only the main one, and without `power` nothing starts or stops it. */
+export function guestActions(row: Row, store: Store, { compact, power = true }: { compact: boolean; power?: boolean }): HTMLElement {
   const { node, guest } = row;
   const id = guestKey(node.node.id, guest.status.vmid);
   const path = `/nodes/${node.node.id}/guests/${guest.status.vmid}`;
@@ -82,8 +82,8 @@ export function guestActions(row: Row, store: Store, { compact }: { compact: boo
   const lacking = lacks(node, "VM.PowerMgmt");
   if (job && job.step !== "done") {
     parts.push(h("span", { class: "state busy", role: "status" }, stepText(job, node.node.name)));
-    if (job.action === "shutdown" && !compact) parts.push(button("stop", undefined, lacking));
-  } else if (!guest.status.template) {
+    if (power && job.action === "shutdown" && !compact) parts.push(button("stop", undefined, lacking));
+  } else if (power && !guest.status.template) {
     const name = node.node.name;
     if (!isOn(node)) {
       const choice = store.settings.node_off;
@@ -97,7 +97,7 @@ export function guestActions(row: Row, store: Store, { compact }: { compact: boo
       parts.push(button("start", undefined, lacking));
     }
   }
-  const names = lacking ? ["VM.PowerMgmt"] : [];
+  const names = power && lacking ? ["VM.PowerMgmt"] : [];
   if (isOn(node) && guest.status.running) {
     const refused = lacks(node, "VM.Console");
     if (refused) names.push("VM.Console");

@@ -28,7 +28,7 @@ export function guestsWidget(widget: Widget, store: Store): WidgetView {
         h("a", { class: "guest", href: guestAddress(view.node.id, status.vmid) }, status.name),
         h("span", { class: "hint" }, t(`power.${status.kind}`)),
         h("span", { class: `state ${tone}` }, t(label)),
-        guestActions({ node: view, guest }, store, { compact: true }),
+        guestActions({ node: view, guest }, store, { compact: true, power: false }),
       );
     });
     return { at, content: [h("ul", { class: "guests" }, ...items)] };

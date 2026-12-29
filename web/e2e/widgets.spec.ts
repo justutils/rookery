@@ -64,12 +64,12 @@ test("guests that the token cannot see are not missing", async ({ page }) => {
   const guests = widget(page, "VMs and containers");
   await expect(guests.getByText('--privs "VM.Audit"')).toBeVisible();
   await expect(guests.getByText("No VMs or containers")).toHaveCount(0);
-  await page.getByRole("link", { name: "Servers" }).click();
+  await page.getByRole("link", { name: "Nodes" }).click();
   await expect(page.getByText('--privs "Sys.PowerMgmt VM.Audit VM.')).toBeVisible();
 });
 
 
-test("a server shows its values together and greys them when it stops", async ({ page }) => {
+test("a node shows its values together and greys them when it stops", async ({ page }) => {
   await openWith(page, 2, [A, B]);
   await expect(part(page, "node-a", "CPU").getByText("5%", { exact: true })).toBeVisible();
   await command("cpu 0 0.4");
@@ -108,7 +108,7 @@ test("the width chooses the drawing, unless the options do", async ({ page }) =>
   expect(await overflow(page)).toBe(0);
 });
 
-test("switches choose what a server shows", async ({ page }) => {
+test("switches choose what a node shows", async ({ page }) => {
   await openWith(page, 1, [A]);
   await expect(part(page, "node-a", "Network")).toBeVisible();
   await page.getByRole("button", { name: "Edit", exact: true }).click();
@@ -128,7 +128,7 @@ test("switches choose what a server shows", async ({ page }) => {
   await expect(dialog.getByRole("switch", { name: "CPU" })).toBeChecked();
 });
 
-test("charts can be read with the pointer, the keys and as a table", async ({ page }) => {
+test("charts can be read with the pointer and the keys", async ({ page }) => {
   await openWith(page, 1, [{ ...A, h: 5 }]);
   const network = widget(page, "node-a").getByRole("img", { name: /in, out/ });
   await page.setViewportSize({ width: 690, height: 900 });
@@ -141,19 +141,120 @@ test("charts can be read with the pointer, the keys and as a table", async ({ pa
   await network.focus();
   await network.press("ArrowLeft");
   await expect(tip).toContainText("out");
-  await widget(page, "node-a").getByRole("button", { name: "Show as table" }).click();
-  const rows = widget(page, "node-a").getByRole("row");
-  expect(await rows.count()).toBeGreaterThan(10);
-  await expect(rows.first()).toContainText("TimeCPURAMinout");
 });
 
-test("one widget can show every server", async ({ page }) => {
+const LINES = { ...A, style: "lines" };
+const details = (page: Page, name: string) => page.getByRole("dialog", { name, exact: true });
+
+test("a click on a chart opens its details", async ({ page }) => {
+  await openWith(page, 1, [LINES]);
+  await widget(page, "node-a").getByRole("img", { name: /CPU/ }).click();
+  const cpu = details(page, "CPU of node-a");
+  await expect(cpu.getByRole("group", { name: "CPU" }).getByText("5%", { exact: true })).toBeVisible();
+  for (const text of ["0%", "25%", "50%", "75%", "100%"]) await expect(cpu.locator(".scale").getByText(text, { exact: true })).toBeVisible();
+  expect(await cpu.locator(".times span").count()).toBeGreaterThan(2);
+  await expect(cpu.getByRole("radio", { name: "Hour" })).toBeChecked();
+  const asked = page.waitForRequest((request) => request.url().includes("range=week"));
+  await cpu.getByRole("radio", { name: "Week" }).check();
+  await asked;
+  await command("cpu 0 0.4");
+  await expect(cpu.getByText("40%", { exact: true })).toBeVisible();
+  await cpu.getByRole("button", { name: "Show as table" }).click();
+  await expect(cpu.getByRole("row").first()).toContainText("TimeCPU");
+  await expect(cpu.getByRole("img")).toHaveCount(0);
+  await cpu.getByRole("button", { name: "Close" }).click();
+  await expect(cpu).toHaveCount(0);
+  // The widget has kept its own period.
+  await expect(widget(page, "node-a").getByText("Last hour")).toBeVisible();
+});
+
+test("the details of the RAM count bytes, and those of the network have no ring", async ({ page }) => {
+  await openWith(page, 1, [LINES]);
+  const opener = widget(page, "node-a").getByRole("button", { name: "RAM", exact: true });
+  await opener.press("Enter");
+  const memory = details(page, "RAM of node-a");
+  await expect(memory.getByText(/^2 GiB of /)).toBeVisible();
+  await expect(memory.locator(".scale")).toContainText("GiB");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/details-memory.png` });
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+  await widget(page, "node-a").getByRole("img", { name: /in, out/ }).press("Enter");
+  const network = details(page, "Network of node-a");
+  await expect(network.getByText(/\/s in$/)).toBeVisible();
+  await expect(network.locator(".ring")).toHaveCount(0);
+  await expect(network.getByRole("img")).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/details-network.png` });
+});
+
+test("the chart of CPU and RAM together has the details of both", async ({ page }) => {
+  await openWith(page, 1, [{ ...A, style: "rings" }]);
+  await charts(page, "node-a").first().click();
+  const both = details(page, "CPU and RAM of node-a");
+  await expect(both.locator(".ring")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await part(page, "node-a", "RAM").getByText(/^2 GiB of /).click();
+  await expect(details(page, "RAM of node-a")).toBeVisible();
+});
+
+test("the details of a node that stops keep its last values", async ({ page }) => {
+  await openWith(page, 1, [LINES]);
+  await charts(page, "node-a").first().click();
+  const cpu = details(page, "CPU of node-a");
+  await expect(cpu.getByRole("img")).toBeVisible();
+  await command("stop 0");
+  await expect(cpu.getByText("The history cannot be read while the node is not on.")).toBeVisible();
+  await expect(cpu.getByText(/^values of \d\d:\d\d/)).toBeVisible();
+  await expect(cpu.getByText("5%", { exact: true })).toBeVisible();
+  await expect(cpu.getByRole("img")).toHaveCount(0);
+  await command("resume 0");
+  await expect(cpu.getByRole("img")).toBeVisible();
+});
+
+test("a slow period does not replace the one chosen after it", async ({ page }) => {
+  await openWith(page, 1, [LINES]);
+  await charts(page, "node-a").first().click();
+  const cpu = details(page, "CPU of node-a");
+  await expect(cpu.getByRole("img")).toBeVisible();
+  let answer = () => {};
+  await page.route("**/history?range=year", async (route) => {
+    await new Promise<void>((done) => (answer = done));
+    await route.fulfill({ json: [] });
+  });
+  const slow = page.waitForRequest("**/history?range=year");
+  await cpu.getByRole("radio", { name: "Year" }).check();
+  await slow;
+  await cpu.getByRole("radio", { name: "Day" }).check();
+  await expect(cpu.getByRole("img")).toBeVisible();
+  const late = page.waitForResponse("**/history?range=year");
+  answer();
+  await late;
+  await page.waitForTimeout(100);
+  await expect(cpu.getByRole("img")).toBeVisible();
+});
+
+test("the details fit on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await openWith(page, 1, [LINES]);
+  await charts(page, "node-a").first().click();
+  const cpu = page.getByRole("dialog");
+  await expect(cpu.getByRole("img")).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/details-phone.png` });
+  const boxes = await cpu.locator(".times span:visible").evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON()));
+  expect(boxes.length).toBeGreaterThan(1);
+  for (let i = 1; i < boxes.length; i++) expect(boxes[i].left).toBeGreaterThan(boxes[i - 1].right);
+  const tops = await cpu.getByRole("radio").evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
+  expect(new Set(tops).size).toBe(1);
+  expect(await cpu.evaluate((one) => one.scrollWidth - one.clientWidth)).toBe(0);
+  expect(await overflow(page)).toBe(0);
+});
+
+test("one widget can show every node", async ({ page }) => {
   await openWith(page, 2, [{ kind: "server", h: 8 }]);
-  const all = widget(page, "Servers");
+  const all = widget(page, "Nodes");
   for (const name of ["node-a", "node-b"]) {
     const one = all.getByRole("group", { name, exact: true });
     await expect(one.getByRole("heading", { name })).toBeVisible();
-    await expect(one.getByRole("button", { name: "Shut down" })).toBeVisible();
+    await expect(one.getByRole("link", { name, exact: true })).toHaveAttribute("href", "#/nodes");
     await expect(one.getByRole("img").first()).toBeVisible();
   }
 });
@@ -192,7 +293,7 @@ test("a disk list that never came is not an empty one", async ({ page }) => {
   await expect(widget(page, "node-a").getByText("no data on the storages yet")).toBeVisible();
 });
 
-test("the chart comes as soon as the only server is on", async ({ page }) => {
+test("the chart comes as soon as the only node is on", async ({ page }) => {
   await openWith(page, 1, [A]);
   await command("stop 0");
   await expect(widget(page, "node-a").getByText("off", { exact: true })).toBeVisible();

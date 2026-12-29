@@ -47,7 +47,7 @@ test("the certificate is saved, shown and removed", async ({ page }) => {
 
 test("a new container shows the command", async ({ page }) => {
   await save(page);
-  await page.getByRole("link", { name: "Servers" }).click();
+  await page.getByRole("link", { name: "Nodes" }).click();
   await add(page, 0, "node-a");
   await command(`accept 0 /lxc ${UPID}`);
   await command(`answer 0 /tasks/${UPID}/status {"status":"running"}`);
