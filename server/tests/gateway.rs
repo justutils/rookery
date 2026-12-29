@@ -139,7 +139,6 @@ async fn missing_privilege_is_named() {
     let id = add(&server, &admin, &fake, json!({ "api_prefix": 2 })).await;
     let grants = json!([{ "node_id": id, "vmid": 102, "privileges": ["VM.Audit"] }]);
     let client = Client::with(&server, &admin, "one", grants).await;
-    fake.forget_requests();
     for (path, text) in [
         (
             "/status",
@@ -167,7 +166,8 @@ async fn missing_privilege_is_named() {
             "Permission check failed (/vms/102, VM.Audit)",
         ),
     ] {
-        let reply = client.get(&format!("{NODE}{path}")).await;
+        let mark = if path.ends_with("/config") { MARK } else { "" };
+        let reply = client.get(&format!("{NODE}{path}?{mark}")).await;
         assert_eq!(reply.error(), (403, text));
     }
     let reply = client.get("/cluster/status").await;
@@ -175,15 +175,10 @@ async fn missing_privilege_is_named() {
         reply.error(),
         (403, "Permission check failed (/, Sys.Audit)")
     );
-    let refused = fake.requests();
-    assert!(!refused.iter().any(|one| one.path.ends_with("/apt/update")));
-    assert_eq!(
-        client
-            .get(&format!("{NODE}/lxc/2000102/config"))
-            .await
-            .status,
-        200
-    );
+    assert_eq!(marked(&fake), [""; 0]);
+    let allowed = format!("{NODE}/lxc/2000102/config?{MARK}");
+    assert_eq!(client.get(&allowed).await.status, 200);
+    assert_eq!(marked(&fake), ["/nodes/node-a/lxc/102/config"]);
 }
 
 #[tokio::test]
