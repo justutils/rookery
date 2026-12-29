@@ -242,6 +242,11 @@ test("the details fit on a phone", async ({ page }) => {
   const boxes = await cpu.locator(".times span:visible").evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON()));
   expect(boxes.length).toBeGreaterThan(1);
   for (let i = 1; i < boxes.length; i++) expect(boxes[i].left).toBeGreaterThan(boxes[i - 1].right);
+  // Letters are wider with the fonts of some systems, and words are longer in Italian.
+  await cpu.locator(".spans").evaluate((one) => {
+    one.style.fontFamily = "DejaVu Sans, sans-serif";
+    ["Ora", "Giorno", "Settimana", "Mese", "Anno"].forEach((word, i) => (one.querySelectorAll("label span")[i].textContent = word));
+  });
   const tops = await cpu.getByRole("radio").evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
   expect(new Set(tops).size).toBe(1);
   expect(await cpu.evaluate((one) => one.scrollWidth - one.clientWidth)).toBe(0);
