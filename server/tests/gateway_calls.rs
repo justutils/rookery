@@ -120,3 +120,25 @@ fn guide_lists_every_call() {
     }
     assert_eq!(listed.len(), CALLS.len());
 }
+
+/// What a call does is written once. The words and the IDs of a format stay in its folder.
+#[test]
+fn core_knows_no_format() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/gateway/core");
+    let mut read = 0;
+    for file in std::fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for word in [
+            "to_api",
+            "name_in_api",
+            "Permission check failed",
+            "PVEAPIToken",
+            "PDMAPIToken",
+        ] {
+            assert!(!text.contains(word), "{word} in {}", path.display());
+        }
+        read += 1;
+    }
+    assert!(read >= 5);
+}

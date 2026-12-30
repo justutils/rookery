@@ -1,4 +1,4 @@
-//! Answers with the shape, the headers and the texts of Proxmox.
+//! Answers with the shape and the headers of Proxmox.
 
 use axum::body::Body;
 use axum::http::{HeaderValue, StatusCode, header};
@@ -12,6 +12,8 @@ pub struct Answer {
     /// For the status line, where Proxmox puts the text of an error.
     reason: Option<String>,
     body: Value,
+    /// The task that the node started, with its real ID.
+    pub upid: Option<String>,
 }
 
 impl Answer {
@@ -25,6 +27,7 @@ impl Answer {
             status: 200,
             reason: None,
             body,
+            upid: None,
         }
     }
 
@@ -33,6 +36,7 @@ impl Answer {
             status,
             reason: Some(message.to_owned()),
             body: json!({ "data": null, "message": message }),
+            upid: None,
         }
     }
 
@@ -44,41 +48,14 @@ impl Answer {
         }
     }
 
-    pub fn forbidden(path: &str, privileges: &str) -> Answer {
-        let text = format!("Permission check failed ({path}, {privileges})\n");
-        Answer::error(403, &text)
-    }
-
-    pub fn wrong(name: &str, text: &str) -> Answer {
-        let mut errors = Map::new();
-        errors.insert(name.to_owned(), json!(text));
-        Answer::wrong_all(errors)
-    }
-
-    pub fn wrong_all(errors: Map<String, Value>) -> Answer {
-        Answer::error(400, "Parameter verification failed.\n").with_errors(errors)
-    }
-
     pub fn with_errors(mut self, errors: Map<String, Value>) -> Answer {
         self.body["errors"] = Value::Object(errors);
         self
     }
 
-    /// The text of an error, and what a good answer holds if it is a text.
-    pub fn outcome(&self) -> (&str, Option<&str>) {
-        let message = self.reason.as_deref().unwrap_or_default();
-        (message.trim_end(), self.body["data"].as_str())
-    }
-
-    /// Proxmox reads the configuration of a guest from this file.
-    pub fn no_guest(node: &str, kind: &str, id: &str) -> Answer {
-        let text = format!("Configuration file 'nodes/{node}/{kind}/{id}.conf' does not exist\n");
-        Answer::error(500, &text)
-    }
-
-    pub fn internal(error: &anyhow::Error) -> Answer {
-        tracing::error!("API: {error:#}");
-        Answer::error(500, "internal error\n")
+    /// The text of an error.
+    pub fn message(&self) -> &str {
+        self.reason.as_deref().unwrap_or_default().trim_end()
     }
 }
 
