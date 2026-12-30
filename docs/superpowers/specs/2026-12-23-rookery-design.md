@@ -351,6 +351,8 @@ Some guests provide DNS or DHCP to the whole network. Stopping or updating them 
 
 Together the five stages are the first version. Each one is usable on its own.
 
+From 2026-12-30 the [design for replacing Proxmox Datacenter Manager](2026-12-30-pdm-parity-design.md) sets what comes after stage 4. Where the two differ, that one counts.
+
 **New design of the interface,** after stage 5 and before the first stable version. The maintainer chooses among drafts first. Known problems of the dashboard: every node is repeated in every widget, nodes that are off take as much room as the others, alarms do not stand out, some lists are cut in the middle of a row. Ideas: one summary widget per node, which switches between a radar of the present values, CPU, RAM, system disk and fullest storage in percent, and their course over time.
 
 **Second version:** moving VMs and containers between nodes without a cluster. Until then, use a manual export and restore.
