@@ -1,11 +1,10 @@
 //! The calls in the format of PDM, compared with its description.
 
+mod support;
+
 use rookery::gateway::{CALLS, ONE_NODE, ROUTES};
 use serde_json::{Value, json};
-
-fn description() -> Vec<Value> {
-    serde_json::from_str(include_str!("../src/gateway/pdm-calls.json")).unwrap()
-}
+use support::pdm::description;
 
 #[test]
 fn description_is_that_of_pdm() {

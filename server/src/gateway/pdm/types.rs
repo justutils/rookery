@@ -183,7 +183,7 @@ fn to_number(value: &Value) -> Option<Number> {
 
 /// A part of a byte or of a second has no place here.
 #[allow(clippy::cast_possible_truncation)]
-fn to_int(value: &Value) -> Option<Number> {
+pub fn to_int(value: &Value) -> Option<Number> {
     let number = to_number(value)?;
     if number.is_i64() || number.is_u64() {
         return Some(number);

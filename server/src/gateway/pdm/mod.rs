@@ -132,6 +132,19 @@ impl Found {
             }
             return Ok(Answer::data(shapes::own(self.route.shape)));
         };
+        if !self.remote().is_empty() {
+            // First the permission, so that nobody learns which remotes there are.
+            let node = self.node.as_ref().map(|node| node.id);
+            if !token.reaches(node, &state.guests) {
+                return Err(Fault::Forbidden {
+                    place: Where::Node,
+                    privileges: Vec::new(),
+                });
+            }
+            if node.is_none() {
+                return Err(Fault::NoNode);
+            }
+        }
         let upid = self.upid(&mut read.wrong);
         let snapshot = Some(self.place("snapname")).filter(|name| !name.is_empty());
         let asked = Asked {
@@ -142,17 +155,7 @@ impl Found {
             params: read.params,
             wrong: read.wrong,
         };
-        let named = !self.remote().is_empty();
         let ask = Ask::new(state, token, call, asked)?;
-        if named && !ask.reaches(self.node.as_ref()) {
-            return Err(Fault::Forbidden {
-                place: Where::Node,
-                privileges: Vec::new(),
-            });
-        }
-        if named && self.node.is_none() {
-            return Err(Fault::NoNode);
-        }
         self.show(&ask, &read.ours).await
     }
 
@@ -241,7 +244,10 @@ impl Found {
         if text.is_empty() {
             return None;
         }
-        let of_node = |upid: &&str| upid.split(':').nth(1) == Some(&node.pve_node);
+        let of_node = |upid: &&str| {
+            let parts: Vec<_> = upid.split(':').collect();
+            parts.len() == 9 && parts[0] == "UPID" && parts[1] == node.pve_node
+        };
         let upid = text
             .split_once('!')
             .filter(|(name, _)| *name == self.remote());
@@ -257,6 +263,7 @@ impl Found {
     fn fault(&self, fault: Fault) -> Answer {
         let of_node =
             |status: u16, text: &str| format!("api error (status = {status}: {})", text.trim_end());
+        let mut recorded = 400;
         let text = match fault {
             Fault::Unreadable => "cannot read the parameters".to_owned(),
             Fault::Forbidden { .. } => return Answer::plain(403, "permission check failed"),
@@ -280,6 +287,7 @@ impl Found {
             }
             Fault::Off => "the node does not answer".to_owned(),
             Fault::Lost { status, message } => {
+                recorded = status;
                 let message = message.trim_end();
                 if status == NOT_CONNECTED {
                     format!("connection failed: {message}")
@@ -308,7 +316,9 @@ impl Found {
             Fault::Busy => "the node is already shutting down".to_owned(),
             Fault::Internal(error) => return internal(&error),
         };
-        Answer::plain(400, &text)
+        let mut answer = Answer::plain(400, &text);
+        answer.recorded = recorded;
+        answer
     }
 }
 

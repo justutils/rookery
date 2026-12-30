@@ -98,6 +98,7 @@ A node that is off stays in the lists as `offline`, and its guests as `unknown`.
 | `GET /nodes/{node}/TYPE/{vmid}/status/current` | `VM.Audit` |
 | `GET /nodes/{node}/TYPE/{vmid}/config` | `VM.Audit` |
 | `GET /nodes/{node}/TYPE/{vmid}/pending` | `VM.Audit` |
+| `GET /nodes/{node}/TYPE/{vmid}/rrddata` | `VM.Audit` |
 | `GET /nodes/{node}/TYPE/{vmid}/snapshot` | `VM.Audit` |
 | `GET /nodes/{node}/TYPE/{vmid}/feature` | `VM.Audit` |
 | `GET /nodes/{node}/lxc/{vmid}/interfaces` | `VM.Audit` |

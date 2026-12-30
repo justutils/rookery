@@ -1,14 +1,74 @@
 //! From the results of the core to the answers of PDM.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::{Map as Object, Value, json};
 
 use super::super::answer::Answer;
 use super::super::core::{Ask, Fault};
+use super::super::{Privilege, Target};
 use super::Found;
 use super::routes::Shape;
 use super::types;
+use crate::nodes::Node;
+
+/// How often PDM looks at a task that it waits for.
+const EACH_LOOK: Duration = Duration::from_secs(1);
+const OFF: &str = "the node does not answer";
+
+/// The history has names of its own. Those of the nodes and of the guests are not the same.
+const HISTORY: &[(&str, &str)] = &[
+    ("time", "time"),
+    ("uptime", "uptime"),
+    ("cpu", "cpu-current"),
+    ("maxcpu", "cpu-max"),
+    ("iowait", "cpu-iowait"),
+    ("loadavg", "cpu-avg1"),
+    ("mem", "mem-used"),
+    ("memused", "mem-used"),
+    ("maxmem", "mem-total"),
+    ("memtotal", "mem-total"),
+    ("swapused", "swap-used"),
+    ("swaptotal", "swap-total"),
+    ("disk", "disk-used"),
+    ("rootused", "disk-used"),
+    ("maxdisk", "disk-total"),
+    ("roottotal", "disk-total"),
+    ("diskread", "disk-read"),
+    ("diskwrite", "disk-write"),
+    ("netin", "net-in"),
+    ("netout", "net-out"),
+];
+
+/// The privileges of PDM on a guest, each with all those of Proxmox VE that it stands for.
+const OF_GUEST: &[(&str, &[Privilege])] = &[
+    ("Resource.Audit", &[Privilege::VmAudit]),
+    ("Resource.PowerManagement", &[Privilege::VmPowerMgmt]),
+    ("Resource.Manage", &[Privilege::VmSnapshot]),
+    (
+        "Resource.Modify",
+        &[
+            Privilege::VmConfigCpu,
+            Privilege::VmConfigMemory,
+            Privilege::VmConfigNetwork,
+            Privilege::VmConfigOptions,
+        ],
+    ),
+];
+const OF_NODE: &[(&str, &[Privilege])] = &[
+    ("Resource.Audit", &[Privilege::SysAudit]),
+    ("Sys.PowerManagement", &[Privilege::SysPowerMgmt]),
+];
+/// Everything in a remote.
+const OF_REMOTE: &[(&str, &[Privilege])] = &[(
+    "Resource.Audit",
+    &[
+        Privilege::VmAudit,
+        Privilege::SysAudit,
+        Privilege::DatastoreAudit,
+    ],
+)];
 
 /// What Rookery says of itself. It follows this version of PDM.
 pub fn own(shape: Shape) -> Value {
@@ -23,12 +83,53 @@ impl Found {
     pub(super) async fn show(
         &self,
         ask: &Ask<'_>,
-        _ours: &HashMap<String, String>,
+        ours: &HashMap<String, String>,
     ) -> Result<Answer, Fault> {
-        match self.route.shape {
-            Shape::Ping | Shape::Version => Ok(Answer::data(own(self.route.shape))),
-            Shape::Same => Ok(self.cast(ask.one().await?)),
-        }
+        Ok(match self.route.shape {
+            Shape::Ping | Shape::Version => Answer::data(own(self.route.shape)),
+            Shape::Permissions => Answer::data(self.permissions(ask)),
+            Shape::Remotes => {
+                let seen = |node: &&Node| ask.may(Privilege::SysAudit, Target::Node(node.id));
+                let nodes = self.nodes.iter().filter(seen);
+                Answer::data(nodes.map(remote).collect())
+            }
+            Shape::Remote => Answer::data(remote(self.node.as_ref().ok_or(Fault::NoNode)?)),
+            Shape::RemoteNames => {
+                let nodes = self.nodes.iter().filter(|node| ask.reaches(Some(node)));
+                let names = nodes.map(|node| json!({ "remote": node.name_in_api() }));
+                Answer::data(names.collect())
+            }
+            Shape::AllResources => self.all_resources(ask, ours).await?,
+            Shape::Resources => self.resources(ask, ours).await?,
+            Shape::Nodes => self.cast(json!({ "data": self.each(ask).await? })),
+            Shape::Same => self.cast(ask.one().await?),
+            Shape::Untouched => Answer::body(ask.one().await?),
+            Shape::History => self.cast(history(&ask.one().await?["data"])),
+            Shape::TaskStatus => loop {
+                let body = ask.one().await?;
+                let wait = ours.get("wait").is_some_and(|wait| wait == "1");
+                if !wait || body["data"]["status"] != "running" {
+                    break self.cast(body);
+                }
+                tokio::time::sleep(EACH_LOOK).await;
+            },
+            Shape::Started => {
+                let body = ask.one().await?;
+                let Some(upid) = body["data"].as_str() else {
+                    return Ok(Answer::plain(
+                        400,
+                        "the node did not send the ID of its task",
+                    ));
+                };
+                let mut answer = Answer::data(json!(format!("{}!{upid}", self.remote())));
+                answer.upid = Some(upid.to_owned());
+                answer
+            }
+            Shape::Done => {
+                ask.one().await?;
+                Answer::data(Value::Null)
+            }
+        })
     }
 
     /// The whole body of a node, with the types of the description.
@@ -38,4 +139,191 @@ impl Found {
             Err(text) => Answer::plain(400, &text),
         }
     }
+
+    /// What the one node of this address says of itself.
+    async fn each(&self, ask: &Ask<'_>) -> Result<Vec<Value>, Fault> {
+        let answers = ask.each(&self.node).await;
+        let entries = answers.into_iter().next().and_then(|(_, data)| data);
+        entries.ok_or(Fault::Off)
+    }
+
+    async fn resources(
+        &self,
+        ask: &Ask<'_>,
+        ours: &HashMap<String, String>,
+    ) -> Result<Answer, Fault> {
+        let kinds: &[&str] = match ours.get("kind").map(String::as_str) {
+            None => &["qemu", "lxc", "node", "storage"],
+            Some("vm") => &["qemu", "lxc"],
+            Some("node") => &["node"],
+            Some("storage") => &["storage"],
+            Some("sdn") => &[],
+            Some(_) => return Err(not_in_list("kind")),
+        };
+        let node = self.node.as_ref().ok_or(Fault::NoNode)?;
+        let mut list = resources(ask, node, self.each(ask).await?);
+        list.retain(|entry| kinds.iter().any(|kind| entry["type"] == *kind));
+        Ok(Answer::data(json!(list)))
+    }
+
+    async fn all_resources(
+        &self,
+        ask: &Ask<'_>,
+        ours: &HashMap<String, String>,
+    ) -> Result<Answer, Fault> {
+        let wanted = ours.get("resource-type").map(String::as_str);
+        let known = ["storage", "qemu", "lxc", "network", "datastore", "node"];
+        if wanted.is_some_and(|wanted| !known.contains(&wanted)) {
+            return Err(not_in_list("resource-type"));
+        }
+        let nodes = self.nodes.iter().filter(|node| ask.reaches(Some(node)));
+        let mut remotes = Vec::new();
+        for (node, entries) in ask.each(nodes).await {
+            let name = node.name_in_api();
+            let Some(entries) = entries else {
+                remotes.push(json!({ "remote": name, "error": OFF }));
+                continue;
+            };
+            let mut list = resources(ask, node, entries);
+            list.retain(|entry| wanted.is_none_or(|wanted| entry["type"] == wanted));
+            for entry in &mut list {
+                let kind = entry["type"].as_str().unwrap_or_default();
+                entry["type"] = json!(format!("pve-{kind}"));
+            }
+            remotes.push(json!({ "remote": name, "resources": list }));
+        }
+        Ok(Answer::data(json!(remotes)))
+    }
+
+    /// Only what holds for the whole place. A privilege for a part of it is not here.
+    fn permissions(&self, ask: &Ask<'_>) -> Value {
+        let mut answer = Object::new();
+        let mut add = |path: String, target: Target, all: &[(&str, &[Privilege])]| {
+            let held = all.iter().filter(|(_, needed)| {
+                let mut needed = needed.iter();
+                needed.all(|one| ask.may(*one, target))
+            });
+            let held: Object<_, _> = held
+                .map(|(name, _)| (name.to_string(), json!(true)))
+                .collect();
+            if !held.is_empty() {
+                answer.insert(path, Value::Object(held));
+            }
+        };
+        for node in &self.nodes {
+            let base = format!("/resource/{}", node.name_in_api());
+            let whole = Target::Node(node.id);
+            add(base.clone(), whole, OF_REMOTE);
+            add(format!("{base}/node/{}", node.pve_node), whole, OF_NODE);
+            for guest in ask.known(node) {
+                let target = Target::Guest(node.id, guest.vmid);
+                add(format!("{base}/guest/{}", guest.vmid), target, OF_GUEST);
+            }
+        }
+        Value::Object(answer)
+    }
+}
+
+fn not_in_list(name: &str) -> Fault {
+    Fault::wrong(name, "value is not defined in the enumeration.")
+}
+
+/// A node as a remote. PDM never shows the secret, and leaves its place empty.
+fn remote(node: &Node) -> Value {
+    let host = if node.host.contains(':') && !node.host.starts_with('[') {
+        format!("[{}]", node.host)
+    } else {
+        node.host.clone()
+    };
+    let address = format!(
+        "hostname={host}:{},fingerprint={}",
+        node.port, node.fingerprint
+    );
+    json!({
+        "id": node.name_in_api(), "type": "pve", "nodes": [address], "authid": node.token_id,
+        "token": "",
+    })
+}
+
+fn history(points: &Value) -> Value {
+    let points = points.as_array().into_iter().flatten().map(|point| {
+        let named = HISTORY.iter().filter_map(|(name, new)| {
+            let value = point.get(*name)?;
+            Some(((*new).to_owned(), value.clone()))
+        });
+        Value::Object(named.collect())
+    });
+    json!({ "data": points.collect::<Vec<_>>() })
+}
+
+fn resources(ask: &Ask<'_>, node: &Node, entries: Vec<Value>) -> Vec<Value> {
+    let entries = entries.into_iter();
+    // Without the privilege its numbers are missing, and PDM has no place to say so.
+    let seen = |entry: &Value| {
+        entry["type"] != "node" || ask.may(Privilege::SysAudit, Target::Node(node.id))
+    };
+    let shown = entries.filter(seen);
+    shown
+        .filter_map(|entry| resource(node.name_in_api(), &entry))
+        .collect()
+}
+
+/// Proxmox VE leaves out what is empty. PDM fills in the same zeros and empty texts.
+fn resource(remote: &str, entry: &Value) -> Option<Value> {
+    let text = |name: &str| json!(entry[name].as_str().unwrap_or_default());
+    let int = |name: &str| types::to_int(&entry[name]).map_or(json!(0), Value::Number);
+    let number = |name: &str| match &entry[name] {
+        Value::Number(number) => json!(number),
+        _ => json!(0),
+    };
+    let yes = |name: &str| json!(types::to_bool(&entry[name]).unwrap_or_default());
+    let base = format!("remote/{remote}");
+    let node = entry["node"].as_str().unwrap_or_default();
+    let kind = entry["type"].as_str()?;
+    let mut new = match kind {
+        "qemu" | "lxc" => {
+            let vmid = types::to_int(&entry["vmid"])?;
+            json!({
+                "id": format!("{base}/guest/{vmid}"), "vmid": vmid, "node": node,
+                "name": text("name"), "pool": text("pool"), "status": text("status"),
+                "template": yes("template"), "uptime": int("uptime"),
+                "cpu": number("cpu"), "maxcpu": number("maxcpu"),
+                "mem": int("mem"), "maxmem": int("maxmem"),
+                "disk": int("disk"), "maxdisk": int("maxdisk"),
+            })
+        }
+        "node" => json!({
+            "id": format!("{base}/node/{node}"), "node": node, "status": text("status"),
+            "level": text("level"), "uptime": int("uptime"), "cgroup-mode": int("cgroup-mode"),
+            "cpu": number("cpu"), "maxcpu": number("maxcpu"),
+            "mem": int("mem"), "maxmem": int("maxmem"),
+        }),
+        "storage" => {
+            let storage = entry["storage"].as_str().unwrap_or_default();
+            json!({
+                "id": format!("{base}/storage/{node}/{storage}"), "storage": storage,
+                "node": node, "status": text("status"), "shared": yes("shared"),
+                "disk": int("disk"), "maxdisk": int("maxdisk"),
+            })
+        }
+        _ => return None,
+    };
+    new["type"] = json!(kind);
+    if kind != "storage"
+        && let Some(state) = entry["hastate"].as_str()
+    {
+        new["ha-state"] = json!(state);
+    }
+    if kind == "qemu" || kind == "lxc" {
+        if let Some(lock) = entry["lock"].as_str() {
+            new["lock"] = json!(lock);
+        }
+        let tags = entry["tags"].as_str().unwrap_or_default();
+        let tags = tags.split([';', ',', ' ']).filter(|tag| !tag.is_empty());
+        let tags: Vec<_> = tags.collect();
+        if !tags.is_empty() {
+            new["tags"] = json!(tags);
+        }
+    }
+    Some(new)
 }

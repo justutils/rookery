@@ -21,6 +21,8 @@ pub struct Answer {
     body: Value,
     /// For PDM the body of an error is only its text.
     plain: bool,
+    /// The status for the record, where both formats say the same thing with the same number.
+    pub recorded: u16,
     /// The task that the node started, with its real ID.
     pub upid: Option<String>,
 }
@@ -34,6 +36,7 @@ impl Answer {
     pub fn body(body: Value) -> Answer {
         Answer {
             status: 200,
+            recorded: 200,
             reason: None,
             body,
             plain: false,
@@ -44,6 +47,7 @@ impl Answer {
     pub fn error(status: u16, message: &str) -> Answer {
         Answer {
             status,
+            recorded: status,
             reason: Some(message.to_owned()),
             body: json!({ "data": null, "message": message }),
             plain: false,

@@ -4,6 +4,8 @@
 pub mod client;
 pub mod fake_console;
 pub mod fake_pve;
+#[allow(dead_code)]
+pub mod pdm;
 
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::Path;

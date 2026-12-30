@@ -268,6 +268,18 @@ pub const CALLS: &[Call] = &[
         Work::Pass,
     ),
     get(
+        "/nodes/{node}/lxc/{vmid}/rrddata",
+        SEE_GUEST,
+        &["timeframe", "cf"],
+        Work::Pass,
+    ),
+    get(
+        "/nodes/{node}/qemu/{vmid}/rrddata",
+        SEE_GUEST,
+        &["timeframe", "cf"],
+        Work::Pass,
+    ),
+    get(
         "/nodes/{node}/lxc/{vmid}/snapshot",
         SEE_GUEST,
         &[],

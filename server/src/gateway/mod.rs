@@ -176,7 +176,7 @@ async fn respond(
     let change = tokio::spawn(async move {
         let mut entry = trace(&state, &token, &found.named(), params.as_ref().ok());
         let answer = found.answer(&state, token, params).await;
-        entry.status = answer.status;
+        entry.status = answer.recorded;
         entry.message = answer.message().to_owned();
         entry.upid.clone_from(&answer.upid);
         tracing::info!(
