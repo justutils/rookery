@@ -37,6 +37,8 @@ use core::calls::Places;
 const BASE: &str = "/api2";
 /// Of what the record keeps of a request.
 const LONGEST_NAME: usize = 64;
+/// Of the text of an error, in the record.
+const LONGEST_MESSAGE: usize = 500;
 const MOST_NAMES: usize = 40;
 const LONGEST_BODY: usize = 64 * 1024;
 const CONFLICT: &str = "duplicate parameter (already defined in URI) with conflicting values!";
@@ -177,7 +179,8 @@ async fn respond(
         let mut entry = trace(&state, &token, &found.named(), params.as_ref().ok());
         let answer = found.answer(&state, token, params).await;
         entry.status = answer.recorded;
-        entry.message = answer.message().to_owned();
+        let message = answer.note.as_deref().unwrap_or(answer.message());
+        entry.message = message.chars().take(LONGEST_MESSAGE).collect();
         entry.upid.clone_from(&answer.upid);
         tracing::info!(
             "API token {}: {} {}: {}",

@@ -121,7 +121,7 @@ impl Found {
                         "the node did not send the ID of its task",
                     ));
                 };
-                let mut answer = Answer::data(json!(format!("{}!{upid}", self.remote())));
+                let mut answer = Answer::data(json!(format!("pve:{}!{upid}", self.remote())));
                 answer.upid = Some(upid.to_owned());
                 answer
             }

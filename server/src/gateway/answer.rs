@@ -21,8 +21,10 @@ pub struct Answer {
     body: Value,
     /// For PDM the body of an error is only its text.
     plain: bool,
-    /// The status for the record, where both formats say the same thing with the same number.
+    /// The status for the record. A broken connection has the same number in both formats.
     pub recorded: u16,
+    /// The text for the record, when the one for the client can hold values of parameters.
+    pub note: Option<String>,
     /// The task that the node started, with its real ID.
     pub upid: Option<String>,
 }
@@ -37,6 +39,7 @@ impl Answer {
         Answer {
             status: 200,
             recorded: 200,
+            note: None,
             reason: None,
             body,
             plain: false,
@@ -48,6 +51,7 @@ impl Answer {
         Answer {
             status,
             recorded: status,
+            note: None,
             reason: Some(message.to_owned()),
             body: json!({ "data": null, "message": message }),
             plain: false,

@@ -283,10 +283,13 @@ async fn tasks_of_a_remote() {
     answer("running");
     let log = json!([{ "n": 1, "t": "starting CT 102" }]);
     two.a.respond("GET", &format!("{path}/log"), 200, log);
-    let base = format!("/pve/remotes/node-a/tasks/node-a!{TASK}");
+    let base = format!("/pve/remotes/node-a/tasks/pve:node-a!{TASK}");
     let reply = pdm.get(&format!("{base}/status")).await;
     check(&format!("GET {FORM}/tasks/{{upid}}/status"), reply.data());
     assert_eq!(reply.data()["upid"], TASK);
+    // PDM also reads its older form, without the type.
+    let old = base.replace("pve:", "");
+    assert_eq!(pdm.get(&format!("{old}/status")).await.status, 200);
     let reply = pdm.get(&format!("{base}/log?limit=5")).await;
     check(&format!("GET {FORM}/tasks/{{upid}}/log"), reply.data());
     assert_eq!(reply.data()[0]["t"], "starting CT 102");
@@ -309,6 +312,8 @@ async fn tasks_of_a_remote() {
         format!("node-b!{other}"),
         format!("node-a!{other}"),
         TASK.to_owned(),
+        format!("pbs:node-a!{TASK}"),
+        format!("pve:node-b!{TASK}"),
         "node-a!UPID:node-a:x".to_owned(),
     ] {
         let reply = pdm
@@ -344,7 +349,7 @@ async fn own_task_needs_no_audit() {
     let refused = (403, "permission check failed");
     assert_eq!(pdm.get(&task).await.plain(), refused);
     let reply = pdm.post(&format!("{remote}/lxc/102/start"), &[]).await;
-    assert_eq!(*reply.data(), format!("node-a!{TASK}"));
+    assert_eq!(*reply.data(), format!("pve:node-a!{TASK}"));
     assert_eq!(pdm.get(&task).await.data()["exitstatus"], "OK");
 }
 

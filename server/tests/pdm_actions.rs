@@ -98,7 +98,7 @@ async fn actions_give_the_task_of_the_remote() {
             let route = format!("{method} /pve/remotes/{{remote}}/{kind}/{{vmid}}/{form}");
             check(&route, reply.data());
             let upid = upid(&format!("{short}{task}"), vmid);
-            assert_eq!(*reply.data(), format!("node-a!{upid}"));
+            assert_eq!(*reply.data(), format!("pve:node-a!{upid}"));
             let wanted = format!("{method} /nodes/node-a/{kind}/{vmid}/{real} {body}");
             assert_eq!(sent(&fake), [wanted]);
         }
@@ -253,7 +253,10 @@ async fn false_does_not_start() {
         .pdm()
         .json(Method::POST, &path, json!({ "start": false }))
         .await;
-    assert_eq!(*reply.data(), format!("node-a!{}", upid("vzrollback", 102)));
+    assert_eq!(
+        *reply.data(),
+        format!("pve:node-a!{}", upid("vzrollback", 102))
+    );
 }
 
 #[tokio::test]
@@ -310,4 +313,43 @@ async fn change_is_recorded_once() {
     assert_eq!(good["upid"], upid("vzstart", 102));
     assert_eq!(list[0]["status"], 400);
     assert!(list[0]["message"].as_str().unwrap().contains("'x'"));
+}
+
+/// The page promises the names of the parameters and not their values.
+#[tokio::test]
+async fn record_holds_no_values() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let (fake, _) = one(&server, &admin, false).await;
+    let pdm = Client::full(&server, &admin).await.pdm();
+    let start = format!("{REMOTE}/lxc/102/start");
+    let reply = pdm.post(&start, &[("node", "value-1")]).await;
+    assert!(reply.plain().1.contains("value-1"));
+    let long = "x".repeat(20_000);
+    let reply = pdm.post(&start, &[("node", &long)]).await;
+    assert_eq!(reply.status, 400);
+    let refusal = json!({
+        "message": "Parameter verification failed.",
+        "errors": { "description": "value-2 is wrong" },
+    });
+    fake.respond("PUT", "/nodes/node-a/lxc/102/config", 400, refusal);
+    let config = format!("{REMOTE}/lxc/102/config");
+    let reply = pdm
+        .send(Method::PUT, &config, &[("description", "value-2")])
+        .await;
+    assert!(reply.plain().1.contains("value-2"));
+    let long = json!("y".repeat(2_000));
+    fake.respond("PUT", "/nodes/node-a/lxc/102/config", 400, long);
+    pdm.send(Method::PUT, &config, &[("description", "text")])
+        .await;
+
+    let (_, body) = admin.get("/api/tokens/actions").await;
+    let list = body.as_array().unwrap();
+    assert_eq!(list.len(), 4);
+    for entry in list {
+        let message = entry["message"].as_str().unwrap();
+        assert!(!message.is_empty());
+        assert!(!message.contains("value-"), "{message}");
+        assert!(message.chars().count() <= 500, "{}", message.len());
+    }
 }

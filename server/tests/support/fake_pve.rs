@@ -36,7 +36,7 @@ pub struct Recorded {
 
 struct Answer {
     status: u16,
-    /// The data, or the reason when `status` is an error.
+    /// The data. When `status` is an error, the reason, or an object with `message` and `errors`.
     data: Value,
     delay: Duration,
 }
@@ -403,8 +403,12 @@ async fn answer(State(shared): State<Arc<Mutex<Shared>>>, request: Request) -> R
         return axum::Json(json!({ "data": data })).into_response();
     }
     // Proxmox puts the reason in the status line, and in the body too.
-    let reason = data.as_str().unwrap_or("error").to_owned();
-    let body = json!({ "data": null, "message": format!("{reason}\n") });
+    let message = data.get("message").unwrap_or(&data);
+    let reason = message.as_str().unwrap_or("error").to_owned();
+    let mut body = json!({ "data": null, "message": format!("{reason}\n") });
+    if let Some(errors) = data.get("errors") {
+        body["errors"] = errors.clone();
+    }
     let mut response = (status_code, axum::Json(body)).into_response();
     response
         .extensions_mut()

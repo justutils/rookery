@@ -250,7 +250,8 @@ impl Found {
         };
         let upid = text
             .split_once('!')
-            .filter(|(name, _)| *name == self.remote());
+            // Before the names had a type, PDM wrote them without.
+            .filter(|(name, _)| name.strip_prefix("pve:").unwrap_or(name) == self.remote());
         let upid = upid.map(|(_, upid)| upid).filter(of_node);
         if upid.is_none() {
             let text = "this is not the ID of a task of this remote";
@@ -264,6 +265,7 @@ impl Found {
         let of_node =
             |status: u16, text: &str| format!("api error (status = {status}: {})", text.trim_end());
         let mut recorded = 400;
+        let mut note = None;
         let text = match fault {
             Fault::Unreadable => "cannot read the parameters".to_owned(),
             Fault::Forbidden { .. } => return Answer::plain(403, "permission check failed"),
@@ -272,6 +274,9 @@ impl Found {
             }
             Fault::NoGuest => return Answer::plain(404, "no such vmid"),
             Fault::Wrong(errors) => {
+                let names: Vec<_> = errors.keys().map(|name| format!("'{name}'")).collect();
+                let names = names.join(", ");
+                note = Some(format!("parameter verification failed: {names}"));
                 let mut errors = errors.iter().map(|(name, text)| {
                     let text = text.as_str().unwrap_or_default();
                     format!("'{name}': {text}")
@@ -303,6 +308,7 @@ impl Found {
                 errors,
             } => {
                 let mut message = message.trim_end().to_owned();
+                note = Some(of_node(status, &message));
                 for (name, text) in errors.into_iter().flatten() {
                     let text = text.as_str().unwrap_or_default().trim_end().to_owned();
                     message.push_str(&format!(" {name}: {text}"));
@@ -318,6 +324,7 @@ impl Found {
         };
         let mut answer = Answer::plain(400, &text);
         answer.recorded = recorded;
+        answer.note = note;
         answer
     }
 }

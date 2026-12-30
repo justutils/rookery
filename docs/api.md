@@ -188,7 +188,7 @@ curl -X POST \
   https://ROOKERY:8443/api2/json/pve/remotes/node-a/lxc/102/start
 ```
 
-The answer is `node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/node-a!UPID:.../status` for its result. With `wait=1`, the answer comes when the task ends.
+The answer is `pve:node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/pve:node-a!UPID:.../status` for its result. With `wait=1`, the answer comes when the task ends.
 
 - The remote has the **Name in the API** of the node. PDM takes names of 2 to 32 characters, so a node with another name is not in this format, and the page of the tokens says so.
 - Inside a remote, `node` is the name that the node has in Proxmox. Where it is optional you can leave it out, because a remote has one node.
@@ -196,7 +196,7 @@ The answer is `node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/node-a!UPID:.../
 - An error is a line of text. Almost all have status 400, as in PDM: 401 is for a wrong token, 403 for a missing permission, 404 for a remote or an address that does not exist.
 - When a node does not send a field that PDM always gives, the answer is an error that names the field.
 - `/access/permissions` names a privilege of PDM only if the token has all those of Proxmox VE that it stands for.
-- Of the parameters, `search`, `view` and `folder` of `/resources/list` are not served.
+- Of the parameters, `search`, `view` and `folder` of `/resources/list` are not served, and neither are `path` and `auth-id` of `/access/permissions`.
 
 ## Calls in the format of PDM
 
