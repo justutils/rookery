@@ -1,6 +1,6 @@
 # In place of Proxmox Datacenter Manager: design
 
-Status: waiting for approval, 2026-12-30.
+Status: approved on 2026-12-30.
 
 ## Why
 
