@@ -93,8 +93,8 @@ export const overflow = (page: Page) =>
 
 export const widget = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 
-/** Saves a layout without the mouse. */
-export async function layout(page: Page, widgets: object[]): Promise<void> {
+/** Saves a layout without the mouse. The page keeps the one before until the server tells it, a little later. */
+export async function saveLayout(page: Page, widgets: object[]): Promise<void> {
   const status = await page.evaluate(async (widgets) => {
     const { csrf } = await (await fetch("/api/session")).json();
     const { revision } = await (await fetch("/api/dashboard")).json();
@@ -108,4 +108,10 @@ export async function layout(page: Page, widgets: object[]): Promise<void> {
     return response.status;
   }, widgets);
   expect(status).toBe(200);
+}
+
+/** Saves a layout and opens the page again. A click cannot land on the layout before. */
+export async function layout(page: Page, widgets: object[]): Promise<void> {
+  await saveLayout(page, widgets);
+  await page.reload();
 }
