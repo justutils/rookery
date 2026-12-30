@@ -1,5 +1,7 @@
 # API tokens: design
 
+This API stays as it is. The [design for replacing Proxmox Datacenter Manager](2026-12-30-pdm-parity-design.md) says when a call is added, and that it does not create or delete guests.
+
 ## Intent
 
 The administrator creates a token in Rookery, gives it permissions, and calls Rookery as if it were one Proxmox VE server. Rookery passes the request to the right node. Scripts then need one token and one address for all the nodes, and the tokens of the nodes stay inside Rookery.
@@ -112,7 +114,7 @@ Source: `api-viewer/apidata.js` of `pve-docs` and `AccessControl.pm` of `pve-acc
 
 The form lists all 47. Those with no served call yet are visible and closed. They cannot be given in advance: a token created today must not gain power with an update.
 
-| Group | Used at first | Planned with stages 4 and 5 | Known, no plan |
+| Group | Used at first | Not served, for creation, disks and backup | Known, no plan |
 | --- | --- | --- | --- |
 | `VM` | `Audit`, `PowerMgmt`, `Snapshot`, `Snapshot.Rollback`, `Config.Options`, `Config.CPU`, `Config.Memory`, `Config.Network`, `GuestAgent.Audit` | `Allocate`, `Clone`, `Backup`, `Config.Disk`, `Config.CDROM`, `Config.HWType`, `Config.Cloudinit` | `Console`, `Migrate`, `Replicate`, `GuestAgent.Unrestricted`, `GuestAgent.FileRead`, `GuestAgent.FileWrite`, `GuestAgent.FileSystemMgmt` |
 | `Sys` | `Audit`, `PowerMgmt`, `Syslog` | | `Modify`, `Console`, `Incoming`, `AccessNetwork` |

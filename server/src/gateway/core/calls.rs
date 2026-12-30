@@ -2,7 +2,7 @@
 
 use axum::http::Method;
 
-use super::Privilege;
+use super::super::Privilege;
 use crate::pve::{GuestCommand, GuestKind};
 use Privilege::*;
 
@@ -12,7 +12,7 @@ pub struct Call {
     pub path: &'static str,
     pub need: Need,
     pub params: &'static [&'static str],
-    pub(super) work: Work,
+    pub(in crate::gateway) work: Work,
 }
 
 /// The privileges of a call. One of them is enough.
@@ -44,7 +44,7 @@ impl Need {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Work {
+pub(in crate::gateway) enum Work {
     Version,
     Nodes,
     Resources,
@@ -268,6 +268,18 @@ pub const CALLS: &[Call] = &[
         Work::Pass,
     ),
     get(
+        "/nodes/{node}/lxc/{vmid}/rrddata",
+        SEE_GUEST,
+        &["timeframe", "cf"],
+        Work::Pass,
+    ),
+    get(
+        "/nodes/{node}/qemu/{vmid}/rrddata",
+        SEE_GUEST,
+        &["timeframe", "cf"],
+        Work::Pass,
+    ),
+    get(
         "/nodes/{node}/lxc/{vmid}/snapshot",
         SEE_GUEST,
         &[],
@@ -415,6 +427,15 @@ pub const CALLS: &[Call] = &[
     ),
 ];
 
+/// Calls that need one node where Proxmox VE speaks of its whole cluster. Its own format cannot
+/// say which node, so it does not serve them.
+pub const ONE_NODE: &[Call] = &[
+    get("/version", SEE_NODE, &[], Work::Pass),
+    get("/cluster/status", SEE_NODE, &[], Work::Pass),
+    // The first free ID. It says something about the guests.
+    get("/cluster/nextid", Need::Node(&[VmAudit]), &[], Work::Pass),
+];
+
 /// The privilege for one option of a guest. Those without one are not served.
 pub(super) fn option_privilege(kind: GuestKind, option: &str) -> Option<Privilege> {
     Some(match (kind, option) {
@@ -426,24 +447,22 @@ pub(super) fn option_privilege(kind: GuestKind, option: &str) -> Option<Privileg
     })
 }
 
-/// The call for an address, and what stands in its braces.
-pub(super) fn find(
-    method: &Method,
-    parts: &[String],
-) -> Option<(&'static Call, Vec<(&'static str, String)>)> {
-    CALLS.iter().find_map(|call| {
-        let wanted: Vec<_> = call.path[1..].split('/').collect();
-        if call.method != *method || wanted.len() != parts.len() {
-            return None;
+/// What stands in the braces of an address: the name there, and the text that the client wrote.
+pub type Places<'a> = Vec<(&'a str, String)>;
+
+/// Reads an address. There is nothing if it is not of this form.
+pub fn places<'a>(form: &'a str, parts: &[String]) -> Option<Places<'a>> {
+    let wanted: Vec<_> = form[1..].split('/').collect();
+    if wanted.len() != parts.len() {
+        return None;
+    }
+    let mut found = Vec::new();
+    for (wanted, part) in wanted.into_iter().zip(parts) {
+        match wanted.strip_prefix('{') {
+            Some(name) => found.push((name.trim_end_matches('}'), part.clone())),
+            None if wanted == part => {}
+            None => return None,
         }
-        let mut found = Vec::new();
-        for (wanted, part) in wanted.iter().zip(parts) {
-            match wanted.strip_prefix('{') {
-                Some(name) => found.push((name.trim_end_matches('}'), part.clone())),
-                None if wanted == part => {}
-                None => return None,
-            }
-        }
-        Some((call, found))
-    })
+    }
+    Some(found)
 }

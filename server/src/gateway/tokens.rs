@@ -15,7 +15,11 @@ use crate::secrets::random;
 
 /// The user that owns the tokens, as Proxmox would write it.
 const OWNER: &str = "rookery@pve";
-const HEADER: &str = "PVEAPIToken";
+/// The word, the user and what stands before the secret, in each format.
+const FORMS: &[(&str, &str, char)] = &[
+    ("PVEAPIToken", OWNER, '='),
+    ("PDMAPIToken", "rookery@pdm", ':'),
+];
 /// The last use is written at most this often, to avoid a write on every request.
 const USE_SECONDS: i64 = 60;
 
@@ -121,6 +125,14 @@ impl Token {
         self.grants.iter().any(|grant| {
             matches!(grant.place, Place::Guest { node_id, vmid, .. }
                 if (node_id, vmid) == (node, guest))
+        })
+    }
+
+    pub fn reaches(&self, node: Option<i64>, guests: &Guests) -> bool {
+        self.grants.iter().any(|grant| match grant.place {
+            Place::Everywhere => true,
+            Place::Node(id) => node == Some(id),
+            Place::Guest { node_id, .. } => node == Some(node_id) && !grant.ended(guests),
         })
     }
 
@@ -290,7 +302,7 @@ impl Tokens {
         }
     }
 
-    /// The token of an `Authorization` header, if it is right and has not expired.
+    /// The token of an `Authorization` header in any format, if it is right and has not expired.
     pub async fn check(&self, header: &str, now: i64) -> Option<Token> {
         let (name, secret) = parse_header(header)?;
         let hash = sha256(&secret);
@@ -334,13 +346,17 @@ pub fn is_token_name(name: &str) -> bool {
         && name.chars().all(plain)
 }
 
-/// Name and secret of `PVEAPIToken=rookery@pve!NAME=SECRET`. Proxmox also takes a space
-/// after the first word, and escaped characters.
+/// Name and secret of `PVEAPIToken=rookery@pve!NAME=SECRET` or of
+/// `PDMAPIToken=rookery@pdm!NAME:SECRET`. Proxmox also takes a space after the first word, and
+/// escaped characters.
 fn parse_header(header: &str) -> Option<(String, String)> {
-    let value = header.trim().strip_prefix(HEADER)?;
-    let value = unescape(value.strip_prefix(['=', ' '])?)?;
-    let (name, secret) = value.rsplit_once('=')?;
-    let name = name.strip_prefix(OWNER)?.strip_prefix('!')?;
+    let header = header.trim();
+    let mut forms = FORMS.iter();
+    let (word, owner, before_secret) = forms.find(|(word, ..)| header.starts_with(word))?;
+    let value = header.strip_prefix(word)?.strip_prefix(['=', ' '])?;
+    let value = unescape(value)?;
+    let (name, secret) = value.rsplit_once(*before_secret)?;
+    let name = name.strip_prefix(owner)?.strip_prefix('!')?;
     Some((name.to_owned(), secret.to_owned()))
 }
 

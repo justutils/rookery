@@ -23,7 +23,7 @@ use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{any, delete, get, post, put};
+use axum::routing::{MethodRouter, any, delete, get, post, put};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
@@ -132,17 +132,23 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// The API that looks like Proxmox, without the headers of the pages.
+/// The API for other programs, without the headers of the pages.
 fn gateway() -> Router<AppState> {
+    under_api2(any(gateway::serve))
+}
+
+fn under_api2(served: MethodRouter<AppState>) -> Router<AppState> {
     Router::new()
-        .route("/api2", any(gateway::serve))
-        .route("/api2/{*path}", any(gateway::serve))
-        .route("/api2/", any(gateway::serve))
+        .route("/api2", served.clone())
+        .route("/api2/{*path}", served.clone())
+        .route("/api2/", served)
 }
 
 /// What answers on the port of the API.
 pub fn gateway_alone(state: AppState) -> axum::routing::IntoMakeService<Router> {
-    gateway().with_state(state).into_make_service()
+    under_api2(any(gateway::serve_pve))
+        .with_state(state)
+        .into_make_service()
 }
 
 async fn health() -> Json<Value> {

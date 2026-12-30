@@ -9,8 +9,8 @@ import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
 import { eventRow } from "./task-row.ts";
 import { tokenDialog } from "./token-form.ts";
-import { leftOut, nameInApi } from "./token-rules.ts";
-import type { ApiAction, ApiGrant, ApiPrivilege, ApiToken } from "./types.ts";
+import { leftOut, nameInApi, notInPdm } from "./token-rules.ts";
+import type { ApiAction, ApiGrant, ApiPrivilege, ApiToken, PveNode } from "./types.ts";
 
 interface Answer {
   tokens: ApiToken[];
@@ -75,19 +75,21 @@ export function tokensPage(store: Store): Page {
   };
   const showDoubles = () => {
     const nodes = (store.nodes ?? []).map(({ node }) => node);
-    const wanted = leftOut(nodes);
-    const text = JSON.stringify(wanted);
+    const same = leftOut(nodes);
+    const long = notInPdm(nodes);
+    const text = JSON.stringify([same, long]);
     if (doubles.dataset["shown"] === text) return;
     doubles.dataset["shown"] = text;
+    const notice = (node: PveNode, what: string, fix: string) =>
+      h(
+        "div",
+        { class: "notice outcome" },
+        h("p", {}, what),
+        h("div", { class: "actions" }, h("button", { "data-focus": `${node.id}-double`, onclick: () => editNode(node, false) }, fix)),
+      );
     doubles.replaceChildren(
-      ...wanted.map((node) =>
-        h(
-          "div",
-          { class: "notice outcome" },
-          h("p", {}, t("token.double", { node: node.name, name: nameInApi(node) })),
-          h("div", { class: "actions" }, h("button", { "data-focus": `${node.id}-double`, onclick: () => editNode(node, false) }, t("token.double_fix"))),
-        ),
-      ),
+      ...same.map((node) => notice(node, t("token.double", { node: node.name, name: nameInApi(node) }), t("token.double_fix"))),
+      ...long.map((node) => notice(node, t("token.long", { node: node.name }), t("token.long_fix"))),
     );
   };
   const element = h(
@@ -106,6 +108,13 @@ export function tokensPage(store: Store): Page {
         h("div", { class: "section-head" }, h("h2", {}, t("token.title")), create),
         h("p", { class: "hint" }, t("token.intro")),
         h("p", {}, t("token.address"), " ", h("code", { class: "address" }, `${location.origin}/api2/json`)),
+        h("p", {}, t("token.first_word")),
+        h(
+          "ul",
+          { class: "formats" },
+          h("li", {}, h("code", { class: "address" }, "PVEAPIToken=rookery@pve!NAME=SECRET"), h("span", { class: "hint" }, t("token.pve"))),
+          h("li", {}, h("code", { class: "address" }, "PDMAPIToken=rookery@pdm!NAME:SECRET"), h("span", { class: "hint" }, t("token.pdm"))),
+        ),
         port,
         none,
         list,

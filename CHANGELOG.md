@@ -4,6 +4,14 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-30
+
+### Added
+
+- The API also speaks the format of Proxmox Datacenter Manager. Each node is a remote, and guests keep their real ID. The present tokens work in both formats, and nothing changes for programs that use the one of Proxmox VE.
+- The history of a guest, `rrddata`, in both formats.
+- The page of the tokens shows the header of each format, and which nodes are missing from the one of PDM.
+
 ## [0.4.0] - 2026-12-30
 
 ### Changed
@@ -36,6 +44,7 @@ First release.
 - English and Italian, light and dark, desktop and phone.
 - Debian package with a systemd service, and an executable for Linux x86-64.
 
-[Unreleased]: https://github.com/justutils/rookery/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/justutils/rookery/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/justutils/rookery/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/justutils/rookery/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/justutils/rookery/releases/tag/v0.3.2

@@ -2,7 +2,7 @@
 
 A light console for independent Proxmox VE nodes.
 
-Rookery is for people who manage several Proxmox VE nodes that are not joined in a cluster, including nodes that are powered on only when needed.
+Rookery is for people who manage several Proxmox VE nodes that are not joined in a cluster, including nodes that are powered on only when needed. For such nodes it takes the place of Proxmox Datacenter Manager, PDM below, in stages: the [design](docs/superpowers/specs/2026-12-30-pdm-parity-design.md) says what each version brings, and what is left out.
 
 **Status: early development.** Published versions are on the [releases](https://github.com/justutils/rookery/releases) page.
 
@@ -26,7 +26,7 @@ Rookery is for people who manage several Proxmox VE nodes that are not joined in
 - Open the console of a guest: a terminal or its screen.
 - Save the links to the web pages of the guests.
 - Read all the tasks and the system log of a node, filtered by level, service and time.
-- Create API tokens with the privileges of Proxmox, and call Rookery as if it were one Proxmox with all your nodes.
+- Create API tokens with the privileges of Proxmox, and call Rookery in the format of PDM, or in the one of Proxmox VE as if all your nodes were one cluster.
 - English and Italian, light and dark, desktop and phone.
 
 The [installation guide](docs/installation.md) covers the server and the permissions that it needs on each node. The [guide to guests](docs/guests.md) explains how to create, change and delete them. The [API guide](docs/api.md) lists the calls that programs can use.
@@ -34,6 +34,11 @@ The [installation guide](docs/installation.md) covers the server and the permiss
 ## Planned
 
 - Install updates on nodes, and see and install those of guests.
+- Search, saved views and actions on many guests at once.
+- Move guests from one node to another.
+- Shell of a node, network and firewall.
+
+Left out: migration inside a cluster, high availability, Ceph, automated installation of hosts and subscription keys. Creating and deleting guests is in the pages and not in the API.
 
 The [design](docs/superpowers/specs/2026-12-23-rookery-design.md) explains the choices. The plans of [stage 1](docs/superpowers/plans/2026-12-27-stage-1-base.md), [stage 2](docs/superpowers/plans/2026-12-27-stage-2-dashboard.md), [stage 3](docs/superpowers/plans/2026-12-27-stage-3-management.md) and [stage 4](docs/superpowers/plans/2026-12-28-stage-4-creation.md) list the work. The API has its own [design](docs/superpowers/specs/2026-12-27-api-tokens-design.md).
 

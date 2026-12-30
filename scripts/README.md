@@ -71,3 +71,12 @@ It reads two files from the sources of Proxmox:
 ```bash
 node scripts/proxmox-calls.mjs pve-docs/api-viewer/apidata.js pve-access-control/src/PVE/AccessControl.pm > server/tests/fixtures/pve-calls.json
 ```
+
+## List the calls of PDM
+
+`pdm-calls.mjs` writes `server/src/gateway/pdm-calls.json`: every call of Proxmox Datacenter Manager with its privilege, its parameters and the fields of its answer. Rookery reads from it the fields and the types of the answers in the format of PDM, and the tests compare the calls that it serves. Run it again after a new version of PDM, and read what changed.
+
+```bash
+curl -sSo apidoc.js https://pdm.proxmox.com/docs/api-viewer/apidoc.js
+node scripts/pdm-calls.mjs apidoc.js > server/src/gateway/pdm-calls.json
+```

@@ -65,16 +65,6 @@ impl Map {
         self.served().find(|node| node.name_in_api() == api_name)
     }
 
-    pub fn name(&self, node_id: i64) -> Option<&str> {
-        let node = self.served().find(|node| node.id == node_id)?;
-        Some(node.name_in_api())
-    }
-
-    /// Nothing for a task of a guest whose ID is too large for the API.
-    pub fn upid_to_api(&self, node: &Node, upid: &str) -> Option<String> {
-        upid_to_api(node, upid)
-    }
-
     /// The node of a task, and the ID that the node gave it.
     pub fn upid_to_real(&self, upid: &str) -> Option<(i64, String)> {
         let node = self.node(upid.split(':').nth(1)?)?;
@@ -85,7 +75,8 @@ impl Map {
     }
 }
 
-fn upid_to_api(node: &Node, upid: &str) -> Option<String> {
+/// Nothing for a task of a guest whose ID is too large for the API.
+pub fn upid_to_api(node: &Node, upid: &str) -> Option<String> {
     rewrite(upid, node.name_in_api(), |id| {
         Some(to_api(node.api_prefix, id.parse().ok()?)?.to_string())
     })
@@ -255,11 +246,11 @@ mod tests {
         ] {
             let real = upid("node-b", kind, id);
             let shown = upid("node-b", kind, seen);
-            assert_eq!(map.upid_to_api(node, &real).as_deref(), Some(&*shown));
+            assert_eq!(upid_to_api(node, &real).as_deref(), Some(&*shown));
             assert_eq!(map.upid_to_real(&shown), Some((7, real)));
         }
         let large = upid("node-b", "qmstart", "2000100");
-        assert_eq!(map.upid_to_api(node, &large), None);
+        assert_eq!(upid_to_api(node, &large), None);
         for wrong in [
             upid("node-b", "vzstart", "100"),
             upid("node-b", "vzstart", "1000100"),
@@ -276,17 +267,14 @@ mod tests {
         let mut nodes = vec![node(3, "pve", 2), node(1, "pve", 1)];
         let map = Map::new(nodes.clone());
         assert_eq!(map.node("pve").unwrap().id, 1);
-        assert_eq!((map.name(1), map.name(3)), (Some("pve"), None));
         assert_eq!(map.served().count(), 1);
 
         nodes[0].api_name = Some("pve-two".into());
         let map = Map::new(nodes);
         assert_eq!(map.node("pve-two").unwrap().id, 3);
-        assert_eq!(map.name(3), Some("pve-two"));
+        assert_eq!(map.served().count(), 2);
         let real = upid("pve", "vzstart", "100");
-        let shown = map
-            .upid_to_api(map.node("pve-two").unwrap(), &real)
-            .unwrap();
+        let shown = upid_to_api(map.node("pve-two").unwrap(), &real).unwrap();
         assert_eq!(shown, upid("pve-two", "vzstart", "2000100"));
         assert_eq!(map.upid_to_real(&shown), Some((3, real)));
     }

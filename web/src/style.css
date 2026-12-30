@@ -591,3 +591,5 @@ dialog > .details { grid-template-columns: 11rem minmax(0, 1fr); align-items: ce
 .grant .remove-grant { background: var(--raised); }
 .secret { white-space: pre-wrap; overflow-wrap: anywhere; }
 .address:is(code) { overflow-wrap: anywhere; }
+.formats { display: grid; gap: 0.6rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+.formats li { display: grid; gap: 0.1rem; }

@@ -26,6 +26,15 @@ export function leftOut(nodes: PveNode[]): PveNode[] {
     });
 }
 
+/** The names that PDM accepts for a remote. */
+const REMOTE = /^[A-Za-z0-9_][A-Za-z0-9._-]{1,31}$/;
+
+/** The nodes that only the format of PDM leaves out, because of their name. */
+export function notInPdm(nodes: PveNode[]): PveNode[] {
+  const gone = leftOut(nodes);
+  return nodes.filter((node) => !gone.includes(node) && !REMOTE.test(nameInApi(node)));
+}
+
 /** The value of a place in the list: "", "3" or "3/102". */
 export const placeOf = ({ node_id, vmid }: Pick<ApiGrant, "node_id" | "vmid">) =>
   node_id === null ? "" : vmid === null ? String(node_id) : `${node_id}/${vmid}`;
