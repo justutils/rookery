@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { add, card, command, layout, overflow, setUp, useServer, widget } from "./support.ts";
+import { add, card, choose, command, layout, overflow, setUp, tab, useServer, widget } from "./support.ts";
 
 useServer();
 
@@ -35,19 +35,26 @@ test("a guest starts and stops from the list", async ({ page }) => {
   await add(page, 0, "node-a");
   await open(page);
   const item = row(page, "proxy");
-  await item.getByRole("button", { name: "Start", exact: true }).click();
+  await choose(page, item, "Start");
   await expect(item.getByText("Starting")).toBeVisible();
-  await expect(item.getByRole("button", { name: /^(Start|Shut down)$/ })).toHaveCount(0);
+  const more = item.getByRole("button", { name: "Actions of proxy" });
+  await more.click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Details"]);
+  await page.keyboard.press("Escape");
   await list("running");
   await task({ status: "stopped", exitstatus: "OK" });
-  await item.getByRole("button", { name: "Shut down" }).click();
+  await expect(item.getByText("running")).toBeVisible();
+  await choose(page, item, "Shut down");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("Shut down proxy?");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(item.getByText("running")).toBeVisible();
   // The keyboard is where it was.
-  await expect(item.getByRole("button", { name: "Shut down" })).toBeFocused();
+  await expect(more).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: "Shut down" })).toBeFocused();
   await page.keyboard.press("Enter");
   await task({ status: "running" });
   await dialog.getByRole("button", { name: "Shut down" }).click();
@@ -62,6 +69,7 @@ test("a guest that serves the network has a warning", async ({ page }) => {
   await list("running");
   await add(page, 0, "node-a");
   await openGuest(page);
+  await tab(page, "Options");
   // The answer to the first choice is slow, and the second must not undo it.
   await page.route("**/api/nodes/*/guests/102", async (route) => {
     if (route.request().method() === "PUT") await new Promise((done) => setTimeout(done, 300));
@@ -102,7 +110,7 @@ test("a node that is off is turned on after a yes", async ({ page }) => {
   await expect(page.getByText("Starting")).toBeVisible();
   await list("running");
   await task({ status: "stopped", exitstatus: "OK" });
-  await expect(page.getByText("running", { exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByText("running", { exact: true }).first()).toBeVisible();
 });
 
 test("a setting decides about the node that is off", async ({ page }) => {
@@ -118,13 +126,16 @@ test("a setting decides about the node that is off", async ({ page }) => {
   await page.getByLabel(/^Do nothing/).check();
   await expect(page.getByText("Saved.")).toBeVisible();
   await open(page);
-  await expect(row(page, "proxy").getByRole("button", { name: "Start", exact: true })).toBeDisabled();
-  await expect(row(page, "proxy")).toContainText("node-a cannot be reached. Turn it on first.");
+  await row(page, "proxy").getByRole("button", { name: "Actions of proxy" }).click();
+  const start = page.getByRole("menuitem", { name: /^Start/ });
+  await expect(start).toHaveAttribute("aria-disabled", "true");
+  await expect(start).toContainText("node-a cannot be reached. Turn it on first.");
+  await page.keyboard.press("Escape");
   await settings.click();
   await page.getByLabel(/^Turn on the node too/).check();
   await expect(page.getByText("Saved.")).toBeVisible();
   await open(page);
-  await row(page, "proxy").getByRole("button", { name: "Turn on node-a and start" }).click();
+  await choose(page, row(page, "proxy"), "Turn on node-a and start");
   await expect(row(page, "proxy")).toContainText("Turning on node-a");
 });
 
@@ -165,12 +176,14 @@ test("a guest that should be on is an alarm, unless you stopped it", async ({ pa
   await task({ status: "running" });
   await add(page, 0, "node-a");
   await openGuest(page);
+  await tab(page, "Options");
   await page.getByLabel("It is an alarm").check();
   await expect(page.getByLabel("It is an alarm")).toBeChecked();
   await list("stopped");
   await expect(page.getByText("stopped, should be on")).toBeVisible();
   await list("running");
-  await page.getByRole("button", { name: "Force stop" }).click();
+  await expect(page.getByRole("button", { name: "Shut down" })).toBeVisible();
+  await choose(page, page, "Force stop");
   await expect(page.getByRole("dialog")).toContainText("Data that is not saved is lost");
   await page.getByRole("dialog").getByRole("button", { name: "Force stop" }).click();
   await expect(page.getByText("Stopping")).toBeVisible();
@@ -201,9 +214,13 @@ test("an old token disables the buttons and says why", async ({ page }) => {
   await command('answer 0 //access/permissions {"/":{"Sys.Audit":1,"Sys.PowerMgmt":1,"Sys.Syslog":1,"VM.Audit":1,"Datastore.Audit":1}}');
   await command(`answer 0 /lxc/102/snapshot [{"name":"old","snaptime":1799990000}]`);
   await page.getByRole("link", { name: /^VMs and containers/ }).first().click();
-  await expect(row(page, "proxy")).toContainText("The token lacks VM.PowerMgmt, VM.Console");
-  await expect(row(page, "proxy").getByText("Console", { exact: true })).toHaveAttribute("aria-disabled", "true");
+  await expect(row(page, "proxy").getByRole("link", { name: "Console" })).toHaveAttribute("aria-disabled", "true");
+  await row(page, "proxy").getByRole("button", { name: "Actions of proxy" }).click();
+  await expect(page.getByRole("menuitem", { name: /^Shut down/ })).toContainText("The token lacks VM.PowerMgmt");
+  await expect(page.getByRole("menuitem", { name: /^Console/ })).toContainText("The token lacks VM.Console");
+  await page.keyboard.press("Escape");
   await page.getByRole("link", { name: "proxy" }).click();
+  await tab(page, "Snapshots");
   await expect(page.getByRole("button", { name: "Roll back" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Shut down" })).toBeDisabled();
   await expect(page.getByText('--privs "VM.PowerMgmt VM.Console"')).toBeVisible();
@@ -255,6 +272,7 @@ test("snapshots are made, used and deleted", async ({ page }) => {
   await task({ status: "running" });
   await add(page, 0, "node-a");
   await openGuest(page);
+  await tab(page, "Snapshots");
   const card = page.getByRole("region", { name: "Snapshots" });
   const dialog = page.getByRole("dialog");
   await expect(card).toContainText("There are no snapshots");
@@ -293,6 +311,7 @@ test("a storage without snapshots says so", async ({ page }) => {
   await command("answer 0 /lxc/102/snapshot []");
   await add(page, 0, "node-a");
   await openGuest(page);
+  await tab(page, "Snapshots");
   const card = page.getByRole("region", { name: "Snapshots" });
   await expect(card).toContainText("does not support snapshots");
   await expect(card.getByRole("button", { name: "New snapshot" })).toHaveCount(0);

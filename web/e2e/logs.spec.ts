@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { add, command, overflow, setUp, useServer } from "./support.ts";
+import { add, command, overflow, setUp, tab, useServer } from "./support.ts";
 
 useServer();
 
@@ -46,6 +46,7 @@ test("the page of a guest leads to its tasks", async ({ page }) => {
   await add(page, 0, "node-a");
   await page.getByRole("link", { name: /^VMs and containers/ }).first().click();
   await page.getByRole("link", { name: "guest-102" }).click();
+  await tab(page, "Tasks");
   const card = page.getByRole("region", { name: "Latest tasks" });
   await expect(card).toContainText("Start container 102");
   await card.getByRole("link", { name: "All tasks" }).click();

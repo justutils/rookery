@@ -18,7 +18,7 @@ Rookery never overwrites a guest: an ID that is in use is refused.
 
 ## Disks and networks
 
-The **Configuration** of a guest lists its disks and network cards.
+The **Configuration** tab of a guest lists its disks and network cards.
 
 - A disk can only grow. Proxmox cannot shrink one. In a VM, grow the partition from its own system too.
 - A new disk of a container is included in the backups only if you choose it, as in Proxmox. A new disk of a VM is included unless you exclude it.
@@ -29,7 +29,7 @@ Removing a disk, and adding or removing a card, stay in Proxmox.
 
 ## Delete one
 
-The guest must be stopped, and you type its name. Its disks and snapshots go with it. Backups stay. The option to remove it from the backup jobs and from replication starts off.
+Open the **Options** tab of the guest. It must be stopped, and you type its name. Its disks and snapshots go with it. Backups stay. The option to remove it from the backup jobs and from replication starts off.
 
 If another guest took the same ID while the dialog was open, Rookery refuses.
 
@@ -57,6 +57,6 @@ If you sign the certificates of your own services, your guests must trust your a
 
 1. In **Settings**, paste its **public** certificate. Rookery shows its name, expiry and fingerprint, and refuses a private key.
 2. When you create a container, tick the option to trust it.
-3. Open the page of the container, copy the command and paste it in the console.
+3. Open the **Configuration** tab of the container, copy the command and paste it in the console.
 
 The API of Proxmox cannot write files in a container, so the last step is yours. The command is also on the page of every other container. Rookery knows it for Debian, Ubuntu, Devuan, Alpine, Fedora and CentOS. For other systems it shows the certificate.

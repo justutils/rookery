@@ -16,7 +16,7 @@ export function linksWidget(widget: Widget, store: Store): WidgetView {
       const { vmid, name } = guest.status;
       return h(
         "li",
-        {},
+        { class: "links-row" },
         h("a", { class: "guest", href: guestAddress(view.node.id, vmid) }, name),
         linkList({ node: view, guest }, guestKey(view.node.id, vmid)),
       );

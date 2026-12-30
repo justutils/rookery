@@ -1,11 +1,17 @@
-import { h } from "./dom.ts";
+import { type Child, h, icon } from "./dom.ts";
+import { ICONS, type IconName } from "./icons.ts";
 import { isKey, moment, t } from "./i18n.ts";
 import { openTaskLog } from "./task-log.ts";
 import type { NodeView, Task } from "./types.ts";
 
-const TONES: Record<Task["outcome"], string> = {
-  running: "state busy", ok: "state ok", warning: "state attention", failed: "state error",
+const MARKS: Record<Task["outcome"], [tone: string, icon: IconName]> = {
+  running: ["busy", "busy"], ok: ["ok", "done"], warning: ["attention", "problem"], failed: ["error", "problem"],
 };
+
+/** A line of a list of events: what it is, what happened and when. */
+export function eventRow(tone: string, mark: IconName, time: string, ...content: Child[]): HTMLElement {
+  return h("li", { class: "event" }, h("span", { class: `mark ${tone}` }, icon(ICONS[mark])), h("div", {}, ...content), h("span", { class: "hint when" }, time));
+}
 
 /** One task. `named` shows its server, and `open` a button for its text. */
 export function taskRow(task: Task, { node }: NodeView, { named = false, open = false }): HTMLElement {
@@ -14,14 +20,18 @@ export function taskRow(task: Task, { node }: NodeView, { named = false, open = 
   const kind = isKey(key) ? t(key) : task.kind;
   const title = task.target ? `${kind} ${task.target}` : kind;
   const failed = task.outcome === "failed" || task.outcome === "warning";
-  return h(
-    "li",
-    {},
-    h("div", { class: "feed-head" }, h("b", {}, title), h("span", { class: TONES[task.outcome] }, t(`outcome.${task.outcome}`))),
+  const [tone, mark] = MARKS[task.outcome];
+  return eventRow(
+    tone,
+    mark,
+    moment(task.started),
+    h("b", {}, title),
+    failed && h("p", { class: task.outcome === "failed" ? "warning" : "hint" }, task.message),
     h(
       "p",
       { class: "hint facts" },
-      h("span", {}, moment(task.started)),
+      // The icon is enough for the eyes when it went well.
+      h("span", { class: task.outcome === "ok" ? "spoken" : tone }, t(`outcome.${task.outcome}`)),
       named && h("span", {}, node.name),
       h("span", {}, task.user),
       open &&
@@ -31,6 +41,5 @@ export function taskRow(task: Task, { node }: NodeView, { named = false, open = 
           t("logs.text"),
         ),
     ),
-    failed && h("p", { class: task.outcome === "failed" ? "warning" : "hint" }, task.message),
   );
 }

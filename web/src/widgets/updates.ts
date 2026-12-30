@@ -4,10 +4,11 @@ import type { Store } from "../store.ts";
 import type { UpdateSummary, Widget } from "../types.ts";
 import { checkIsOld } from "../updates.ts";
 import { groups } from "./groups.ts";
+import { seeAll } from "./guests.ts";
 import type { WidgetView } from "./scope.ts";
 
 export function updatesWidget(widget: Widget, store: Store): WidgetView {
-  return groups(widget, store, (view) => {
+  const view = groups(widget, store, (view) => {
     const found = store.updates.find((updates) => updates.node_id === view.node.id);
     if (!found) return { at: undefined, content: [h("p", { class: "hint" }, t("metric.none"))] };
     const count = found.count > 0
@@ -15,6 +16,7 @@ export function updatesWidget(widget: Widget, store: Store): WidgetView {
       : h("span", {}, t("updates.none"));
     return { at: found.read_at, content: [h("p", {}, count), ...updateFacts(found)] };
   }, true);
+  return { ...view, head: seeAll("#/updates") };
 }
 
 /** The last check and the waiting kernel, in words. */

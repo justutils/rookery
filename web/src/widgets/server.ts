@@ -9,15 +9,10 @@ import type { Sample } from "../series.ts";
 import { describe } from "../status.ts";
 import type { Store } from "../store.ts";
 import type { NodeView, Part, Readings, Widget } from "../types.ts";
+import { type Disk, disksOf } from "../summary.ts";
 import { openDetails } from "./details.ts";
-import { type Figure, figuresDrawer, linesOf, region, share } from "./figures.ts";
+import { type Figure, figuresDrawer, linesOf, region } from "./figures.ts";
 import { isOld, isOn, nodesOf, type WidgetView } from "./scope.ts";
-
-/** From this width on there is room for the rings, the chart and the disks side by side. */
-const WIDE = 720;
-/** A scroll bar that comes and goes must not change the drawing back and forth. */
-const MARGIN = 30;
-const ALMOST_FULL = 0.9;
 
 interface Host {
   /** The state. It goes beside the title of the widget, or of the node. */
@@ -70,7 +65,7 @@ function createHost(first: NodeView, widget: Widget, store: Store): Host {
   const head = place("host-head");
   const notes = place("host-notes");
   const figures = place("figures");
-  const disks = place("disks");
+  const disks = place("disks tile");
   const facts = place("host-facts");
   const main = h("div", { class: "host-main" }, figures, disks);
   const foot = h("div", { class: "host-foot" }, facts);
@@ -81,7 +76,6 @@ function createHost(first: NodeView, widget: Widget, store: Store): Host {
   let view = first;
   let history: Sample[] = [];
   let problem: string | null = null;
-  let wide = false;
   let startedAt: number | null = null;
 
   const charted = (["cpu", "memory", "network"] as const).some(shows);
@@ -117,14 +111,6 @@ function createHost(first: NodeView, widget: Widget, store: Store): Host {
       draw();
     });
   });
-  const observer = new ResizeObserver(([entry]) => {
-    const { width } = entry!.contentRect;
-    const now = wide ? width >= WIDE - MARGIN : width >= WIDE;
-    if (now === wide) return;
-    wide = now;
-    draw();
-  });
-  observer.observe(body);
   const timer = setInterval(() => {
     const uptime = head.querySelector(".uptime");
     if (uptime && startedAt !== null) uptime.textContent = uptimeText(startedAt);
@@ -135,17 +121,14 @@ function createHost(first: NodeView, widget: Widget, store: Store): Host {
     const readings = store.readings.get(id);
     const on = isOn(view);
     const { tone, detail } = describe(view.view);
-    const rings = widget.style === "rings" || (widget.style === "auto" && wide);
+    const rings = widget.style === "rings";
     body.className = `host ${rings ? "rings" : "lines"}${on ? "" : " off"}`;
     disks.hidden = !shows("disks");
 
     const message = "message" in view.view ? (view.view.message ?? "") : "";
     // The state is beside the title already.
-    const stale = on || !readings ? null : t("widget.values_of", { moment: moment(readings.at) });
-    show.notes([detail, message, stale, tone], () => [
-      detail && h("p", { class: `detail ${tone}` }, t(detail, { message })),
-      stale && h("p", { class: "hint" }, stale),
-    ]);
+    show.notes([detail, message, tone], () => [detail && h("p", { class: `detail ${tone}` }, t(detail, { message }))]);
+    drawHead();
     const lines = linesOf(history, readings);
     drawFigures({ id, name: view.node.name, on, rings, shows, readings, lines, problem: on ? problem : null });
     if (shows("disks")) {
@@ -175,8 +158,26 @@ function createHost(first: NodeView, widget: Widget, store: Store): Host {
         : h("span", {}, t("updates.none"))),
       shows("version") && view.pve_version !== null && h("span", {}, t("nodes.version", { version: view.pve_version })),
       h("a", { href: link, target: "_blank", rel: "noreferrer" }, t("nodes.open")),
-      charted && h("span", {}, t(`range.${widget.range}`)),
     ]);
+  };
+
+  const drawHead = () => {
+    const { label, tone } = describe(view.view);
+    const on = isOn(view);
+    const at = store.readings.get(id)?.at;
+    // The last values say more than the last contact.
+    const old = on ? null : at !== undefined ? t("widget.values_of", { moment: moment(at) }) : view.last_seen === null ? null : t("nodes.last_seen", { moment: moment(view.last_seen) });
+    show.head([view.node, view.view, old, startedAt], () => {
+      const certificate = certificateButton(view);
+      return [
+        h("i", { class: `status ${tone}`, "aria-hidden": "true" }),
+        h("span", { class: `state plain ${tone}` }, t(label)),
+        on && startedAt !== null && h("span", { class: "hint uptime" }, uptimeText(startedAt)),
+        old !== null && h("span", { class: "hint" }, old),
+        certificate && h("div", { class: "actions" }, certificate),
+        on && charted && h("span", { class: "hint range" }, t(`range.${widget.range}`)),
+      ];
+    });
   };
 
   let wasOn = isOn(first);
@@ -190,18 +191,6 @@ function createHost(first: NodeView, widget: Widget, store: Store): Host {
       else if (startedAt === null || Math.abs(Date.now() / 1000 - view.uptime - startedAt) > 60) {
         startedAt = Date.now() / 1000 - view.uptime;
       }
-      const { label, tone } = describe(view.view);
-      const seen = isOn(view) || view.last_seen === null ? null : moment(view.last_seen);
-      show.head([view.node, view.view, seen, startedAt], () => {
-        const certificate = certificateButton(view);
-        return [
-          h("span", { class: `state ${tone}` }, t(label)),
-          isOn(view)
-            ? startedAt !== null && h("span", { class: "hint uptime" }, uptimeText(startedAt))
-            : seen !== null && h("span", { class: "hint" }, t("nodes.last_seen", { moment: seen })),
-          certificate && h("div", { class: "actions" }, certificate),
-        ];
-      });
       // A node that comes back has a history again.
       if (isOn(view) && !wasOn) repeat.now();
       wasOn = isOn(view);
@@ -210,7 +199,6 @@ function createHost(first: NodeView, widget: Widget, store: Store): Host {
     close: () => {
       details?.();
       repeat.close();
-      observer.disconnect();
       clearInterval(timer);
     },
   };
@@ -220,12 +208,9 @@ function diskList(view: NodeView, readings: Readings | undefined, old: string | 
   const title = h("h4", {}, t("server.disks"));
   if (!readings) return [title, h("p", { class: "hint" }, t("metric.none"))];
   const storages = readings.slow?.storages;
-  // The storage that is on the disk of the system has its same size.
-  const own = !storages?.some((storage) => storage.total === readings.root_total);
   return [
     title,
-    own && bar(t("disk.system"), readings.root_used, readings.root_total),
-    ...(storages ?? []).map((storage) => bar(storage.name, storage.used, storage.total)),
+    ...disksOf(readings).map(bar),
     !storages && h("p", { class: "hint" }, t("server.no_storages")),
     old !== null && h("p", { class: "hint" }, t("widget.values_of", { moment: old })),
     // Without the privilege Proxmox gives an empty list, not an error.
@@ -233,22 +218,15 @@ function diskList(view: NodeView, readings: Readings | undefined, old: string | 
   ];
 }
 
-function bar(name: string, used: number, total: number): HTMLElement {
-  const part = share(used, total);
-  const full = part >= ALMOST_FULL;
+function bar({ name, used, total, share, full }: Disk): HTMLElement {
   const fill = h("div", { class: "fill" });
-  fill.style.setProperty("width", `${part * 100}%`);
+  fill.style.setProperty("width", `${share * 100}%`);
+  const sizes = t("disk.used", { used: bytes(used), total: bytes(total) });
   return h(
     "div",
-    { class: full ? "disk full" : "disk" },
-    h("span", { class: "disk-name" }, name),
+    { class: full ? "disk full" : "disk", title: sizes },
+    h("span", { class: "disk-name" }, name ?? t("disk.system")),
+    h("span", { class: "hint" }, full && h("b", { class: "warning" }, t("disk.almost_full")), h("span", { class: "sizes" }, sizes), h("b", {}, percent(share))),
     h("div", { class: "meter", "aria-hidden": "true" }, fill),
-    h("b", {}, percent(part)),
-    h(
-      "span",
-      { class: "hint" },
-      t("disk.used", { used: bytes(used), total: bytes(total) }),
-      full && h("b", { class: "warning" }, ` ${t("disk.almost_full")}`),
-    ),
   );
 }

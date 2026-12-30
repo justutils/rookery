@@ -1,13 +1,18 @@
-import { choice, field, h } from "./dom.ts";
+import { choice, field, h, icon } from "./dom.ts";
 import { restoreFocus } from "./form.ts";
-import { creations, guestActions, guestAddress, guestKey } from "./guest-actions.ts";
-import { addressNote, describeGuest, type Filter, filterOf, matches, type Row, sorted, STATES, textOf } from "./guest-state.ts";
-import { counted, t } from "./i18n.ts";
+import { creations, guestKey } from "./guest-actions.ts";
+import { guestRow } from "./guest-row.ts";
+import { addressNote, type Filter, filterOf, grouped, matches, type Row, sorted, STATES, textOf } from "./guest-state.ts";
+import { ICONS } from "./icons.ts";
+import { counted, type Key, t } from "./i18n.ts";
 import { linkList } from "./links-card.ts";
 import { privilegeHint } from "./privilege.ts";
 import type { Page } from "./shell.ts";
+import { describe } from "./status.ts";
 import type { Store } from "./store.ts";
 import type { GuestState, GuestView, Network } from "./types.ts";
+import { groupHead } from "./widgets/groups.ts";
+import { isOn } from "./widgets/scope.ts";
 
 /** Copies a text, and says it in `said`. */
 export function copier(said: HTMLElement): (text: string) => Promise<void> {
@@ -42,21 +47,36 @@ export function guestsPage(store: Store, query: string): Page {
   const notice = h("p", { class: "notice", role: "status", hidden: news === "" }, news);
   news = "";
   const making = h("div", { class: "notes" });
-  const list = h("ul", { class: "guest-list" });
+  const list = h("div", { class: "guest-list" });
   const count = h("p", { class: "hint" });
   const clear = h("button", { onclick: () => void change(filterOf("")) }, t("guests.clear"));
   const none = h("div", { class: "empty", hidden: true }, h("p", {}, t("guests.no_match")), clear);
-  const filters = h("div", { class: "filters", role: "search", "aria-label": t("guests.filter") });
-  const search = h("input", { type: "search", autocomplete: "off", spellcheck: "false" });
+  const search = h("input", { type: "search", autocomplete: "off", spellcheck: "false", placeholder: t("guests.search_hint"), "aria-label": t("guests.search") });
   search.addEventListener("input", () => void change({ ...filter, text: search.value }));
-  const searchField = field(t("guests.search"), search, undefined);
-  search.placeholder = t("guests.search_hint");
+  const run = ([on, label]: [boolean | null, Key]) => {
+    const input = h("input", { type: "radio", name: "guests-on", onchange: () => void change({ ...filter, on }) });
+    return { on, input, element: h("label", {}, input, h("span", {}, t(label))) };
+  };
+  const runs = ([[null, "guests.all"], [true, "guests.on"], [false, "guests.off"]] as [boolean | null, Key][]).map(run);
+  const panel = h("div", { class: "filters", id: "guest-filters", hidden: true });
+  const opener = h("button", { "aria-expanded": "false", "aria-controls": "guest-filters", onclick: () => openPanel(!!panel.hidden) }, icon(ICONS.settings), t("guests.filters"));
+  const openPanel = (open: boolean) => {
+    panel.hidden = !open;
+    opener.setAttribute("aria-expanded", String(open));
+  };
   const element = h(
     "main",
     {},
-    h("div", { class: "title" }, h("h1", {}, t("kind.guests")), count, h("a", { class: "page-link", href: "#/new" }, t("create.open"))),
+    h("div", { class: "title" }, h("h1", {}, t("kind.guests")), count, h("a", { class: "button primary", href: "#/new" }, icon(ICONS.add), t("create.open"))),
     notice,
-    filters,
+    h(
+      "div",
+      { class: "find", role: "search", "aria-label": t("guests.filter") },
+      h("label", { class: "search" }, icon(ICONS.search), search),
+      h("fieldset", { class: "segments" }, h("legend", { class: "spoken" }, t("guests.state")), ...runs.map(({ element }) => element)),
+      opener,
+      panel,
+    ),
     hints,
     said,
     making,
@@ -75,11 +95,12 @@ export function guestsPage(store: Store, query: string): Page {
 
   let drawn = "";
   const drawFilters = (rows: Row[]) => {
+    for (const { on, input } of runs) input.checked = on === filter.on;
     const tags = [...new Set(rows.flatMap(({ guest }) => guest.status.tags))].sort();
     // A filter for something that is gone must still be seen, to be taken away.
     if (filter.tag !== null && !tags.includes(filter.tag)) tags.push(filter.tag);
     const nodes = (store.nodes ?? []).map(({ node }): [string, string] => [String(node.id), node.name]);
-    const now = JSON.stringify([nodes, tags, { ...filter, text: "" }]);
+    const now = JSON.stringify([nodes, tags, { ...filter, text: "", on: null }]);
     if (now === drawn) return;
     drawn = now;
     const all: [string, string] = ["", t("guests.all")];
@@ -91,24 +112,47 @@ export function guestsPage(store: Store, query: string): Page {
       });
       return field(label, control);
     };
-    const parts = [
-      searchField,
+    const focused = document.activeElement?.getAttribute("data-focus");
+    panel.replaceChildren(
       select("node", t("widget.scope"), nodes),
       select("kind", t("guests.kind"), [["vm", t("power.vm")], ["container", t("power.container")]]),
       select("state", t("guests.state"), STATES.map((state) => [state, t(stateName(state))])),
       ...(tags.length > 0 ? [select("tag", t("guests.tag"), tags.map((tag) => [tag, tag]))] : []),
-    ];
-    const focused = document.activeElement?.getAttribute("data-focus");
-    // The search keeps its cursor because it is never taken out.
-    for (const old of [...filters.children].slice(1)) old.remove();
-    if (!searchField.isConnected) filters.append(searchField);
-    filters.append(...parts.slice(1));
-    if (focused) restoreFocus(focused, filters);
+    );
+    if (focused) restoreFocus(focused, panel);
   };
 
   const rows = new Map<string, { element: HTMLElement; content: string }>();
+  const parts = new Map<number, { element: HTMLElement; list: HTMLElement; head: string }>();
   let hinted = "";
   let made = "";
+  const drawRow = (row: Row): HTMLElement => {
+    const key = `${row.node.node.id}/${row.guest.status.vmid}`;
+    const fresh = listedRow(row, store, copy);
+    const content = fresh.outerHTML;
+    const old = rows.get(key);
+    if (old?.content === content) return old.element;
+    if (old?.element.querySelector("details[open]")) fresh.querySelector("details")?.setAttribute("open", "");
+    rows.set(key, { element: fresh, content });
+    return fresh;
+  };
+  /** The rows of one server below its name. */
+  const drawPart = (own: Row[]): HTMLElement => {
+    const { node } = own[0]!;
+    let part = parts.get(node.node.id);
+    if (!part) {
+      const list = h("ul", { class: "guests" });
+      parts.set(node.node.id, (part = { element: h("section", {}, list), list, head: "" }));
+    }
+    const head = groupHead(node, isOn(node) ? null : t(describe(node.view).label), "h2");
+    if (head.outerHTML !== part.head) {
+      part.head = head.outerHTML;
+      part.element.setAttribute("aria-label", node.node.name);
+      part.element.replaceChildren(head, part.list);
+    }
+    put(part.list, own.map(drawRow));
+    return part.element;
+  };
   const show = () => {
     if (store.nodes === null) return;
     const all = sorted(rowsOf(store));
@@ -118,23 +162,10 @@ export function guestsPage(store: Store, query: string): Page {
       shown.length === all.length ? counted("guest", all.length) : t("guests.some", { some: shown.length, all: all.length });
     none.hidden = shown.length > 0 || all.length === 0;
     const focused = document.activeElement?.getAttribute("data-focus");
-    const keys = new Set<string>();
-    const elements = shown.map((row) => {
-      const key = `${row.node.node.id}/${row.guest.status.vmid}`;
-      keys.add(key);
-      const fresh = guestRow(row, store, copy);
-      const content = fresh.outerHTML;
-      const old = rows.get(key);
-      if (old?.content === content) return old.element;
-      if (old?.element.querySelector("details[open]")) fresh.querySelector("details")?.setAttribute("open", "");
-      rows.set(key, { element: fresh, content });
-      return fresh;
-    });
+    put(list, grouped(shown).map(drawPart));
+    const keys = new Set(shown.map(({ node, guest }) => `${node.node.id}/${guest.status.vmid}`));
     for (const key of rows.keys()) if (!keys.has(key)) rows.delete(key);
-    if (elements.length !== list.children.length || elements.some((one, i) => list.children[i] !== one)) {
-      list.replaceChildren(...elements);
-      if (focused) restoreFocus(focused, list);
-    }
+    if (focused) restoreFocus(focused, list);
     const unfinished = creations(store);
     const present = unfinished.map((one) => one.outerHTML).join("");
     if (present !== made) making.replaceChildren(...unfinished);
@@ -152,8 +183,15 @@ export function guestsPage(store: Store, query: string): Page {
   };
   const copy = copier(said);
   search.value = filter.text;
+  openPanel([filter.node, filter.kind, filter.state, filter.tag].some((one) => one !== null));
   show();
   return { element, close: store.onChange(show) };
+}
+
+/** Changes the children only when they are other ones, so what is open or has the focus stays. */
+function put(parent: HTMLElement, wanted: HTMLElement[]): void {
+  if (wanted.length === parent.children.length && wanted.every((one, i) => parent.children[i] === one)) return;
+  parent.replaceChildren(...wanted);
 }
 
 function stateName(state: GuestState) {
@@ -162,36 +200,15 @@ function stateName(state: GuestState) {
   return state === "stopped_by_user" ? "state.stopped_by_user" : (`guests.${state}` as const);
 }
 
-function guestRow({ node, guest }: Row, store: Store, copy: (text: string) => void): HTMLElement {
-  const { status } = guest;
-  const { label, tone } = describeGuest(guest);
-  const key = guestKey(node.node.id, status.vmid);
-  return h(
-    "li",
-    {
-      class: guest.state === "unknown" ? "card off" : `card ${tone === "error" ? "error" : ""}`.trim(),
-      "aria-label": status.name,
-      "data-focus": `${key}-card`,
-      tabindex: -1,
-    },
-    h(
-      "div",
-      { class: "guest-name" },
-      h("h2", {}, h("a", { href: guestAddress(node.node.id, status.vmid) }, status.name)),
-      h(
-        "p",
-        { class: "facts" },
-        h("span", { class: "mono" }, String(status.vmid)),
-        h("span", {}, t(`power.${status.kind}`)),
-        h("span", {}, node.node.name),
-      ),
-      status.tags.length > 0 && h("ul", { class: "tags", "aria-label": t("guests.tags") }, ...status.tags.map((tag) => h("li", {}, tag))),
-    ),
-    h("span", { class: `state ${tone}` }, t(label)),
-    networkList(guest, key, copy),
-    guest.links.length > 0 && linkList({ node, guest }, key),
-    guestActions({ node, guest }, store, { compact: true }),
-  );
+function listedRow(row: Row, store: Store, copy: (text: string) => void): HTMLElement {
+  const { node, guest } = row;
+  const { tags } = guest.status;
+  const key = guestKey(node.node.id, guest.status.vmid);
+  return guestRow(row, store, {
+    network: networkList(guest, key, copy),
+    tags: tags.length > 0 ? h("ul", { class: "tags", "aria-label": t("guests.tags") }, ...tags.map((tag) => h("li", {}, tag))) : null,
+    below: guest.links.length > 0 ? linkList(row, key) : null,
+  });
 }
 
 export function networkList(guest: GuestView, key: string, copy: (text: string) => void): HTMLElement {
@@ -215,17 +232,16 @@ function networkLine(guest: GuestView, card: Network, key: string, copy: (text: 
       h("span", { class: "mono" }, text),
       h(
         "button",
-        { class: "copy", "data-focus": `${key}-copy-${text}`, "aria-label": t("guests.copy_of", { text }), onclick: () => copy(text) },
-        t("guests.copy"),
+        { class: "copy", "data-focus": `${key}-copy-${text}`, "aria-label": t("guests.copy_of", { text }), title: t("guests.copy"), onclick: () => copy(text) },
+        icon(ICONS.copy),
       ),
     );
   return h(
     "div",
     { class: "network" },
-    h("span", { class: "hint" }, card.name),
-    card.mac && value(card.mac),
     ...card.addresses.map((address) =>
       h("span", { class: "address" }, value(address.ip), h("span", { class: "hint" }, addressNote(guest, address))),
     ),
+    h("span", { class: "address hint" }, card.mac && value(card.mac), h("span", {}, card.name)),
   );
 }

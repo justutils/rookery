@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createInterface, type Interface } from "node:readline";
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 export interface Info {
   url: string;
@@ -42,7 +42,7 @@ export async function setUp(page: Page): Promise<void> {
   await page.getByLabel("Repeat the password").fill(PASSWORD);
   await page.getByRole("button", { name: "Set password" }).click();
   await expect(page.getByRole("heading", { name: "No nodes yet" })).toBeVisible();
-  await page.getByRole("link", { name: "Nodes" }).click();
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
 }
 
 interface Options {
@@ -77,6 +77,15 @@ export async function add(page: Page, index: number, name: string, options: Opti
 }
 
 export const card = (page: Page, name: string) => page.getByRole("article", { name, exact: true });
+
+/** An action behind the "..." of a card, a row or a page. */
+export async function choose(page: Page, place: Page | Locator, name: string): Promise<void> {
+  await place.getByRole("button", { name: /^Actions of / }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
+
+/** Opens a part of the page of a guest. */
+export const tab = (page: Page, name: string) => page.getByRole("tab", { name, exact: true }).click();
 
 /** Pixels that make the page scroll sideways. */
 export const overflow = (page: Page) =>

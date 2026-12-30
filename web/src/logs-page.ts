@@ -4,7 +4,7 @@ import { language, moment, t } from "./i18n.ts";
 import { privilegeHint } from "./privilege.ts";
 import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
-import { taskRow } from "./task-row.ts";
+import { eventRow, taskRow } from "./task-row.ts";
 import { type Level, LEVELS, type LogEntry, type NodeView, type Task } from "./types.ts";
 import { isOn } from "./widgets/scope.ts";
 
@@ -22,7 +22,7 @@ export function logsPage(store: Store, query: string): Page {
   const asked = new URLSearchParams(query);
   const system = asked.get("tab") === "system";
   const notes = h("div", { class: "notes", role: "status" });
-  const list = h("ul", { class: "feed card", "aria-label": t(system ? "logs.system" : "logs.tasks") });
+  const list = h("ul", { class: "feed whole", "aria-label": t(system ? "logs.system" : "logs.tasks") });
   const more = h("button", { hidden: true, onclick: () => void read(true) }, t("logs.older"));
 
   const server = choice([], "");
@@ -184,17 +184,18 @@ function seconds(local: string): number {
 
 /** One message of the system. */
 export function logRow({ time, source, message, level }: LogEntry, named?: string): HTMLElement {
-  return h(
-    "li",
-    {},
+  const [tone, mark] = level === "error" ? (["error", "problem"] as const) : level === "warning" ? (["attention", "problem"] as const) : (["", "note"] as const);
+  return eventRow(
+    tone,
+    mark,
+    time === null ? "" : moment(time),
+    h("p", { class: "message" }, message),
     h(
       "p",
       { class: "hint facts" },
-      time !== null && h("span", {}, moment(time)),
+      level && h("span", { class: `level ${level}` }, t(`log.${level as Level}`)),
       named !== undefined && h("span", {}, named),
       source && h("span", {}, source),
-      level && h("span", { class: `level ${level}` }, t(`log.${level as Level}`)),
     ),
-    h("p", { class: "message" }, message),
   );
 }

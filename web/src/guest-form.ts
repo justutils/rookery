@@ -18,9 +18,9 @@ import { isOn } from "./widgets/scope.ts";
 export function configSection(store: Store, path: string): Section {
   const note = h("p", { class: "hint", role: "status" });
   const body = h("div", {});
-  const hardware = h("div", {});
+  const hardware = h("div", { class: "hardware-parts" });
   const drawHardware = drawer(hardware);
-  const element = h("section", { class: "card config", "aria-label": t("config.title") }, h("h2", {}, t("config.title")), note, body, hardware);
+  const element = h("section", { class: "config", "aria-label": t("config.title") }, note, h("div", { class: "halves" }, body, hardware));
   let editor: Editor | null = null;
   let read = "";
   let present: Row | null = null;

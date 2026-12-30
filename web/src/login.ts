@@ -11,5 +11,8 @@ export function loginPage(done: () => Promise<void>): HTMLElement {
     await call("POST", "/login", { password: password.value });
     await done();
   });
-  return h("main", { class: "door" }, h("h1", {}, t("login.title")), form);
+  return h("main", { class: "door" }, doorMark(), h("h1", {}, t("login.title")), form);
 }
+
+/** The mark above the pages that come before the others. */
+export const doorMark = () => h("div", { class: "brand" }, h("img", { src: "/rookery.svg", alt: "", width: 36, height: 36 }), h("span", {}, "Rookery"));

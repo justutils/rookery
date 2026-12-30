@@ -1,15 +1,17 @@
 import { checkbox, choice, field, h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
 import { t } from "./i18n.ts";
-import { type Kind, type Level, LEVELS, type NodeView, PARTS, type Range, type Style, STYLES, type Widget } from "./types.ts";
+import { type Kind, type Level, LEVELS, type NodeView, PARTS, type Range, type Style, type Widget } from "./types.ts";
 
 const KINDS: Kind[] = ["server", "guests", "links", "updates", "tasks", "log"];
+/** What was saved as "lines" is drawn as the first one. */
+const DRAWINGS: Exclude<Style, "lines">[] = ["auto", "rings"];
 const RANGES: Range[] = ["hour", "day", "week", "month", "year"];
 
 /** The size of a new widget, in columns and rows. */
 const SIZES: Record<Kind, [number, number]> = {
-  server: [6, 4],
-  guests: [4, 4], links: [4, 3], updates: [4, 3], tasks: [6, 4], log: [8, 4],
+  server: [12, 3],
+  guests: [6, 4], links: [4, 3], updates: [4, 3], tasks: [6, 4], log: [8, 4],
 };
 
 export function newWidget(kind: Kind, place: Partial<Widget> = {}): Widget {
@@ -30,7 +32,7 @@ export function widgetForm(old: Widget | null, nodes: NodeView[], done: (widget:
     // A widget of a removed server starts from all of them.
     const known = nodes.some(({ node }) => node.id === start.node);
     const scope = choice([["", t("widget.all")], ...servers], known ? String(start.node) : "");
-    const style = choice(STYLES.map((style) => [style, t(`style.${style}`)]), start.style);
+    const style = choice(DRAWINGS.map((style) => [style, t(`style.${style}`)]), start.style === "rings" ? "rings" : "auto");
     const switches = PARTS.map((part) => {
       const input = h("input", { type: "checkbox", role: "switch", checked: !start.hidden.includes(part) });
       return { part, input };
@@ -52,7 +54,7 @@ export function widgetForm(old: Widget | null, nodes: NodeView[], done: (widget:
       if (!old) [widget.w, widget.h] = SIZES[widget.kind];
       return widget;
     };
-    const styleField = field(t("widget.style"), style, t("widget.style_hint"));
+    const styleField = field(t("widget.style"), style);
     const parts = h(
       "fieldset",
       { class: "switches" },

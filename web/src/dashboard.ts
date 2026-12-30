@@ -3,36 +3,31 @@ import { h, icon } from "./dom.ts";
 import { openDialog } from "./form.ts";
 import { append, COLUMNS, inOrder, put, type Rect, remove, swap } from "./grid.ts";
 import { type Key, t } from "./i18n.ts";
+import { ICONS, type IconName } from "./icons.ts";
 import { nodesPage } from "./nodes.ts";
 import { MOST_WIDGETS } from "./server-widget.ts";
 import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
+import { summaryOf } from "./summary.ts";
 import type { Dashboard, NodeView, Widget } from "./types.ts";
 import { newWidget, widgetForm } from "./widget-form.ts";
+import { region } from "./widgets/figures.ts";
 import { createWidget, nodesOf, titleOf, type WidgetView } from "./widgets/index.ts";
 
 /** What the page shows until someone edits the dashboard: a widget for each server, then two lists. */
 function firstLayout(nodes: NodeView[]): Widget[] {
-  const [w, height] = nodes.length === 1 ? [12, 3] : [6, 4];
+  const [w, height] = nodes.length <= 2 ? [12, 3] : [6, 4];
+  const columns = 12 / w!;
   const servers = nodes.slice(0, MOST_WIDGETS - 2).map(({ node }, i) =>
-    newWidget("server", { id: `server-${node.id}`, node: node.id, x: (i % 2) * 6, y: Math.floor(i / 2) * height!, w: w!, h: height! }),
+    newWidget("server", { id: `server-${node.id}`, node: node.id, x: (i % columns) * w!, y: Math.floor(i / columns) * height!, w: w!, h: height! }),
   );
-  const y = Math.ceil(servers.length / 2) * height!;
+  const y = Math.ceil(servers.length / columns) * height!;
   return [
     ...servers,
     newWidget("guests", { id: "guests", x: 0, y, w: 6, h: 4 }),
     newWidget("tasks", { id: "tasks", x: 6, y, w: 6, h: 4 }),
   ];
 }
-
-const ICONS = {
-  move: "M12 3v18M3 12h18M12 3l-3 3m3-3 3 3m-3 15-3-3m3 3 3-3M3 12l3-3m-3 3 3 3m15-3-3-3m3 3-3 3",
-  resize: "M20 9v11H9M20 20 9.5 9.5",
-  settings: "M4 7h9m5 0h2M4 17h2m5 0h9M13 4.5v5M8.5 14.5v5",
-  remove: "M6 6l12 12M18 6 6 18",
-  up: "M12 19V5m0 0-6 6m6-6 6 6",
-  down: "M12 5v14m0 0 6-6m-6 6-6-6",
-};
 
 interface Frame {
   element: HTMLElement;
@@ -80,10 +75,13 @@ function grid(store: Store): Page {
   const failure = h("p", { class: "alert", role: "alert", hidden: true });
   const spoken = h("p", { class: "spoken", "aria-live": "assertive" });
   const tools = h("div", { class: "actions" });
+  const summary = h("ul", { class: "summary", "aria-label": t("summary.label") });
+  const title = h("div", { class: "title" }, h("h1", {}, t("dashboard.title")), tools);
   const element = h(
     "main",
     { class: "wide" },
-    h("div", { class: "title" }, h("h1", {}, t("dashboard.title")), tools),
+    title,
+    summary,
     hint, notice, failure, spoken, none, board,
   );
 
@@ -102,16 +100,16 @@ function grid(store: Store): Page {
   };
 
   const showTools = () => {
-    const button = (label: Key, onclick: () => void, tone: string | null = null) =>
-      h("button", { class: tone, onclick, "data-focus": label }, t(label));
+    const button = (label: Key, onclick: () => void, tone: string | null = null, name?: IconName) =>
+      h("button", { class: tone, onclick, "data-focus": label }, name && icon(ICONS[name]), t(label));
     tools.replaceChildren(
       ...(draft
         ? [
-            button("dashboard.add", addWidget),
+            button("dashboard.add", addWidget, null, "add"),
             button("dashboard.cancel", stopEditing),
             button("dashboard.save", () => save(draft!.from.revision), "primary"),
           ]
-        : [button("dashboard.edit", edit)]),
+        : [button("dashboard.edit", edit, null, "edit")]),
     );
   };
   const focusTool = (label: Key) => tools.querySelector<HTMLElement>(`[data-focus="${label}"]`)?.focus();
@@ -358,8 +356,13 @@ function grid(store: Store): Page {
     return { element, heading, beside, body, view: null, made: "" };
   };
 
+  const drawSummary = region(summary);
   const show = () => {
     if (!store.dashboard || !store.nodes) return;
+    const facts = summaryOf(store);
+    drawSummary(facts, () => facts.map(({ text, href, icon: name, tone }) => h("li", {}, h("a", { href, class: tone }, icon(ICONS[name]), text))));
+    summary.hidden = draft !== null;
+    title.classList.toggle("stuck", draft !== null);
     const widgets = inOrder(layout());
     for (const [id, { element, view }] of frames) {
       if (widgets.some((widget) => widget.id === id)) continue;

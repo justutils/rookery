@@ -1,5 +1,6 @@
-import { h } from "./dom.ts";
+import { h, icon } from "./dom.ts";
 import { restoreFocus } from "./form.ts";
+import { ICONS } from "./icons.ts";
 import { t } from "./i18n.ts";
 import { cardList } from "./node-card.ts";
 import { addNode } from "./node-form.ts";
@@ -8,8 +9,8 @@ import type { Store } from "./store.ts";
 
 /** The list where servers are added, edited and removed. */
 export function nodesPage(store: Store): Page {
-  const add = () => h("button", { class: "primary", "data-focus": "add", onclick: () => addNode(store) }, t("nodes.add"));
-  const list = cardList();
+  const add = () => h("button", { class: "primary", "data-focus": "add", onclick: () => addNode(store) }, icon(ICONS.add), t("nodes.add"));
+  const list = cardList(store);
   const none = h(
     "div",
     { class: "empty", hidden: true },

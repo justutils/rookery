@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 
-import { add, card, command, info, overflow, PASSWORD, setUp, useServer } from "./support.ts";
+import { add, card, choose, command, info, overflow, PASSWORD, setUp, useServer } from "./support.ts";
 
 useServer();
 
@@ -198,7 +198,7 @@ test("the form of a token fits a phone", async ({ page }) => {
 test("the prefix of a node changes after a warning, and its guests show their ID", async ({ page }) => {
   await setUp(page);
   await add(page, 0, "node-a");
-  await card(page, "node-a").getByRole("button", { name: "Edit" }).click();
+  await choose(page, card(page, "node-a"), "Edit");
   await dialog(page).getByText("Advanced").click();
   await expect(dialog(page).getByLabel("API prefix")).toHaveValue("1");
   await expect(dialog(page).getByText("stop working")).toBeHidden();

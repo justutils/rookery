@@ -7,6 +7,8 @@ import { guestPage } from "./guest-page.ts";
 import { guestsPage } from "./guests-page.ts";
 import { logsPage } from "./logs-page.ts";
 import { nodesPage } from "./nodes.ts";
+import { ICONS, type IconName } from "./icons.ts";
+import { menuButton } from "./menu.ts";
 import { settingsPage } from "./settings-page.ts";
 import type { Store } from "./store.ts";
 import { tokensPage } from "./tokens-page.ts";
@@ -30,20 +32,16 @@ const PAGES: Record<string, (store: Store, query: string) => Page> = {
   "#/settings": settingsPage,
 };
 
-/** The page of an address, and the link of the top bar that it belongs to. */
+/** The page of an address, and the link of the navigation that it belongs to. */
 function pageOf(address: string): { link: string; open: (store: Store, query: string) => Page } | null {
   const guest = /^#\/guests\/(\d+)\/(\d+)$/.exec(address);
-  if (guest) return { link: "#/guests", open: (store) => guestPage(store, Number(guest[1]), Number(guest[2])) };
+  if (guest) return { link: "#/guests", open: (store, query) => guestPage(store, Number(guest[1]), Number(guest[2]), query) };
   if (address === "#/new") return { link: "#/guests", open: createPage };
   if (address === "#/settings/tokens") return { link: "#/settings", open: tokensPage };
   return Object.hasOwn(PAGES, address) ? { link: address, open: PAGES[address]! } : null;
 }
 
-const LINES = "M5 6h14M5 12h14M5 18h9";
-const SLIDERS = "M4 7h9m5 0h2M4 17h2m5 0h9M13 4.5v5M6 14.5v5";
-const DOWNLOAD = "M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 20h14";
-
-/** The top bar, and below it the page that the address asks for. */
+/** The navigation, and beside it the page that the address asks for. */
 export function openShell(store: Store, logout: () => Promise<void>): { element: HTMLElement; close: () => void } {
   const offline = h("p", { class: "offline", role: "status", hidden: true }, t("app.offline"));
   const failure = h("p", { class: "alert banner", role: "alert", hidden: true });
@@ -57,37 +55,37 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
       failure.hidden = false;
     }
   };
-  const links = [
-    h("a", { href: "#/" }, t("nav.dashboard")),
-    h("a", { href: "#/nodes" }, t("nav.servers")),
-  ];
-  const alarms = h("span", { class: "alarms", hidden: true });
-  const guests = h("a", { href: "#/guests" }, t("kind.guests"), alarms);
-  links.push(guests);
-  const count = h("span", { class: "count", hidden: true });
-  const updates = h("a", { class: "updates", href: "#/updates" }, icon(DOWNLOAD), count);
-  const settings = h("a", { href: "#/settings", "aria-label": t("nav.settings"), title: t("nav.settings") }, icon(SLIDERS));
-  const logs = h("a", { href: "#/logs", "aria-label": t("nav.logs"), title: t("nav.logs") }, icon(LINES));
-  links.push(updates, logs, settings);
+  const link = (href: string, name: IconName, text: string, ...more: HTMLElement[]) =>
+    h("a", { href }, icon(ICONS[name]), h("span", {}, text), ...more);
+  const alarms = h("b", { class: "count bad", hidden: true });
+  const count = h("b", { class: "count", hidden: true });
+  const guests = link("#/guests", "container", t("kind.guests"), alarms);
+  const updates = link("#/updates", "updates", t("nav.updates"), count);
+  const main = [link("#/", "dashboard", t("nav.dashboard")), link("#/nodes", "node", t("nav.servers")), guests];
+  const others = [updates, link("#/logs", "logs", t("nav.logs")), link("#/settings", "settings", t("nav.settings"))];
+  const links = [...main, ...others];
+  // A phone has no room for these: they are in the menu of the last button.
+  const waiting = h("b", { class: "count", hidden: true });
+  const more = menuButton(t("app.more"), "nav-more", () => [
+    { label: updates.getAttribute("aria-label") ?? t("nav.updates"), icon: "updates", href: "#/updates" },
+    { label: t("nav.logs"), icon: "logs", href: "#/logs" },
+    { label: t("nav.settings"), icon: "settings", href: "#/settings" },
+    { label: t("app.logout"), icon: "logout", run: () => void tryLogout() },
+  ], icon(ICONS.more), h("span", {}, t("app.more")), waiting);
+  more.classList.add("nav-more");
   const outlet = h("div", { class: "outlet" });
   const element = h(
     "div",
-    {},
+    { class: "app" },
     h(
       "header",
-      { class: "bar" },
-      h(
-        "a",
-        { class: "brand", href: "#/" },
-        h("img", { src: "/rookery.svg", alt: "", width: 28, height: 28 }),
-        h("span", {}, "Rookery"),
-      ),
-      h("nav", { "aria-label": t("nav.label") }, ...links),
-      h("button", { class: "quiet", onclick: tryLogout }, t("app.logout")),
+      { class: "side" },
+      h("a", { class: "brand", href: "#/" }, h("img", { src: "/rookery.svg", alt: "", width: 30, height: 30 }), h("span", {}, "Rookery")),
+      h("nav", { "aria-label": t("nav.label") }, ...main, h("div", { class: "others" }, ...others)),
+      h("button", { class: "logout", onclick: tryLogout }, icon(ICONS.logout), h("span", {}, t("app.logout"))),
+      more,
     ),
-    offline,
-    failure,
-    outlet,
+    h("div", { class: "column" }, offline, failure, outlet),
   );
 
   let page: Page | undefined;
@@ -102,6 +100,7 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
       if (link.getAttribute("href") === current) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
+    more.classList.toggle("current", others.some((link) => link.getAttribute("href") === current));
   };
   const route = async () => {
     const [address = "", query = ""] = location.hash.split("?");
@@ -129,7 +128,8 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
     count.hidden = servers === 0;
     const label = servers === 0 ? t("nav.updates") : t("nav.updates_count", { count: counted("server", servers) });
     updates.setAttribute("aria-label", label);
-    updates.title = label;
+    waiting.textContent = count.textContent;
+    waiting.hidden = count.hidden;
   };
   const stop = store.onChange(refresh);
   refresh();

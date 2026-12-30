@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { addressNote, describeGuest, filterOf, matches, type Row, sorted, textOf } from "../src/guest-state.ts";
+import { addressNote, describeGuest, filterOf, grouped, matches, type Row, sorted, textOf } from "../src/guest-state.ts";
 import type { Address, GuestView, NodeView } from "../src/types.ts";
 
 const ALL = filterOf("");
@@ -29,17 +29,31 @@ test("text finds name, ID, MAC and address", () => {
 });
 
 test("filters add up", () => {
-  assert.ok(matches(row(), { node: 1, kind: "container", state: "running", tag: "web", text: "prox" }));
+  assert.ok(matches(row(), { node: 1, kind: "container", state: "running", on: true, tag: "web", text: "prox" }));
   for (const wrong of [{ node: 2 }, { kind: "vm" }, { state: "alarm" }, { tag: "db" }] as const) {
     assert.ok(!matches(row(), { ...ALL, ...wrong }), JSON.stringify(wrong));
   }
 });
 
+test("what is not running is everything else", () => {
+  assert.ok(matches(row(), { ...ALL, on: true }));
+  assert.ok(!matches(row(), { ...ALL, on: false }));
+  for (const state of ["stopped", "stopped_by_user", "alarm", "unknown"] as const) {
+    assert.ok(matches(row({ state }), { ...ALL, on: false }), state);
+    assert.ok(!matches(row({ state }), { ...ALL, on: true }), state);
+  }
+});
+
+test("rows are grouped by server, and one with an alarm comes first", () => {
+  const rows = sorted([row({}, { vmid: 1 }, 1), row({}, { vmid: 2 }, 2), row({ state: "alarm" }, { vmid: 9 }, 2)]);
+  assert.deepEqual(grouped(rows).map((group) => group.map(({ node, guest }) => [node.node.id, guest.status.vmid])), [[[2, 9], [2, 2]], [[1, 1]]]);
+});
+
 test("a filter goes in the address and comes back", () => {
-  const filter = { node: 3, kind: "vm", state: "stopped_by_user", tag: "a&b", text: "x y" } as const;
+  const filter = { node: 3, kind: "vm", state: "stopped_by_user", on: false, tag: "a&b", text: "x y" } as const;
   assert.deepEqual(filterOf(textOf(filter)), filter);
   assert.equal(textOf(ALL), "");
-  assert.deepEqual(filterOf("node=x&kind=dog&state=?"), ALL);
+  assert.deepEqual(filterOf("node=x&kind=dog&state=?&on=maybe"), ALL);
 });
 
 test("alarms come first, then servers and IDs", () => {

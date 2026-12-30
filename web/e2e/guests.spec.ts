@@ -37,7 +37,8 @@ test("the list shows MAC and IP and is filtered", async ({ page }) => {
   await expect(first).toContainText("02:00:00:00:01:02");
   await expect(first).toContainText("192.0.2.20");
   await expect(first).toContainText("fixed");
-  await expect(first).toContainText("node-a");
+  await expect(page.getByRole("region", { name: "node-a" }).getByRole("listitem", { name: "guest-102", exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Filters" }).click();
   await page.getByLabel("Node", { exact: true }).selectOption("node-b");
   await expect(row(page, "guest-102")).toHaveCount(1);
   await page.getByLabel("State", { exact: true }).selectOption("stopped");

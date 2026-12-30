@@ -1,20 +1,26 @@
 import { call, messageOf } from "./api.ts";
 import { deleteCard } from "./delete-dialog.ts";
-import { checkbox, h } from "./dom.ts";
+import { h, icon } from "./dom.ts";
 import { restoreFocus } from "./form.ts";
-import { guestActions, guestKey, jobOfAbsent, lastJob } from "./guest-actions.ts";
+import { guestAddress, guestKey, guestWork, jobOfAbsent, lastJob } from "./guest-actions.ts";
 import { configSection } from "./guest-form.ts";
+import { kindIcon, memoryShare, meter } from "./guest-row.ts";
 import { tasksSection } from "./guest-tasks.ts";
 import { describeGuest, type Row } from "./guest-state.ts";
 import { copier, networkList, sayOnList } from "./guests-page.ts";
 import { bytes, duration, language, percent, t } from "./i18n.ts";
+import { ICONS } from "./icons.ts";
+import { itemButton, menuButton } from "./menu.ts";
 import { privilegeHint } from "./privilege.ts";
 import { linksCard } from "./links-card.ts";
 import type { Page } from "./shell.ts";
 import { snapshotsSection } from "./snapshots.ts";
 import { apiId } from "./token-rules.ts";
 import type { Store } from "./store.ts";
+import { tabBar } from "./tabs.ts";
 import type { GuestView, Label, Mode } from "./types.ts";
+
+const TABS = ["overview", "config", "snapshots", "tasks", "options"] as const;
 
 interface Choices {
   mode: Mode;
@@ -22,13 +28,18 @@ interface Choices {
 }
 
 /** Everything about one VM or container. */
-export function guestPage(store: Store, node: number, vmid: number): Page {
+export function guestPage(store: Store, node: number, vmid: number, query = ""): Page {
   const path = `/nodes/${node}/guests/${vmid}`;
   const said = h("p", { class: "spoken", role: "status" });
   const copy = copier(said);
   const head = h("div", {});
-  const sections = h("div", { class: "sections" });
-  const element = h("main", {}, h("a", { class: "back", href: "#/guests" }, t("guest.back")), head, said, sections);
+  const gone = h("div", {});
+  const address = guestAddress(node, vmid);
+  const tabs = tabBar(t("guest.tabs"), TABS.map((name) => [name, t(`guest.tab_${name}`)]), new URLSearchParams(query).get("tab"), (name) => {
+    // Not a new step in the history: going back leaves the page.
+    history.replaceState(null, "", name === TABS[0] ? address : `${address}?tab=${name}`);
+  });
+  const element = h("main", {}, h("a", { class: "back", href: "#/guests" }, icon(ICONS.back), t("guest.back")), head, said, gone, tabs.element);
   const failure = h("p", { class: "alert", role: "alert", hidden: true });
 
   // Choices that are not saved yet. A second quick one builds on the first, and they are sent in order.
@@ -63,13 +74,6 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
   const snapshots = snapshotsSection(store, path);
   const config = configSection(store, path);
   const tasks = tasksSection(store, node, vmid);
-  const parts: [string, (row: Row) => HTMLElement | null][] = [
-    ["facts", (row) => factsCard(row, store)],
-    ["links", (row) => (row.guest.status.template ? null : linksCard(row, store, path))],
-    ["network", (row) => networkCard(row, copy)],
-    ["delete", (row) => deleteCard(row, store, path, `${guestKey(node, vmid)}-delete`)],
-    ["options", (row) => (row.guest.status.template ? null : optionsCard(wanted ?? row.guest, choose, failure))],
-  ];
   const draw = (name: string, fresh: HTMLElement | null): HTMLElement[] => {
     if (!fresh) return [];
     const content = fresh.outerHTML;
@@ -83,6 +87,9 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
     if (wanted.length === parent.children.length && wanted.every((one, i) => parent.children[i] === one)) return;
     parent.replaceChildren(...wanted);
   };
+  tabs.panels.config.append(config.element);
+  tabs.panels.snapshots.append(snapshots.element);
+  tabs.panels.tasks.append(tasks.element);
   let seen: string | null = null;
   /** What was over before this guest was seen: an old deletion was of another guest. */
   let before: number | undefined;
@@ -98,15 +105,18 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
         return;
       }
       // Until the first list comes, nobody knows.
-      const gone = store.nodes !== null && (!view || (guests !== undefined && guests.at !== null));
+      const lost = store.nodes !== null && (!view || (guests !== undefined && guests.at !== null));
       const job = jobOfAbsent(store, node, vmid);
       put(head, draw("head", job));
-      put(sections, gone && !job ? draw("gone", h("div", { class: "empty" }, h("p", {}, t("guest.gone")))) : []);
+      put(gone, lost && !job ? draw("gone", h("div", { class: "empty" }, h("p", {}, t("guest.gone")))) : []);
+      tabs.element.hidden = true;
       return;
     }
     const focused = document.activeElement?.getAttribute("data-focus");
     const row = { node: view, guest };
-    put(head, draw("head", heading(row)));
+    put(head, draw("head", heading(row, store)));
+    put(gone, []);
+    tabs.element.hidden = false;
     snapshots.show(row);
     config.show(row);
     tasks.show(row);
@@ -115,8 +125,17 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
       before = last?.outcome === "ok" ? last.id : undefined;
     }
     seen = guest.status.name;
-    const [facts, links, network, remove, ...others] = parts.map(([name, build]) => draw(name, build(row)));
-    put(sections, [...facts!, ...links!, ...(guest.status.template ? [] : [snapshots.element]), ...network!, ...others.flat(), config.element, tasks.element, ...remove!]);
+    const { template } = guest.status;
+    put(tabs.panels.overview, [
+      ...draw("facts", factsPart(row)),
+      ...draw("network", networkCard(row, copy)),
+      ...draw("links", template ? null : linksCard(row, store, path)),
+    ]);
+    tabs.show("snapshots", !template);
+    put(tabs.panels.options, [
+      ...draw("options", template ? null : optionsPart(wanted ?? row.guest, choose, failure)),
+      ...draw("delete", deleteCard(row, store, path, `${guestKey(node, vmid)}-delete`)),
+    ]);
     if (focused) restoreFocus(focused, element);
   };
   show();
@@ -126,43 +145,82 @@ export function guestPage(store: Store, node: number, vmid: number): Page {
   return { element, close: stop };
 }
 
-function heading({ guest }: Row): HTMLElement {
+/** The name, the state and the main buttons. */
+function heading(row: Row, store: Store): HTMLElement {
+  const { node, guest } = row;
+  const { status } = guest;
   const { label, tone } = describeGuest(guest);
+  const key = guestKey(node.node.id, status.vmid);
+  const { busy, power, console, notes } = guestWork(row, store);
+  // What is dangerous is one step further, unless it is all there is.
+  const [apart, near] = power.length > 1 ? [power.filter((item) => item.tone === "danger"), power.filter((item) => item.tone !== "danger")] : [[], power];
+  const reasons = [...new Set([...power, ...(console ? [console] : [])].map(({ refused }) => refused).filter((one) => !!one))];
   return h(
     "div",
-    { class: "title" },
-    h("h1", {}, guest.status.name),
-    h("span", { class: `state ${tone}` }, t(label)),
+    { class: "who", "data-focus": `${key}-card`, tabindex: -1 },
+    kindIcon(status, guest.state === "running" ? "on" : ""),
+    h(
+      "div",
+      { class: "who-name" },
+      h("h1", {}, status.name),
+      h(
+        "p",
+        { class: "facts" },
+        busy ?? h("span", { class: `state ${tone}` }, t(label)),
+        h("span", {}, String(status.vmid)),
+        h("span", {}, t(`power.${status.kind}`)),
+        h("span", {}, node.node.name),
+      ),
+    ),
+    h(
+      "div",
+      { class: "actions" },
+      console && itemButton({ ...console, tone: "primary" }),
+      ...near.map(itemButton),
+      apart.length > 0 && menuButton(t("app.actions_of", { name: status.name }), `${key}-more`, () => apart),
+    ),
+    h(
+      "div",
+      { class: "row-notes" },
+      ...reasons.map((reason) => h("p", { class: "hint" }, reason)),
+      privilegeHint(node, ["VM.PowerMgmt", "VM.Console", ...(guest.address_problem === "missing_privilege" ? ["VM.GuestAgent.Audit"] : [])]),
+      ...notes,
+    ),
   );
 }
 
-function factsCard(row: Row, store: Store): HTMLElement {
-  const { node, guest } = row;
+/** What it uses now as tiles, then what does not change. */
+function factsPart({ node, guest }: Row): HTMLElement {
   const { status } = guest;
   const cores = new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(status.cores);
-  const live = guest.state === "running";
+  const live = guest.state === "running" && !status.template;
+  const coresText = t(status.cores === 1 ? "metric.cores.one" : "metric.cores.other", { count: cores });
+  const tile = (name: string, value: string, hint: string, bar: HTMLElement | null = null) =>
+    h("div", { class: "tile" }, h("h3", {}, name), h("p", { class: "value" }, h("span", {}, value), " ", hint && h("span", { class: "hint" }, hint)), bar);
   const facts: [string, string | null][] = [
     [t("guest.id"), String(status.vmid)],
     [t("guest.api_id"), String(apiId(node.node, status.vmid) ?? t("guest.api_none"))],
     [t("guests.kind"), t(`power.${status.kind}`)],
     [t("widget.scope"), node.node.name],
-    [t("guest.uptime"), live ? duration(status.uptime) : null],
-    [t("server.cpu"), live ? t("guest.cpu_value", { value: percent(status.cpu), cores: t(status.cores === 1 ? "metric.cores.one" : "metric.cores.other", { count: cores }) }) : null],
-    [t("server.memory"), live ? t("disk.used", { used: bytes(status.memory_used), total: bytes(status.memory_total) }) : bytes(status.memory_total)],
+    [t("server.memory"), live ? null : bytes(status.memory_total)],
     [t("guest.lock"), status.lock],
     [t("guests.tags"), status.tags.join(", ") || null],
   ];
-  const key = guestKey(node.node.id, status.vmid);
   return h(
     "section",
-    { class: "card", "aria-label": t("guest.facts"), "data-focus": `${key}-card`, tabindex: -1 },
+    { class: "overview", "aria-label": t("guest.facts") },
+    live && h(
+      "div",
+      { class: "tiles" },
+      tile(t("server.cpu"), percent(status.cpu), t("guest.of_cores", { cores: coresText }), meter(status.cpu, 1)),
+      tile(t("server.memory"), percent(memoryShare(status)), t("disk.used", { used: bytes(status.memory_used), total: bytes(status.memory_total) }), meter(memoryShare(status), 2)),
+      tile(t("guest.uptime"), duration(status.uptime), ""),
+    ),
     h(
       "dl",
       { class: "values-list" },
       ...facts.filter(([, value]) => value !== null).map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value))),
     ),
-    guestActions(row, store, { compact: false }),
-    privilegeHint(node, ["VM.PowerMgmt", "VM.Console", ...(guest.address_problem === "missing_privilege" ? ["VM.GuestAgent.Audit"] : [])]),
   );
 }
 
@@ -175,35 +233,27 @@ function networkCard({ node, guest }: Row, copy: (text: string) => void): HTMLEl
   );
 }
 
-function optionsCard(guest: Choices, choose: (change: (now: Choices) => Choices) => void, failure: HTMLElement): HTMLElement {
-  const mode = (value: Mode) =>
-    checkbox(
-      t(`guest.mode_${value}`),
-      h("input", {
-        type: "radio", name: "guest-mode", value, checked: guest.mode === value, "data-focus": `options-${value}`,
-        onchange: () => choose((now) => ({ ...now, mode: value })),
-      }),
+function optionsPart(guest: Choices, choose: (change: (now: Choices) => Choices) => void, failure: HTMLElement): HTMLElement {
+  const option = (name: string, title: string, hint: string, checked: boolean, change: (on: boolean) => void) =>
+    h(
+      "label",
+      { class: "option" },
+      h("span", {}, title, h("small", {}, hint)),
+      h("input", { type: "checkbox", role: "switch", checked, "data-focus": `options-${name}`, onchange: (event) => change((event.target as HTMLInputElement).checked) }),
     );
   const label = (value: Label) =>
-    checkbox(
-      t(`guest.${value}`),
-      h("input", {
-        type: "checkbox", checked: guest.labels.includes(value), "data-focus": `options-${value}`,
-        onchange: (event) => {
-          const { checked } = event.target as HTMLInputElement;
-          choose(({ mode, labels }) => {
-            const others = labels.filter((one) => one !== value);
-            return { mode, labels: checked ? [...others, value] : others };
-          });
-        },
+    option(value, t(`guest.${value}`), t("guest.labels_hint"), guest.labels.includes(value), (on) =>
+      choose(({ mode, labels }) => {
+        const others = labels.filter((one) => one !== value);
+        return { mode, labels: on ? [...others, value] : others };
       }),
     );
   return h(
     "section",
-    { class: "card", "aria-label": t("guest.options") },
-    h("h2", {}, t("guest.options")),
-    h("fieldset", {}, h("legend", {}, t("guest.mode")), mode("always"), mode("on_demand"), h("p", { class: "hint" }, t("guest.mode_hint"))),
-    h("fieldset", {}, h("legend", {}, t("guest.labels")), label("dns"), label("dhcp"), h("p", { class: "hint" }, t("guest.labels_hint"))),
+    { class: "options", "aria-label": t("guest.options") },
+    option("mode", t("guest.alarm_off"), t("guest.mode_hint"), guest.mode === "always", (on) => choose((now) => ({ ...now, mode: on ? "always" : "on_demand" }))),
+    label("dns"),
+    label("dhcp"),
     failure,
   );
 }

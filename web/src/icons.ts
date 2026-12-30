@@ -1,0 +1,33 @@
+/** Line drawings on a grid of 24 by 24, for `icon()`. */
+export const ICONS = {
+  dashboard: "M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z",
+  node: "M4 5h16v6H4zM4 13h16v6H4zM7.5 8h.01M7.5 16h.01",
+  container: "m12 3 8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9",
+  vm: "M3 5h18v11H3zM9 20h6M12 16v4",
+  updates: "M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 20h14",
+  logs: "M5 6h14M5 12h14M5 18h9",
+  settings: "M4 7h9m5 0h2M4 17h2m5 0h9M13 4.5v5M6 14.5v5",
+  console: "m5 8 4 4-4 4M12 17h7",
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M20 20l-4-4",
+  done: "m5 12.5 4.5 4.5L19 7.5",
+  problem: "M12 4 2.8 19.5h18.4zM12 10v4M12 17h.01",
+  note: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 11v5M12 8h.01",
+  busy: "M12 4a8 8 0 1 1-8 8",
+  more: "M6 12h.01M12 12h.01M18 12h.01",
+  back: "m14 6-6 6 6 6",
+  add: "M12 5v14M5 12h14",
+  open: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
+  edit: "m4 20 1-4L16 5l3 3L8 19zM14 7l3 3",
+  remove: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
+  power: "M12 4v8M7 7a7 7 0 1 0 10 0",
+  copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+  reboot: "M19 12a7 7 0 1 1-2-5m3-3v4h-4",
+  logout: "M14 4h5v16h-5M4 12h10m-4-4 4 4-4 4",
+  disk: "M4 6h16v12H4zM8 15h.01",
+  move: "M12 3v18M3 12h18M12 3l-3 3m3-3 3 3m-3 15-3-3m3 3 3-3M3 12l3-3m-3 3 3 3m15-3-3-3m3 3-3 3",
+  resize: "M20 9v11H9M20 20 9.5 9.5",
+  up: "M12 19V5m0 0-6 6m6-6 6 6",
+  down: "M12 5v14m0 0 6-6m-6 6-6-6",
+} as const;
+
+export type IconName = keyof typeof ICONS;

@@ -64,7 +64,7 @@ test("guests that the token cannot see are not missing", async ({ page }) => {
   const guests = widget(page, "VMs and containers");
   await expect(guests.getByText('--privs "VM.Audit"')).toBeVisible();
   await expect(guests.getByText("No VMs or containers")).toHaveCount(0);
-  await page.getByRole("link", { name: "Nodes" }).click();
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
   await expect(page.getByText('--privs "Sys.PowerMgmt VM.Audit VM.')).toBeVisible();
 });
 
@@ -90,21 +90,18 @@ test("a node shows its values together and greys them when it stops", async ({ p
   await expect(charts(page, "node-b").first()).toBeVisible();
 });
 
-test("the width chooses the drawing, unless the options do", async ({ page }) => {
+test("a node is drawn as tiles, unless the options ask for rings", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 1100 });
   await openWith(page, 1, [
-    { ...A, w: 12 }, { ...A, w: 6 }, { ...A, w: 12, style: "lines", title: "wide" }, { ...A, w: 6, style: "rings", title: "narrow" },
+    { ...A, w: 12 }, { ...A, w: 6, style: "lines", title: "lines" }, { ...A, w: 12, style: "rings", title: "rings" },
   ]);
-  const same = page.getByRole("region", { name: "node-a", exact: true });
-  // Rings have one chart for CPU and RAM. Otherwise each of the three values has its own.
-  await expect(same.nth(0).getByRole("img")).toHaveCount(1);
-  await expect(same.nth(1).getByRole("img")).toHaveCount(3);
-  await expect(charts(page, "wide")).toHaveCount(3);
+  // Rings have one chart for CPU and RAM. As tiles each of the three values has its own.
+  await expect(charts(page, "node-a")).toHaveCount(3);
+  await expect(charts(page, "lines")).toHaveCount(3);
   // What is out of sight asks for nothing.
-  await page.getByRole("region", { name: "narrow" }).scrollIntoViewIfNeeded();
-  await expect(charts(page, "narrow")).toHaveCount(1);
+  await widget(page, "rings").scrollIntoViewIfNeeded();
+  await expect(charts(page, "rings")).toHaveCount(1);
   await page.setViewportSize({ width: 600, height: 1100 });
-  await expect(same.nth(0).getByRole("img")).toHaveCount(3);
   expect(await overflow(page)).toBe(0);
 });
 

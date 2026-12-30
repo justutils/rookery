@@ -356,7 +356,6 @@ export interface Log {
 export type Kind = "server" | "guests" | "links" | "updates" | "tasks" | "log";
 /** How a server is drawn. With `auto` the width decides. */
 export type Style = "auto" | "lines" | "rings";
-export const STYLES: Style[] = ["auto", "lines", "rings"];
 export type Part = "cpu" | "memory" | "network" | "disks" | "guests" | "updates" | "version";
 export const PARTS: Part[] = ["cpu", "memory", "network", "disks", "guests", "updates", "version"];
 export type Range = "hour" | "day" | "week" | "month" | "year";

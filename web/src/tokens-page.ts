@@ -7,6 +7,7 @@ import { repeatWhileSeen } from "./repeat.ts";
 import { settingsTabs } from "./settings-page.ts";
 import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
+import { eventRow } from "./task-row.ts";
 import { tokenDialog } from "./token-form.ts";
 import { leftOut, nameInApi } from "./token-rules.ts";
 import type { ApiAction, ApiGrant, ApiPrivilege, ApiToken } from "./types.ts";
@@ -28,7 +29,7 @@ export function tokensPage(store: Store): Page {
   const list = h("ul", { class: "items" });
   const none = h("p", { class: "hint", hidden: true }, t("token.none"));
   const port = h("p", { class: "hint", hidden: true });
-  const done = h("ul", { class: "feed card" });
+  const done = h("ul", { class: "feed whole" });
   const quiet = h("p", { class: "hint", hidden: true }, t("token.no_actions"));
   const all = h("button", { hidden: true, onclick: () => ((whole = true), showActions()) }, t("token.all_actions"));
   let answer: Answer | null = null;
@@ -187,19 +188,20 @@ function actionRow(action: ApiAction, store: Store): HTMLElement {
   const good = action.status === 200;
   const lost = action.status === 596;
   const outcome = good ? (action.upid === null ? "done" : "accepted") : lost ? "lost" : "refused";
-  const tone = good ? "state ok" : lost ? "state attention" : "state error";
-  return h(
-    "li",
-    {},
-    h("div", { class: "feed-head" }, h("b", {}, name + target), h("span", { class: tone }, t(`token.${outcome}`))),
+  const tone = good ? "ok" : lost ? "attention" : "error";
+  return eventRow(
+    tone,
+    good ? "done" : "problem",
+    moment(action.time),
+    h("b", {}, name + target),
+    !good && h("p", { class: "warning" }, action.message),
     h(
       "p",
       { class: "hint facts" },
-      h("span", {}, moment(action.time)),
+      h("span", { class: tone }, t(`token.${outcome}`)),
       h("span", {}, node),
       h("span", {}, action.token),
       action.options.length > 0 && h("span", {}, action.options.join(", ")),
     ),
-    !good && h("p", { class: "warning" }, action.message),
   );
 }

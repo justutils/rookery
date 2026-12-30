@@ -3,6 +3,7 @@ import { h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
 import type { Row } from "./guest-state.ts";
 import { type Key, t } from "./i18n.ts";
+import type { Item } from "./menu.ts";
 import { networkWarning } from "./power-dialog.ts";
 import { lacks } from "./privilege.ts";
 import type { Store } from "./store.ts";
@@ -27,17 +28,30 @@ export function lastJob(store: Store, node: number, vmid: number): Job | undefin
   return store.jobs.filter((job) => job.node_id === node && job.vmid === vmid).at(-1);
 }
 
-/** What can be done to a guest now, what is being done, and what went wrong. `compact` has only the main one, and without `power` nothing starts or stops it. */
-export function guestActions(row: Row, store: Store, { compact, power = true }: { compact: boolean; power?: boolean }): HTMLElement {
+export interface Work {
+  /** What is being done to it. */
+  busy: HTMLElement | null;
+  /** What starts and stops it. The first one is the main one. */
+  power: Item[];
+  console: Item | null;
+  /** What went wrong. */
+  notes: HTMLElement[];
+}
+
+/** What can be done to a guest now, what is being done, and what went wrong. */
+export function guestWork(row: Row, store: Store): Work {
   const { node, guest } = row;
   const id = guestKey(node.node.id, guest.status.vmid);
   const path = `/nodes/${node.node.id}/guests/${guest.status.vmid}`;
-  const refusal = h("p", { class: "alert", role: "alert", hidden: !refusals.has(id) }, refusals.get(id));
+  const refusal = h("p", { class: "alert", role: "alert", hidden: !refusals.has(id), "data-refusal": id }, refusals.get(id));
   const refuse = (message: string | null) => {
     if (message === null) refusals.delete(id);
     else refusals.set(id, message);
-    refusal.textContent = message;
-    refusal.hidden = message === null;
+    // The row can have been drawn again meanwhile.
+    for (const place of document.querySelectorAll<HTMLElement>(`[data-refusal="${id}"]`)) {
+      place.textContent = message;
+      place.hidden = message === null;
+    }
   };
 
   // A part that looks the same is not drawn again, so what it knew can be old.
@@ -46,71 +60,60 @@ export function guestActions(row: Row, store: Store, { compact, power = true }: 
     const guests = store.guests.get(node.node.id)?.guests;
     return { node: view, guest: guests?.find(({ status }) => status.vmid === guest.status.vmid) ?? guest };
   };
-  const start = async (button: HTMLButtonElement) => {
-    refuse(null);
+  const start = async () => {
     const row = present();
     if (!isOn(row.node) && store.settings.node_off === "ask") return confirmNode(row, path);
-    button.disabled = true;
     try {
       await call("POST", `${path}/start`, {});
     } catch (error) {
       refuse(messageOf(error));
-    } finally {
-      button.disabled = false;
     }
   };
-  const button = (action: GuestAction, label = t(`action.${action}`), disabled = false) => {
-    const element = h(
-      "button",
-      {
-        class: action === "start" ? "primary" : null,
-        "data-focus": `${id}-${action}`,
-        disabled,
-        onclick: () => {
-          refuse(null);
-          if (action === "start") void start(element);
-          else confirmAction(present(), action, path);
-        },
-      },
-      label,
-    );
-    return element;
-  };
+  const lacking = lacks(node, "VM.PowerMgmt") ? t("action.lacks", { names: "VM.PowerMgmt" }) : null;
+  const item = (action: GuestAction, refused = lacking, label = t(`action.${action}`)): Item => ({
+    label,
+    icon: action === "reboot" ? "reboot" : action === "stop" ? "problem" : "power",
+    focus: `${id}-${action}`,
+    refused,
+    ...(action === "stop" && { tone: "danger" }),
+    ...(action === "start" && { tone: "primary" }),
+    run: () => {
+      refuse(null);
+      if (action === "start") void start();
+      else confirmAction(present(), action, path);
+    },
+  });
 
-  const parts: (HTMLElement | null)[] = [];
+  const power: Item[] = [];
   const job = lastJob(store, node.node.id, guest.status.vmid);
-  const lacking = lacks(node, "VM.PowerMgmt");
-  if (job && job.step !== "done") {
-    parts.push(h("span", { class: "state busy", role: "status" }, stepText(job, node.node.name)));
-    if (power && job.action === "shutdown" && !compact) parts.push(button("stop", undefined, lacking));
-  } else if (power && !guest.status.template) {
+  const busy = job && job.step !== "done" ? h("span", { class: "state busy", role: "status" }, stepText(job, node.node.name)) : null;
+  if (busy) {
+    if (job!.action === "shutdown") power.push(item("stop"));
+  } else if (!guest.status.template) {
     const name = node.node.name;
     if (!isOn(node)) {
       const choice = store.settings.node_off;
       const refused = choice === "never" ? t("action.node_off", { node: name }) : node.node.mac ? null : t("action.no_mac", { node: name });
       const label = choice === "automatic" && refused === null ? t("action.start_with", { node: name }) : undefined;
-      parts.push(button("start", label, refused !== null || lacking), refused === null ? null : h("p", { class: "hint" }, refused));
+      power.push(item("start", refused ?? lacking, label));
     } else if (guest.status.running) {
-      const all: GuestAction[] = compact ? ["shutdown"] : ["shutdown", "reboot", "stop"];
-      parts.push(...all.map((action) => button(action, undefined, lacking)));
+      power.push(item("shutdown"), item("reboot"), item("stop"));
     } else {
-      parts.push(button("start", undefined, lacking));
+      power.push(item("start"));
     }
   }
-  const names = power && lacking ? ["VM.PowerMgmt"] : [];
-  if (isOn(node) && guest.status.running) {
-    const refused = lacks(node, "VM.Console");
-    if (refused) names.push("VM.Console");
-    const href = `/console.html?node=${node.node.id}&guest=${guest.status.vmid}`;
-    parts.push(
-      refused
-        ? h("span", { class: "page-link", role: "link", "aria-disabled": "true" }, t("console.open"))
-        : h("a", { class: "page-link", href, target: "_blank", "data-focus": `${id}-console` }, t("console.open")),
-    );
-  }
-  if (names.length > 0 && !guest.status.template) parts.push(h("p", { class: "hint" }, t("action.lacks", { names: names.join(", ") })));
-  if (job && job.step === "done" && job.outcome !== "ok") parts.push(outcome(job, id, refuse));
-  return h("div", { class: "guest-actions" }, ...parts, refusal);
+  const console: Item | null = isOn(node) && guest.status.running && !guest.status.template
+    ? {
+        label: t("console.open"),
+        icon: "console",
+        focus: `${id}-console`,
+        href: `/console.html?node=${node.node.id}&guest=${guest.status.vmid}`,
+        blank: true,
+        refused: lacks(node, "VM.Console") ? t("action.lacks", { names: "VM.Console" }) : null,
+      }
+    : null;
+  const bad = job && job.step === "done" && job.outcome !== "ok" ? [outcome(job, id, refuse)] : [];
+  return { busy, power, console, notes: [...bad, refusal] };
 }
 
 function stepText(job: Job, node: string): string {
