@@ -79,7 +79,8 @@ An address there, such as `"192.0.2.5:8006"`, moves it.
 
 ## Limits
 
-- No Proxmox logins and tickets, consoles, uploads, backups, or creating and deleting guests. Their privileges are in the form, closed.
+- No logins with name and password, as in Proxmox and PDM: only tokens. So `proxmox-datacenter-manager-client`, which always signs in with a password, does not work.
+- No consoles, uploads, backups, or creating and deleting guests. Their privileges are in the form, closed.
 - Every wrong token waits before its answer, so guessing is slow.
 - In the format of Proxmox VE, names of disks in task logs and lines that repeat a command keep the real IDs.
 - Without `Sys.Audit`, a token sees its own last 10,000 tasks.
