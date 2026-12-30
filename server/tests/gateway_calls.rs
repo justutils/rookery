@@ -88,6 +88,7 @@ fn calls_have_the_privilege_of_proxmox() {
 #[test]
 fn guide_lists_every_call() {
     let guide = include_str!("../../docs/api.md");
+    let (guide, _) = guide.split_once("## Calls in the format of PDM").unwrap();
     let mut listed = BTreeSet::new();
     for row in guide.lines().filter_map(|line| line.strip_prefix("| `")) {
         let Some((call, rest)) = row.split_once('`') else {

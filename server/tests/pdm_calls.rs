@@ -2,6 +2,8 @@
 
 mod support;
 
+use std::collections::BTreeSet;
+
 use rookery::gateway::{CALLS, ONE_NODE, ROUTES};
 use serde_json::{Value, json};
 use support::pdm::description;
@@ -70,4 +72,29 @@ fn routes_are_those_of_pdm() {
         let core = core.any(|call| call.method == route.method && call.path == path);
         assert!(core, "{name} has no call in the core");
     }
+}
+
+#[test]
+fn guide_lists_every_call() {
+    let guide = include_str!("../../docs/api.md");
+    let (_, guide) = guide
+        .split_once("## Calls in the format of PDM")
+        .expect("the guide has this part");
+    let mut listed = BTreeSet::new();
+    for row in guide.lines().filter_map(|line| line.strip_prefix("| `")) {
+        let (call, _) = row.split_once('`').unwrap();
+        let kinds: &[&str] = if call.contains("TYPE") {
+            &["lxc", "qemu"]
+        } else {
+            &[""]
+        };
+        for kind in kinds {
+            assert!(listed.insert(call.replace("TYPE", kind)), "{call} is twice");
+        }
+    }
+    let served = ROUTES.iter();
+    let served: BTreeSet<_> = served
+        .map(|route| format!("{} {}", route.method, route.path))
+        .collect();
+    assert_eq!(listed, served);
 }

@@ -181,6 +181,7 @@ function secretView(name: string, secret: string, close: () => void): HTMLElemen
     row(t("form.token_id"), id),
     row(t("form.token_secret"), secret),
     row(t("token.header"), header),
+    row(t("token.header_pdm"), `Authorization: PDMAPIToken=rookery@pdm!${name}:${secret}`),
     row(t("token.example"), `curl -H '${header}' ${location.origin}/api2/json/nodes`),
     h("p", { class: "hint" }, t("token.example_hint")),
     said,

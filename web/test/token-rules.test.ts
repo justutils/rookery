@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { apiId, grouped, lacking, leftOut, placeOf, readPlace } from "../src/token-rules.ts";
+import { apiId, grouped, lacking, leftOut, notInPdm, placeOf, readPlace } from "../src/token-rules.ts";
 import type { NodeView, PveNode } from "../src/types.ts";
 
 const node = (id: number, more: Partial<PveNode> = {}) =>
@@ -18,6 +18,15 @@ test("the older of two nodes with one name stays", () => {
   assert.deepEqual(names([node(3, { pve_node: "PVE" }), node(1, { pve_node: "pve" }), node(2)]), [3]);
   assert.deepEqual(names([node(1, { pve_node: "pve" }), node(2, { pve_node: "pve", api_name: "pve2" })]), []);
   assert.deepEqual(names([node(1, { api_name: "node-2" }), node(2)]), [2]);
+});
+
+test("PDM takes names of 2 to 32 characters", () => {
+  const names = (nodes: PveNode[]) => notInPdm(nodes).map(({ id }) => id);
+  const long = "a".repeat(33);
+  assert.deepEqual(names([node(1), node(2, { pve_node: long }), node(3, { pve_node: long, api_name: "short" }), node(4, { pve_node: "b" })]), [2, 4]);
+  assert.deepEqual(names([node(1, { pve_node: "a".repeat(32) }), node(2, { pve_node: "ab" })]), []);
+  // One that the whole API leaves out has a notice already.
+  assert.deepEqual(names([node(1, { pve_node: long }), node(2, { pve_node: long })]), [1]);
 });
 
 test("a place is read back as it was written", () => {

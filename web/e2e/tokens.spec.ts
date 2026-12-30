@@ -21,7 +21,7 @@ async function create(page: Page, name: string, choose: () => Promise<void> = as
   await choose();
   await dialog(page).getByLabel("Password").fill(PASSWORD);
   await dialog(page).getByRole("button", { name: "Create token" }).click();
-  const header = await dialog(page).getByText(/^Authorization: /).textContent();
+  const header = await dialog(page).getByText(/^Authorization: PVE/).textContent();
   await dialog(page).getByRole("button", { name: "Close" }).click();
   return header!.replace("Authorization: ", "");
 }
@@ -48,9 +48,12 @@ test("a token is created and shown once", async ({ page, request }) => {
   await dialog(page).getByRole("button", { name: "Create token" }).click();
 
   await expect(dialog(page)).toContainText("Copy the secret now");
-  const header = (await dialog(page).getByText(/^Authorization: /).textContent())!.replace("Authorization: ", "");
+  const header = (await dialog(page).getByText(/^Authorization: PVE/).textContent())!.replace("Authorization: ", "");
   expect(header).toMatch(/^PVEAPIToken=rookery@pve!reader=[0-9a-f-]{36}$/);
   await expect(dialog(page).getByText(/^curl /)).toContainText(`-H 'Authorization: ${header}' ${info.url}/api2/json/nodes`);
+  const other = (await dialog(page).getByText(/^Authorization: PDM/).textContent())!.replace("Authorization: ", "");
+  expect(other).toBe(`PDMAPIToken=rookery@pdm!reader:${header.split("=")[2]}`);
+  await expect(dialog(page).getByRole("button", { name: "Copy Header for PDM" })).toBeVisible();
   await dialog(page).getByRole("button", { name: "Close" }).click();
   await expect(page.locator("body")).not.toContainText(header.split("=")[2]!);
 
@@ -60,8 +63,33 @@ test("a token is created and shown once", async ({ page, request }) => {
   await expect(row).toContainText("Never used");
   const answer = await ask(request, header, "/nodes");
   expect((await answer.json()).data[0].node).toBe("node-a");
+  const remotes = await ask(request, other, "/pve/remotes");
+  expect((await remotes.json()).data).toEqual([{ remote: "node-a" }]);
   await page.reload();
   await expect(row).toContainText(/Used \d/);
+});
+
+test("the page shows both formats, and who is missing from one", async ({ page }) => {
+  await setUp(page);
+  await add(page, 0, "node-a");
+  await open(page);
+  await expect(tokens(page).getByText("PVEAPIToken=rookery@pve!NAME=SECRET")).toBeVisible();
+  await expect(tokens(page).getByText("PDMAPIToken=rookery@pdm!NAME:SECRET")).toBeVisible();
+  const rename = async (name: string) => {
+    await dialog(page).getByText("Advanced").click();
+    await dialog(page).getByLabel("Name in the API").fill(name);
+    await dialog(page).getByRole("button", { name: "Save" }).click();
+    await expect(dialog(page)).toHaveCount(0);
+  };
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
+  await choose(page, card(page, "node-a"), "Edit");
+  await rename("a".repeat(33));
+  await open(page);
+  await expect(page.getByText("The format of PDM leaves out node-a")).toBeVisible();
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  await page.getByRole("button", { name: "Give it a shorter name" }).click();
+  await rename("attic");
+  await expect(page.getByText("The format of PDM leaves out")).toHaveCount(0);
 });
 
 test("closed privileges cannot be chosen", async ({ page }) => {

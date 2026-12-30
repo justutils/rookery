@@ -1,13 +1,26 @@
 # API
 
-Rookery answers to programs made for Proxmox VE as if it were one Proxmox with all your nodes. A script needs one address and one token. Rookery passes each request to the right node, and the tokens of the nodes never leave it.
+Programs can read and drive your nodes through Rookery. A script needs one address and one token. Rookery passes each request to the right node, and the tokens of the nodes never leave it.
+
+There are two formats, so programs that already know one of them can work without changes:
+
+| | Format of Proxmox VE | Format of PDM |
+| --- | --- | --- |
+| For programs made for | Proxmox VE | Proxmox Datacenter Manager, PDM below |
+| Your nodes are | One cluster | One remote each |
+| IDs of the guests | With the prefix of the node, such as 1000102 | The real ones, such as 102 |
+| First word of the header | `PVEAPIToken` | `PDMAPIToken` |
+| Ports | 8006 and 8443 | 8443 |
+| Example | `/nodes/node-a/lxc/1000102/status/start` | `/pve/remotes/node-a/lxc/102/start` |
+
+For a new script, the format of PDM is the simpler one: each node has its own guests, and their IDs are those that you see in Proxmox. Both do the same things in the same way, with the same tokens.
 
 Only the calls listed here are served. Rookery adds no fields of its own to the answers.
 
 ## Create a token
 
 1. Open **Settings**, then **API tokens**, and choose **New token**.
-2. Give it a name. It becomes `rookery@pve!NAME`.
+2. Give it a name. It becomes `rookery@pve!NAME` in one format and `rookery@pdm!NAME` in the other.
 3. Choose what it can do, and where: on every node, on one node or on one guest. The privileges are those of Proxmox. A new token starts with the three that only read.
 4. Enter the password of Rookery.
 
@@ -23,12 +36,15 @@ The API answers at two addresses:
 
 | Address | For |
 | --- | --- |
-| `https://ROOKERY:8006/api2/json` | Programs that expect the port of Proxmox. Nothing else answers there |
-| `https://ROOKERY:8443/api2/json` | The port of the pages, for example behind a reverse proxy |
+| `https://ROOKERY:8443/api2/json` | Both formats. It is the port of the pages, and also the one that PDM uses |
+| `https://ROOKERY:8006/api2/json` | Programs that expect the port of Proxmox VE. Only its format answers there |
 
-The header is the one of Proxmox:
+The first word of the header chooses the format. In both, a space can take the place of the first `=`. Take care of what stands before the secret: `=` for Proxmox VE, `:` for PDM.
 
 ```sh
+curl -H 'Authorization: PDMAPIToken=rookery@pdm!reader:SECRET' \
+  https://ROOKERY:8443/api2/json/resources/list
+
 curl -H 'Authorization: PVEAPIToken=rookery@pve!reader=SECRET' \
   https://ROOKERY:8006/api2/json/cluster/resources
 ```
@@ -40,6 +56,39 @@ Programs check the certificate, and they do not know the one that Rookery makes 
 - In a program that asks for a fingerprint, as many do for Proxmox, enter the one of the certificate of Rookery. The browser shows it.
 
 With `curl`, the option `-k` skips the check. Then someone between the two computers can take the token, so use it only for a trial on your own network.
+
+## Actions
+
+The actions of a token appear in the pages of Rookery like yours, and two actions on one guest never cross. A guest that a token stops raises no alarm. The page of the tokens lists the last 1,000 changes that tokens asked for, also the refused ones. It keeps the names of the parameters and not their values.
+
+Rookery never repeats an action. When the connection breaks before the answer, nobody knows if the node did it, so look before you ask again. The error is 596 in the format of Proxmox VE. In the one of PDM it is 400, and the text says `the node may have done it`.
+
+## Behind a reverse proxy
+
+Forward `/api2` to port 8443 with HTTPS, and leave the header `Authorization` as it is. With Caddy, for a site that already leads to Rookery there is nothing to add.
+
+## Close it
+
+Without tokens the API answers 401 to every request. To close port 8006 too, set this in `/etc/rookery/config.toml` and restart the service:
+
+```toml
+api_listen = "off"
+```
+
+An address there, such as `"192.0.2.5:8006"`, moves it.
+
+## Limits
+
+- No Proxmox logins and tickets, consoles, uploads, backups, or creating and deleting guests. Their privileges are in the form, closed.
+- Every wrong token waits before its answer, so guessing is slow.
+- In the format of Proxmox VE, names of disks in task logs and lines that repeat a command keep the real IDs.
+- Without `Sys.Audit`, a token sees its own last 10,000 tasks.
+- Rookery passes tags as they are. Give its token on the nodes only the privileges of the [installation guide](installation.md#4-create-a-token-on-each-node): with `Sys.Modify` there, a program could also set the tags that Proxmox reserves.
+- A program that asks for more than these calls may work in part. If you use one, compare the calls that it makes with this page.
+
+To compare the answers of Rookery with those of your node, see [Check the API](../scripts/README.md#check-the-api).
+
+# The format of Proxmox VE
 
 This starts container 102 on the node with prefix 1:
 
@@ -68,7 +117,7 @@ In Proxmox an ID belongs to one guest in the whole cluster. Your nodes are indep
 
 ## Names of the nodes
 
-The name in the address is the one that the node has in Proxmox. When two nodes have the same one, the API leaves out the one added later, and the page of the tokens says so. Give it a **Name in the API**, in **Advanced**.
+The name in the address is the one that the node has in Proxmox. When two nodes have the same one, the API leaves out the one added later, and the page of the tokens says so. Give it a **Name in the API**, in **Advanced**. The same name is the one of the remote in the format of PDM.
 
 A node that is off stays in the lists as `offline`, and its guests as `unknown`. A request for it fails with status 595. The API cannot power on a node, because Proxmox has no such call.
 
@@ -128,33 +177,70 @@ A node that is off stays in the lists as `offline`, and its guests as `unknown`.
 
 Other options are refused, and so are parameters that these calls do not serve, such as `skiplock`.
 
-## Actions
+# The format of PDM
 
-The actions of a token appear in the pages of Rookery like yours, and two actions on one guest never cross. A guest that a token stops raises no alarm. The page of the tokens lists the last 1,000 changes that tokens asked for, also the refused ones. It keeps the names of the parameters and not their values.
+This starts container 102 of the remote `node-a`:
 
-Rookery never repeats an action. When the connection breaks before the answer, the error is 596: the node may have done it, so look before you ask again.
-
-## Behind a reverse proxy
-
-Forward `/api2` to port 8443 with HTTPS, and leave the header `Authorization` as it is. With Caddy, for a site that already leads to Rookery there is nothing to add.
-
-## Close it
-
-Without tokens the API answers 401 to every request. To close port 8006 too, set this in `/etc/rookery/config.toml` and restart the service:
-
-```toml
-api_listen = "off"
+```sh
+curl -X POST \
+  -H 'Authorization: PDMAPIToken=rookery@pdm!power:SECRET' \
+  https://ROOKERY:8443/api2/json/pve/remotes/node-a/lxc/102/start
 ```
 
-An address there, such as `"192.0.2.5:8006"`, moves it.
+The answer is `node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/node-a!UPID:.../status` for its result. With `wait=1`, the answer comes when the task ends.
 
-## Limits
+- The remote has the **Name in the API** of the node. PDM takes names of 2 to 32 characters, so a node with another name is not in this format, and the page of the tokens says so.
+- Inside a remote, `node` is the name that the node has in Proxmox. Where it is optional you can leave it out, because a remote has one node.
+- A node that is off stays in the lists of remotes. In `/resources/list` it has an `error` in place of its resources, and any other request for it fails.
+- An error is a line of text. Almost all have status 400, as in PDM: 401 is for a wrong token, 403 for a missing permission, 404 for a remote or an address that does not exist.
+- When a node does not send a field that PDM always gives, the answer is an error that names the field.
+- `/access/permissions` names a privilege of PDM only if the token has all those of Proxmox VE that it stands for.
+- Of the parameters, `search`, `view` and `folder` of `/resources/list` are not served.
 
-- No Proxmox logins and tickets, consoles, uploads, backups, or creating and deleting guests. Their privileges are in the form, closed.
-- Every wrong token waits before its answer, so guessing is slow.
-- In task logs, names of disks and lines that repeat a command keep the real IDs.
-- Without `Sys.Audit`, a token sees its own last 10,000 tasks.
-- Rookery passes tags as they are. Give its token on the nodes only the privileges of the [installation guide](installation.md#4-create-a-token-on-each-node): with `Sys.Modify` there, a program could also set the tags that Proxmox reserves.
-- A program that asks for more than these calls may work in part. If you use one, compare the calls that it makes with this page.
+## Calls in the format of PDM
 
-To compare the answers of Rookery with those of your node, see [Check the API](../scripts/README.md#check-the-api).
+`TYPE` is `lxc` for containers and `qemu` for VMs. The privileges have the names that you choose in the form. Any other call of PDM answers 501.
+
+### Read
+
+| Call | Privilege |
+| --- | --- |
+| `GET /ping` | None |
+| `GET /version` | None. It is the version of PDM that Rookery follows |
+| `GET /access/permissions` | None |
+| `GET /remotes/remote` | None. The list holds the nodes with `Sys.Audit` |
+| `GET /remotes/remote/{id}/config` | `Sys.Audit` |
+| `GET /remotes/remote/{id}/version` | `Sys.Audit`. It is the version of the node |
+| `GET /resources/list` | None. The list holds what the token can read |
+| `GET /pve/remotes` | None. The list holds the nodes where the token can do something |
+| `GET /pve/remotes/{remote}/resources` | None. The list holds what the token can read |
+| `GET /pve/remotes/{remote}/cluster-nextid` | `VM.Audit`. The first free ID of that node |
+| `GET /pve/remotes/{remote}/cluster-status` | `Sys.Audit` |
+| `GET /pve/remotes/{remote}/nodes` | None |
+| `GET /pve/remotes/{remote}/nodes/{node}/status` | `Sys.Audit` |
+| `GET /pve/remotes/{remote}/nodes/{node}/rrddata` | `Sys.Audit` |
+| `GET /pve/remotes/{remote}/nodes/{node}/storage` | `Datastore.Audit` |
+| `GET /pve/remotes/{remote}/nodes/{node}/apt/update` | `Sys.Audit` |
+| `GET /pve/remotes/{remote}/tasks` | `Sys.Audit`. Without it, only the tasks that the token started |
+| `GET /pve/remotes/{remote}/tasks/{upid}/status` | `Sys.Audit`, or the token started it |
+| `GET /pve/remotes/{remote}/tasks/{upid}/log` | `Sys.Audit`, or the token started it |
+| `GET /pve/remotes/{remote}/TYPE` | `VM.Audit` |
+| `GET /pve/remotes/{remote}/TYPE/{vmid}/status` | `VM.Audit` |
+| `GET /pve/remotes/{remote}/TYPE/{vmid}/config` | `VM.Audit` |
+| `GET /pve/remotes/{remote}/TYPE/{vmid}/pending` | `VM.Audit` |
+| `GET /pve/remotes/{remote}/TYPE/{vmid}/rrddata` | `VM.Audit` |
+| `GET /pve/remotes/{remote}/TYPE/{vmid}/snapshot` | `VM.Audit` |
+
+### Change
+
+| Call | Privilege |
+| --- | --- |
+| `POST /pve/remotes/{remote}/nodes/{node}/status` | `Sys.PowerMgmt`. Shuts down or reboots the node |
+| `POST /pve/remotes/{remote}/TYPE/{vmid}/start` | `VM.PowerMgmt` |
+| `POST /pve/remotes/{remote}/TYPE/{vmid}/shutdown` | `VM.PowerMgmt` |
+| `POST /pve/remotes/{remote}/TYPE/{vmid}/stop` | `VM.PowerMgmt` |
+| `POST /pve/remotes/{remote}/TYPE/{vmid}/reboot` | `VM.PowerMgmt` |
+| `POST /pve/remotes/{remote}/TYPE/{vmid}/snapshot` | `VM.Snapshot` |
+| `DELETE /pve/remotes/{remote}/TYPE/{vmid}/snapshot/{snapname}` | `VM.Snapshot` |
+| `POST /pve/remotes/{remote}/TYPE/{vmid}/snapshot/{snapname}/rollback` | As in the other format |
+| `PUT /pve/remotes/{remote}/TYPE/{vmid}/config` | One for each option, as in the other format |
