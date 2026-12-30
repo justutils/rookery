@@ -15,6 +15,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - The list of guests is grouped by node, shows CPU and RAM, and has a quick choice between running and stopped.
 - The page of a guest has tabs, and the page that creates one shows a summary.
 
+### Fixed
+
+- Two web pages of a guest that were added quickly, one after the other, could leave only the second.
+
 ## [0.3.2] - 2026-12-29
 
 First release.

@@ -104,9 +104,12 @@ test("a widget that was saved small shows its tiles", async ({ page }) => {
   await add(page, 0, "node-a");
   await layout(page, [{ kind: "server", node: 1, w: 6 }]);
   await page.getByRole("link", { name: "Dashboard" }).click();
-  const tops = await widget(page, "node-a").locator(".tile").evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top)));
-  expect(tops).toHaveLength(4);
-  expect(tops[0]).toBe(tops[1]);
-  expect(tops[2]).toBe(tops[3]);
-  expect(tops[2]).toBeGreaterThan(tops[0]!);
+  // The page can still be drawing them.
+  await expect(async () => {
+    const tops = await widget(page, "node-a").locator(".tile").evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top)));
+    expect(tops).toHaveLength(4);
+    expect(tops[0]).toBe(tops[1]);
+    expect(tops[2]).toBe(tops[3]);
+    expect(tops[2]).toBeGreaterThan(tops[0]!);
+  }).toPass({ timeout: 5000 });
 });
