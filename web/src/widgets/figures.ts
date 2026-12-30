@@ -90,7 +90,7 @@ export function figuresDrawer(element: HTMLElement): (figures: Figures) => void 
       parts = Object.fromEntries(names.map((part, i) => [part, region(places[i]!)]));
       element.replaceChildren(...(rings
         ? places
-        : seen.map((part, i) => h("div", { class: "figure", role: "group", "data-figures": part, "aria-label": t(`server.${part}`) }, places[2 * i]!, places[2 * i + 1]!))));
+        : seen.map((part, i) => h("div", { class: `figure tile${part === "network" ? " net" : ""}`, role: "group", "data-figures": part, "aria-label": t(`server.${part}`) }, places[2 * i]!, places[2 * i + 1]!))));
       element.hidden = seen.length === 0;
     }
     const values = textsOf(readings);
@@ -119,7 +119,7 @@ export function figuresDrawer(element: HTMLElement): (figures: Figures) => void 
           parts[part]!(values[part], () => [
             opener(id, part),
             ...(values[part]
-              ? [h("p", { class: "value" }, values[part][0]!), h("p", { class: "hint" }, values[part][1]!)]
+              ? [h("p", { class: "value" }, h("span", {}, values[part][0]!), " ", h("span", { class: "hint" }, values[part][1]!))]
               : [h("p", { class: "hint" }, t("metric.none"))]),
           ]);
           chart(`${part}-chart`, [lines[part]], 1, percent, true);

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { add, card, command, info, overflow, PASSWORD, server, setUp, useServer } from "./support.ts";
+import { add, card, choose, command, info, overflow, PASSWORD, server, setUp, useServer } from "./support.ts";
 
 useServer();
 
@@ -74,10 +74,10 @@ test("names are text, and removal asks first", async ({ page }) => {
   await expect(card(page, name).getByRole("heading", { name })).toBeVisible();
   await expect(card(page, name).locator("img")).toHaveCount(0);
 
-  await card(page, name).getByRole("button", { name: "Edit" }).click();
+  await choose(page, card(page, name), "Edit");
   await page.getByRole("dialog").getByLabel("Name", { exact: true }).fill("node-a");
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
-  await card(page, "node-a").getByRole("button", { name: "Remove" }).click();
+  await choose(page, card(page, "node-a"), "Remove");
   await expect(page.getByRole("dialog").getByText("Remember to revoke the token")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(page.getByText("No nodes yet")).toBeVisible();
@@ -118,7 +118,7 @@ test("a whole token can be pasted as its ID", async ({ page }) => {
 test("another address needs the secret again", async ({ page }) => {
   await setUp(page);
   await add(page, 0, "node-a");
-  await card(page, "node-a").getByRole("button", { name: "Edit" }).click();
+  await choose(page, card(page, "node-a"), "Edit");
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Address", { exact: true }).fill(info.nodes[1]!.host);
   await dialog.getByRole("button", { name: "Save" }).click();
@@ -134,11 +134,12 @@ test("the keyboard keeps its place", async ({ page }) => {
   await setUp(page);
   await add(page, 0, "node-a");
   await expect(card(page, "node-a").getByText("on", { exact: true })).toBeVisible();
-  await card(page, "node-a").getByRole("button", { name: "Edit" }).press("Enter");
+  await card(page, "node-a").getByRole("button", { name: "Actions of node-a" }).press("Enter");
+  await page.keyboard.press("Enter");
   await page.getByLabel("Name", { exact: true }).fill("node-b");
   await page.getByLabel("Name", { exact: true }).press("Enter");
   await expect(page.getByRole("dialog")).toBeHidden();
-  await expect(card(page, "node-b").getByRole("button", { name: "Edit" })).toBeFocused();
+  await expect(card(page, "node-b").getByRole("button", { name: "Actions of node-b" })).toBeFocused();
 
   await card(page, "node-b").getByRole("button", { name: "Shut down" }).press("Enter");
   const confirm = page.getByRole("dialog").getByRole("button", { name: "Shut down" });

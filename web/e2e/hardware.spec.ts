@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { add, command, overflow, setUp, useServer } from "./support.ts";
+import { add, command, overflow, setUp, tab, useServer } from "./support.ts";
 
 useServer();
 
@@ -19,6 +19,7 @@ async function open(page: Page): Promise<void> {
   await add(page, 0, "node-a");
   await page.getByRole("link", { name: /^VMs and containers/ }).first().click();
   await page.getByRole("link", { name: "guest-102" }).click();
+  await tab(page, "Configuration");
 }
 
 const card = (page: Page) => page.getByRole("region", { name: "Configuration" });

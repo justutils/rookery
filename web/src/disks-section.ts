@@ -17,7 +17,7 @@ export function diskList(row: Row, configuration: Configuration, path: string, b
   const waits = (name: string) => configuration.pending.includes(name);
   return h(
     "div",
-    {},
+    { class: "card" },
     h(
       "div",
       { class: "section-head" },

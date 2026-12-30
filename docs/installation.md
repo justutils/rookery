@@ -107,9 +107,9 @@ The first page has a widget for every node until you change it. Choose **Edit** 
 
 Charts, tasks and logs are read only while someone looks at them. When a privilege is missing, the widget names it and shows the command to add it.
 
-- **The dashboard only shows.** Turn a node on, off or restart it in **Nodes**: its name in the widget leads there. Start and stop a guest in **VMs and containers** or in its own page.
+- **The dashboard only shows.** Turn a node on, off or restart it in **Nodes**: its name in the widget leads there. Start and stop a guest from its menu in **VMs and containers** or from its own page.
 - **Details of a chart:** click CPU, RAM or network. A window shows the present value, and the history of the last hour, day, week, month or year with its values on both axes. It can also show them as a table. The history needs the node to be on.
-- **The widget of a node** changes with its width. A wide one has rings for CPU and RAM with one chart for both. A narrow one has a chart for each value. In its settings you can fix one of the two drawings, and switch each part on or off: CPU, RAM, network, disks, VMs and containers, updates and the Proxmox version.
+- **The widget of a node** has a tile with a chart for each value. In its settings you can choose rings and one chart instead, and switch each part on or off: CPU, RAM, network, disks, VMs and containers, updates and the Proxmox version.
 - **A dashboard saved with version 0.1.2 or older** had widgets for one measure, such as CPU or disks. A widget for each node takes their place. The other widgets stay.
 - **A node that is off** keeps its last values, in grey and with their time. Rookery saves them every 10 minutes, and as soon as the node stops answering.
 - **Totals** add up only the nodes that are on.
@@ -120,8 +120,8 @@ Charts, tasks and logs are read only while someone looks at them. When a privile
 
 **VMs and containers** lists every guest of every node. The name opens its page.
 
-- **When it is off:** choose for each guest. "On demand" is the start: a stopped guest is not an error. With "Always on" it is one, after three readings in a row. A guest that you stop from Rookery is not an error until it runs again.
-- **Labels:** mark the guests that give DNS or DHCP to your network. Before you turn one off, Rookery says what stops working.
+- **When it is off:** choose for each guest, in the **Options** tab of its page. At the start a stopped guest is not an alarm. If you switch the alarm on it is one, after three readings in a row. A guest that you stop from Rookery is not an alarm until it runs again.
+- **Labels:** in the same tab, mark the guests that give DNS or DHCP to your network. Before you turn one off, Rookery says what stops working.
 - **Addresses:** Rookery shows the MAC address of each card, and the IP addresses. A fixed address comes from the configuration. One given by DHCP is read inside a running container, or from the guest agent of a running VM. Install the agent and enable it in the options of the VM. Rookery reads the addresses every 5 minutes and when you open the page.
 - **Start on a node that is off:** in **Settings**, choose whether Rookery asks first, powers on the node by itself, or refuses. The node needs its MAC address in Rookery.
 - **Snapshots:** some storages cannot make them, and the page says so. Rolling back loses everything written after the snapshot.

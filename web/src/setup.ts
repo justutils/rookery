@@ -1,5 +1,6 @@
 import { ApiError, call } from "./api.ts";
 import { field, h } from "./dom.ts";
+import { doorMark } from "./login.ts";
 import { taskForm } from "./form.ts";
 import { t } from "./i18n.ts";
 
@@ -28,6 +29,7 @@ export function setupPage(done: () => Promise<void>): HTMLElement {
   return h(
     "main",
     { class: "door" },
+    doorMark(),
     h("h1", {}, t("setup.title")),
     h("p", {}, t("setup.intro")),
     h("p", { class: "hint" }, t("setup.where")),

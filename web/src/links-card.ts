@@ -112,13 +112,24 @@ function lookDialog(links: () => Link[], name: string, path: string): void {
   openDialog(t("links.look"), (close) => {
     const content = h("div", { role: "status" }, h("p", {}, t("links.looking")));
     const draw = drawer(content);
+    // The whole list is sent each time, so one waits for the other, and what the store does not know yet is kept.
+    const added: Link[] = [];
+    let saving: Promise<unknown> = Promise.resolve();
+    const add = (link: Link): Promise<void> => {
+      const mine = saving.then(async () => {
+        const known = links();
+        const missing = added.filter((one) => !known.some(({ name, address }) => name === one.name && address === one.address));
+        await call("PUT", `${path}/links`, [...known, ...missing, link]);
+        added.push(link);
+      });
+      saving = mine.catch(() => undefined);
+      return mine;
+    };
     const show = (found: Link[]) => {
       if (found.length === 0) return draw(h("p", {}, t("links.found_none")));
       draw(
         h("p", {}, t("links.found")),
-        h("div", { class: "link-rows" }, ...found.map((link) => suggestion(link, name, async (link) => {
-          await call("PUT", `${path}/links`, [...links(), link]);
-        }))),
+        h("div", { class: "link-rows" }, ...found.map((link) => suggestion(link, name, add))),
       );
     };
     call<Link[]>("POST", `${path}/links/suggest`).then(

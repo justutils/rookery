@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { add, command, setUp, useServer } from "./support.ts";
+import { add, command, setUp, tab, useServer } from "./support.ts";
 
 useServer();
 
@@ -17,6 +17,7 @@ async function open(page: Page, status: string): Promise<void> {
   await add(page, 0, "node-a");
   await page.getByRole("link", { name: /^VMs and containers/ }).first().click();
   await page.getByRole("link", { name: "guest-102" }).click();
+  await tab(page, "Options");
 }
 
 const button = (page: Page) => page.getByRole("button", { name: "Delete it" });
@@ -63,6 +64,7 @@ test("an old deletion does not speak for a new guest", async ({ page }) => {
   await expect(page.getByText("guest-102 was deleted.")).toBeVisible();
   await list("stopped");
   await page.getByRole("link", { name: "guest-102" }).click();
+  await tab(page, "Options");
   await expect(button(page)).toBeEnabled();
   await command("answer 0 /lxc []");
   await expect(page.getByText("does not exist any more")).toBeVisible();

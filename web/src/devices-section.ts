@@ -34,7 +34,7 @@ export function deviceList(row: Row, configuration: Configuration, path: string,
   const features = hardware.features.map((name) => t(`devices.${name}`)).join(", ");
   return h(
     "div",
-    {},
+    { class: "card" },
     h(
       "div",
       { class: "section-head" },

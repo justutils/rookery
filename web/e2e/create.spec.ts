@@ -171,7 +171,7 @@ test("what the node lacks is said", async ({ page }) => {
   );
   await card(page).getByLabel("VM from an ISO").check();
   await expect(card(page)).toContainText("Add one in Proxmox");
-  await page.getByRole("link", { name: "Nodes" }).click();
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
   await expect(page.getByRole("article")).toContainText("SDN.Use");
   await page.goBack();
   await card(page).getByLabel("VM from an ISO").check();
@@ -185,7 +185,7 @@ test("the form fits a phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await open(page, TEMPLATES);
   for (const kind of ["Container", "VM from an ISO", "VM from a template"]) {
-    await card(page).getByLabel(kind, { exact: true }).check();
+    await card(page).getByRole("radio", { name: kind }).check();
     expect(await overflow(page), kind).toBeLessThanOrEqual(0);
   }
   await shot(page, "create-phone");

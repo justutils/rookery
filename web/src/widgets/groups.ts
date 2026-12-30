@@ -1,5 +1,6 @@
 import { h } from "../dom.ts";
 import { restoreFocus } from "../form.ts";
+import { describe } from "../status.ts";
 import type { Store } from "../store.ts";
 import type { NodeView, Readings, Widget } from "../types.ts";
 import { isOn, nodesOf, staleText, type WidgetView } from "./scope.ts";
@@ -23,13 +24,14 @@ export function groups(
   return {
     element,
     update: () => {
-      const parts = nodesOf(widget, store).map((view) => {
+      const views = nodesOf(widget, store);
+      const parts = views.map((view) => {
         const { at, content } = build(view, store.readings.get(view.node.id));
         const stale = rare && isOn(view) ? null : staleText(view, at);
         return h(
           "section",
           { class: isOn(view) ? null : "off", role: "group", "aria-label": view.node.name },
-          h("div", { class: "group-head" }, h("h3", {}, view.node.name), stale !== null && h("span", { class: "hint" }, stale)),
+          (views.length > 1 || stale !== null) && groupHead(view, stale),
           ...content,
         );
       });
@@ -46,4 +48,15 @@ export function groups(
     },
     close: () => {},
   };
+}
+
+/** The name of a server above its part of a list, with its state. `level` is the one of its title. */
+export function groupHead(view: NodeView, note: string | null, level: "h2" | "h3" = "h3"): HTMLElement {
+  return h(
+    "div",
+    { class: "group-head" },
+    h("i", { class: `status ${describe(view.view).tone}`, "aria-hidden": "true" }),
+    h(level, {}, view.node.name),
+    note !== null && h("span", { class: "hint" }, note),
+  );
 }

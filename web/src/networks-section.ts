@@ -17,7 +17,7 @@ export function cardList(row: Row, configuration: Configuration, path: string, b
   const refused = !isOn(node) || busy || NEEDS.some((privilege) => lacks(node, privilege));
   return h(
     "div",
-    {},
+    { class: "card" },
     h("h3", {}, t("card.title")),
     configuration.networks.length === 0 && h("p", { class: "hint" }, t("card.none")),
     h(

@@ -2,11 +2,12 @@ import { ApiError, call, messageOf } from "./api.ts";
 import { fieldOf, fileName, filled } from "./create-rules.ts";
 import { offerTrust } from "./authority-section.ts";
 import { deviceFields } from "./devices-section.ts";
-import { checkbox, choice, field, h } from "./dom.ts";
+import { checkbox, choice, field, h, icon } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
 import { AUTO, addressFields, bridgeField, type Control, DHCP, diskFields, FIXED, NONE, numberInput, storageChoice, tick } from "./hardware-fields.ts";
 import { guestAddress } from "./guest-actions.ts";
-import { bytes, t } from "./i18n.ts";
+import { ICONS } from "./icons.ts";
+import { bytes, type Key, t } from "./i18n.ts";
 import { askRoot, type Proof } from "./password-dialog.ts";
 import { privilegeHint } from "./privilege.ts";
 import type { Page } from "./shell.ts";
@@ -24,8 +25,15 @@ const NEEDS: Record<Kind, string[]> = {
 
 /** One kind of guest: its fields, and what they say. */
 interface Form {
-  main: HTMLElement[];
+  /** Beside the ID and the name. */
+  identity: HTMLElement[];
+  /** The other groups, with their titles. */
+  groups: [Key, HTMLElement[]][];
   advanced: HTMLElement[];
+  /** Beside the button. */
+  last: HTMLElement[];
+  /** What is worth reading again before it is created. */
+  summary: () => [Key, string][];
   /** Where an error of the server leads. */
   controls: Record<string, Control>;
   values: () => Record<string, unknown>;
@@ -47,20 +55,23 @@ export function createPage(store: Store, query: string): Page {
   let kind: Kind = "container";
   const kinds = h(
     "fieldset",
-    {},
+    { class: "kinds" },
     h("legend", {}, t("create.kind")),
     ...(["container", "vm", "clone"] as const).map((one) =>
-      checkbox(
-        t(`create.kind_${one}`),
+      h(
+        "label",
+        {},
         h("input", { type: "radio", name: "kind", value: one, checked: one === kind, onchange: () => {
           kind = one;
           build();
         } }),
+        icon(ICONS[one === "clone" ? "copy" : one]),
+        h("span", {}, t(`create.kind_${one}`), h("small", {}, t(`create.kind_${one}_hint`))),
       ),
     ),
   );
-  const card = h("section", { class: "card config", "aria-label": t("create.title") }, serverField, kinds, note, lacking, body);
-  const element = h("main", {}, h("a", { class: "back", href: "#/guests" }, t("guest.back")), h("div", { class: "title" }, h("h1", {}, t("create.title"))), nobody, card);
+  const card = h("section", { class: "create", "aria-label": t("create.title") }, kinds, serverField, note, lacking, body);
+  const element = h("main", {}, h("a", { class: "back", href: "#/guests" }, icon(ICONS.back), t("guest.back")), h("div", { class: "title" }, h("h1", {}, t("create.title"))), nobody, card);
 
   let closed = false;
   let options: CreateOptions | null = null;
@@ -82,11 +93,17 @@ export function createPage(store: Store, query: string): Page {
     const made = own[kind]();
     const controls: Record<string, Control> = { id, name, ...made.controls };
     const chosen = kind;
+    const group = (title: Key, content: HTMLElement[]) => h("fieldset", { class: "group" }, h("legend", {}, t(title)), ...content);
+    const facts = h("dl", { class: "pairs" });
     const { form } = taskForm(
       [
-        h("div", { class: "fields" }, field(t("create.id"), id), field(t("create.name"), name)),
-        ...made.main,
-        ...(made.advanced.length > 0 ? [h("details", { class: "help" }, h("summary", {}, t("create.advanced")), ...made.advanced)] : []),
+        h(
+          "div",
+          { class: "groups-of-fields" },
+          group("create.identity", [h("div", { class: "fields" }, field(t("create.id"), id), field(t("create.name"), name)), ...made.identity]),
+          ...made.groups.map(([title, content]) => group(title, content)),
+          ...(made.advanced.length > 0 ? [h("details", { class: "help" }, h("summary", {}, t("create.advanced")), ...made.advanced)] : []),
+        ),
       ],
       t("create.submit"),
       async () => {
@@ -94,8 +111,9 @@ export function createPage(store: Store, query: string): Page {
           const wanted = filled({ type: chosen, vmid: id.valueAsNumber, name: name.value.trim(), ...made.values() });
           const send = async (proof?: Proof) => {
             const job = await call<Job>("POST", `/nodes/${node.node.id}/guests`, proof ? { ...wanted, proof } : wanted);
-            if (made.trusts?.()) offerTrust(job.node_id, job.vmid);
-            if (!closed) location.hash = guestAddress(job.node_id, job.vmid);
+            const trusts = made.trusts?.() ?? false;
+            if (trusts) offerTrust(job.node_id, job.vmid);
+            if (!closed) location.hash = guestAddress(job.node_id, job.vmid) + (trusts ? "?tab=config" : "");
           };
           try {
             // Without the password first: the server says what else is wrong before it asks for it.
@@ -112,6 +130,17 @@ export function createPage(store: Store, query: string): Page {
         }
       },
     );
+    const summarize = () => {
+      const lines: [string, string][] = [[t("create.server"), node.node.name], [t("create.name"), name.value.trim()], ...made.summary().map(([key, text]): [string, string] => [t(key), text])];
+      facts.replaceChildren(...lines.filter(([, text]) => text !== "").flatMap(([label, text]) => [h("dt", {}, label), h("dd", {}, text)]));
+    };
+    form.addEventListener("input", summarize);
+    form.addEventListener("change", summarize);
+    summarize();
+    form.classList.add("make");
+    // The errors and the button come after the fields. Here they are beside them.
+    const ending = [...form.children].slice(1);
+    form.append(h("aside", { class: "card summary-of", "aria-label": t("create.summary") }, h("h2", {}, t("create.summary")), facts, ...made.last, ...ending));
     lacking.replaceChildren(...[privilegeHint(node, NEEDS[kind])].filter((one) => one !== null));
     body.replaceChildren(form);
   };
@@ -167,6 +196,12 @@ export function createPage(store: Store, query: string): Page {
       stop();
     },
   };
+}
+
+const textOf = (control: HTMLSelectElement) => control.selectedOptions[0]?.text ?? "";
+
+function sizes(cores: HTMLInputElement, memory: HTMLInputElement, disk: HTMLInputElement | null): [Key, string][] {
+  return [["config.cores", cores.value], ["config.memory", memory.value], ...(disk ? [["create.disk", disk.value] as [Key, string]] : [])];
 }
 
 function keysField() {
@@ -240,16 +275,17 @@ function containerForm(options: CreateOptions, node: NodeView, again: () => Prom
     trustField.hidden = false;
   }, () => {});
   return {
-    main: [
-      templateField,
-      h("div", { class: "fields" }, field(t("create.password"), password, t("create.password_hint")), field(t("setup.repeat"), repeat)),
-      keysElement,
-      disks,
-      h("div", { class: "fields" }, field(t("config.cores"), cores, t("config.cores_all")), field(t("config.memory"), memory)),
-      bridgeElement,
-      v4.element,
-      h("div", {}, checkbox(t("config.boot"), boot), checkbox(t("create.start_container"), start)),
-      trustField,
+    identity: [templateField],
+    groups: [
+      ["create.access", [
+        h("div", { class: "fields" }, field(t("create.password"), password, t("create.password_hint")), field(t("setup.repeat"), repeat)),
+        keysElement,
+      ]],
+      ["create.resources", [
+        disks,
+        h("div", { class: "fields" }, field(t("config.cores"), cores, t("config.cores_all")), field(t("config.memory"), memory)),
+      ]],
+      ["create.net", [bridgeElement, v4.element]],
     ],
     advanced: [
       h("div", { class: "fields" }, field(t("config.swap"), swap), field(t("create.vlan"), vlan)),
@@ -259,6 +295,8 @@ function containerForm(options: CreateOptions, node: NodeView, again: () => Prom
       checkbox(t("create.privileged"), privileged),
       ...hardware.elements,
     ],
+    last: [checkbox(t("config.boot"), boot), checkbox(t("create.start_container"), start), trustField],
+    summary: () => [["create.template", textOf(template)], ...sizes(cores, memory, disk), ["create.net", bridge.value]],
     controls: {
       template, password, keys, no_way_in: password, storage, disk, cores, memory, bridge, vlan,
       address: v4.address, gateway: v4.gateway, address6: v6.address, gateway6: v6.gateway, device: hardware.devices, features: privileged,
@@ -335,14 +373,16 @@ function vmForm(options: CreateOptions, node: NodeView): Form {
   const vlan = h("input", { type: "number", min: 1, max: 4094, step: 1 });
   const [boot, start, uefi] = [tick(false), tick(true), tick(false)];
   return {
-    main: [
+    identity: [
       h("div", { class: "fields" }, field(t("create.iso"), iso, images.length === 0 ? t("create.iso_hint") : undefined), field(t("create.os"), os)),
-      disks,
-      h("div", { class: "fields" }, field(t("config.cores"), cores), field(t("config.memory"), memory)),
-      bridgeElement,
-      h("div", {}, checkbox(t("config.boot"), boot), checkbox(t("create.start"), start)),
+    ],
+    groups: [
+      ["create.resources", [disks, h("div", { class: "fields" }, field(t("config.cores"), cores), field(t("config.memory"), memory))]],
+      ["create.net", [bridgeElement]],
     ],
     advanced: [field(t("create.vlan"), vlan), checkbox(t("create.uefi"), uefi)],
+    last: [checkbox(t("config.boot"), boot), checkbox(t("create.start"), start)],
+    summary: () => [["create.iso", textOf(iso)], ...sizes(cores, memory, disk), ["create.net", bridge.value]],
     controls: { template: iso, storage, disk, cores, memory, bridge, vlan },
     values: () => ({
       iso: iso.value || null, os: os.value, storage: storage.value, disk_gib: disk.valueAsNumber,
@@ -374,6 +414,8 @@ function cloneForm(options: CreateOptions): Form {
   const show = () => {
     const now = chosen();
     cloud.hidden = !now?.cloud_init;
+    // Without its only part, the group says nothing.
+    cloud.closest("fieldset")?.toggleAttribute("hidden", cloud.hidden);
     growField.hidden = !now?.disk;
     growField.querySelector(".hint")!.textContent = t("create.grow_hint", { size: now?.disk?.size ?? "" });
     // What is hidden must not stop the form.
@@ -382,24 +424,29 @@ function cloneForm(options: CreateOptions): Form {
   template.addEventListener("change", show);
   show();
   return {
-    main: [
+    identity: [
       h(
         "div",
         { class: "fields" },
         field(t("create.template"), template, options.vm_templates.length === 0 ? t("create.no_vm_template") : undefined),
         field(t("create.copy"), copy),
       ),
-      h(
-        "div",
-        { class: "fields" },
-        field(t("config.cores"), cores, t("create.as_template")),
-        field(t("config.memory"), memory, t("create.as_template")),
-        growField,
-      ),
-      cloud,
-      h("div", {}, checkbox(t("config.boot"), boot), checkbox(t("create.start"), start)),
+    ],
+    groups: [
+      ["create.resources", [
+        h(
+          "div",
+          { class: "fields" },
+          field(t("config.cores"), cores, t("create.as_template")),
+          field(t("config.memory"), memory, t("create.as_template")),
+          growField,
+        ),
+      ]],
+      ["create.access", [cloud]],
     ],
     advanced: [],
+    last: [checkbox(t("config.boot"), boot), checkbox(t("create.start"), start)],
+    summary: () => [["create.template", textOf(template)], ["create.copy", textOf(copy)], ...sizes(cores, memory, null)],
     controls: {
       template, storage: copy, disk: grow, cores, memory, user, keys, address: v4.address, gateway: v4.gateway,
       address6: v6.address, gateway6: v6.gateway,

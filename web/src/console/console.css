@@ -1,7 +1,7 @@
 .console { display: flex; flex-direction: column; height: 100dvh; }
 .console-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 1rem; min-height: 3.5rem;
-  padding: 0.4rem 1rem; background: var(--surface); border-bottom: 1px solid var(--line);
+  padding: 0.4rem 1rem; background: var(--side);
 }
 .console-bar h1 { font-size: 1rem; overflow-wrap: anywhere; }
 .console-bar .buttons { margin: 0 0 0 auto; }

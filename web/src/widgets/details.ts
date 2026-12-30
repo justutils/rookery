@@ -63,7 +63,7 @@ export function openDetails(id: number, parts: Figure[], first: Widget["range"],
   });
   const spans = h(
     "fieldset",
-    { class: "spans" },
+    { class: "segments spans" },
     h("legend", { class: "spoken" }, t("details.range")),
     ...RANGES.map((name) => {
       const input = h("input", { type: "radio", name: "details-range", value: name, checked: name === range });
@@ -76,7 +76,7 @@ export function openDetails(id: number, parts: Figure[], first: Widget["range"],
       return h("label", {}, input, h("span", {}, t(`details.${name}`)));
     }),
   );
-  const body = h("div", { class: "details" }, now, spans, past);
+  const body = h("div", { class: "details" }, now, h("div", { class: "over-time" }, spans, past));
 
   const draw = () => {
     const view = viewOf();

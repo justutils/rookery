@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import { add, card, command, info, layout, overflow, setUp, useServer, widget } from "./support.ts";
+import { add, card, choose, command, info, layout, overflow, setUp, useServer, widget } from "./support.ts";
 
 useServer();
 
@@ -106,10 +106,10 @@ test("cancel and leaving give nothing up by surprise", async ({ page }) => {
 
   await button(page, "Edit").click();
   await button(page, "Remove Recent tasks").click();
-  await page.getByRole("link", { name: "Nodes" }).click();
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
   await button(page, "Stay here").click();
   await expect(button(page, "Save")).toBeVisible();
-  await page.getByRole("link", { name: "Nodes" }).click();
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
   await button(page, "Leave").click();
   await expect(page.getByRole("heading", { name: "Nodes", exact: true })).toBeVisible();
 });
@@ -144,7 +144,7 @@ test("two pages that edit do not lose work", async ({ page, context }) => {
 test("a new node brings its widget and a removed one takes it away", async ({ page }) => {
   await open(page);
   // Nobody has changed the dashboard, so the new server appears by itself.
-  await page.getByRole("link", { name: "Nodes" }).click();
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
   await page.getByRole("button", { name: "Add node" }).first().click();
   await page.getByRole("dialog").getByLabel("Address").fill(`https://${info.nodes[1]!.host}/`);
   await page.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
@@ -159,8 +159,8 @@ test("a new node brings its widget and a removed one takes it away", async ({ pa
   await page.getByRole("link", { name: "Dashboard" }).click();
   expect(await place(widget(page, "node-b"))).toBe("7 1 6 4");
 
-  await page.getByRole("link", { name: "Nodes" }).click();
-  await page.getByRole("article", { name: "node-a" }).getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
+  await choose(page, card(page, "node-a"), "Remove");
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await page.getByRole("link", { name: "Dashboard" }).click();
   await expect(widget(page, "node-b")).toBeVisible();
@@ -170,7 +170,7 @@ test("a new node brings its widget and a removed one takes it away", async ({ pa
 test("a new node can stay out of the dashboard", async ({ page }) => {
   await open(page);
   await layout(page, [{ kind: "server", node: 1 }]);
-  await page.getByRole("link", { name: "Nodes" }).click();
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
   await add(page, 1, "node-b", { widget: false });
   await page.getByRole("link", { name: "Dashboard" }).click();
   await expect(widget(page, "node-a")).toBeVisible();
@@ -192,7 +192,9 @@ test("nothing is powered from the dashboard", async ({ page }) => {
   await add(page, 0, "node-a", { mac: "02:00:00:00:00:01" });
   await page.getByRole("link", { name: "Dashboard" }).click();
   const guests = widget(page, "VMs and containers");
-  await expect(guests.getByRole("link", { name: "Console" }).first()).toBeVisible();
+  await guests.getByRole("button", { name: /^Actions of / }).first().click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Console", "Details"]);
+  await page.keyboard.press("Escape");
   await expect(guests.getByText("stopped", { exact: true }).first()).toBeVisible();
   const power = page.getByRole("main").getByRole("button", { name: /^(Power on|Start|Shut down|Reboot|Stop)/ });
   await expect(power).toHaveCount(0);
@@ -233,7 +235,7 @@ test("leaving waits for a save on its way", async ({ page }) => {
   await button(page, "Save").click();
   // What changes now would not be in the save.
   await expect(page.locator(".grid")).toHaveJSProperty("inert", true);
-  await page.getByRole("link", { name: "Nodes" }).click();
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
   release();
   await expect(page.getByRole("heading", { name: "Nodes", exact: true })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);

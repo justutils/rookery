@@ -4,6 +4,21 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
+### Changed
+
+- A new look, light and dark. The navigation is at the side, and at the bottom on a phone.
+- The dashboard starts with the state of everything in short: nodes, guests, disks almost full and updates.
+- The widget of a node shows a tile for each value, whatever its width. Rings are still a choice in its settings.
+- The actions of a node or a guest that are used less are in a menu. From the dashboard this menu powers nothing.
+- The list of guests is grouped by node, shows CPU and RAM, and has a quick choice between running and stopped.
+- The page of a guest has tabs, and the page that creates one shows a summary.
+
+### Fixed
+
+- Two web pages of a guest that were added quickly, one after the other, could leave only the second.
+
 ## [0.3.2] - 2026-12-29
 
 First release.
@@ -21,5 +36,6 @@ First release.
 - English and Italian, light and dark, desktop and phone.
 - Debian package with a systemd service, and an executable for Linux x86-64.
 
-[Unreleased]: https://github.com/justutils/rookery/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/justutils/rookery/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/justutils/rookery/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/justutils/rookery/releases/tag/v0.3.2

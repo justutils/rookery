@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { add, command, overflow, setUp, useServer } from "./support.ts";
+import { add, command, overflow, setUp, tab, useServer } from "./support.ts";
 
 useServer();
 
@@ -70,6 +70,7 @@ test("devices of a container change after a restart", async ({ page }) => {
   await command("root 0 secret-root");
   await page.getByRole("link", { name: /^VMs and containers/ }).first().click();
   await page.getByRole("link", { name: "guest-102" }).click();
+  await tab(page, "Configuration");
   const card = page.getByRole("region", { name: "Configuration" });
   await expect(card).toContainText("Unprivileged");
   await card.locator('[data-focus="devices"]').click();

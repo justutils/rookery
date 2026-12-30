@@ -12,7 +12,7 @@ const SHOWN = 5;
 
 /** The latest tasks of a guest, whoever started them. */
 export function tasksSection(store: Store, node: number, vmid: number): Section {
-  const element = h("section", { class: "card", "aria-label": t("logs.guest_tasks") });
+  const element = h("section", { "aria-label": t("logs.guest_tasks") });
   const draw = drawer(element);
   let tasks: Task[] | null = null;
   let failure: string | null = null;
@@ -45,7 +45,7 @@ export function tasksSection(store: Store, node: number, vmid: number): Section 
         !on && h("p", { class: "hint" }, t("logs.off")),
         failure !== null && on && h("p", { class: "alert", role: "alert" }, failure),
         tasks?.length === 0 && h("p", { class: "hint" }, t("feed.empty")),
-        tasks !== null && tasks.length > 0 && h("ul", { class: "feed" }, ...tasks.map((task) => taskRow(task, view, { open: true }))),
+        tasks !== null && tasks.length > 0 && h("ul", { class: "feed whole" }, ...tasks.map((task) => taskRow(task, view, { open: true }))),
       );
     },
   };

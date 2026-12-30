@@ -33,13 +33,13 @@ interface Feed extends WidgetView {
 }
 
 /** A list that grows at the top, from one server or from all of them. */
-export function feed<T>(widget: Widget, store: Store, source: Source<T>, above?: HTMLElement): Feed {
+export function feed<T>(widget: Widget, store: Store, source: Source<T>): Feed {
   const answers = new Map<number, T>();
   /** What went wrong at the last read. The rows of the one before stay. */
   const errors = new Map<number, Error>();
   const notes = h("div", { class: "notes" });
   const list = h("ul", { class: "feed", tabindex: 0, "aria-label": t(`kind.${widget.kind}`) });
-  const element = h("div", { class: "feed-widget" }, above, notes, list);
+  const element = h("div", { class: "feed-widget" }, notes, list);
   let elements = new Map<string, { element: HTMLElement; stamp: string }>();
   /** The reads on their way. A slow server is asked again only after it has answered. */
   const pending = new Set<string>();

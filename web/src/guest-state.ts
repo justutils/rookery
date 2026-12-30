@@ -12,6 +12,8 @@ export interface Filter {
   node: number | null;
   kind: "vm" | "container" | null;
   state: GuestState | null;
+  /** Running, or anything else. */
+  on: boolean | null;
   tag: string | null;
   text: string;
 }
@@ -33,6 +35,7 @@ export function matches({ node, guest }: Row, filter: Filter): boolean {
     (filter.node === null || node.node.id === filter.node) &&
     (filter.kind === null || status.kind === filter.kind) &&
     (filter.state === null || guest.state === filter.state) &&
+    (filter.on === null || (guest.state === "running") === filter.on) &&
     (filter.tag === null || status.tags.includes(filter.tag)) &&
     // A MAC address can come with dashes.
     words.some((word) => word.toLowerCase().includes(text) || word.toLowerCase() === text.replaceAll("-", ":"))
@@ -49,6 +52,7 @@ export function filterOf(query: string): Filter {
     node: Number.isInteger(node) ? node : null,
     kind: kind === "vm" || kind === "container" ? kind : null,
     state: STATES.includes(state) ? state : null,
+    on: { true: true, false: false }[values.get("on") ?? ""] ?? null,
     tag: values.get("tag") || null,
     text: values.get("text") ?? "",
   };
@@ -70,6 +74,13 @@ export function sorted(rows: Row[]): Row[] {
   return [...rows].sort(
     (a, b) => alarm(a) - alarm(b) || place(a) - place(b) || a.guest.status.vmid - b.guest.status.vmid,
   );
+}
+
+/** The rows of each server together, in the order of its first one: a server with an alarm comes first. */
+export function grouped(rows: Row[]): Row[][] {
+  const groups = new Map<number, Row[]>();
+  for (const row of rows) groups.set(row.node.node.id, [...(groups.get(row.node.node.id) ?? []), row]);
+  return [...groups.values()];
 }
 
 export function describeGuest({ status, state }: GuestView): { label: Key; tone: Tone } {

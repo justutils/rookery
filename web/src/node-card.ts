@@ -1,11 +1,14 @@
 import { call, messageOf } from "./api.ts";
-import { h } from "./dom.ts";
+import { type Child, h, icon } from "./dom.ts";
 import { cancelButton, openDialog, restoreFocus, taskForm } from "./form.ts";
-import { duration, moment, t } from "./i18n.ts";
+import { counted, duration, moment, t } from "./i18n.ts";
+import { ICONS } from "./icons.ts";
+import { menuButton } from "./menu.ts";
 import { addressOf, editNode, panelAddress } from "./node-form.ts";
 import { confirmPower } from "./power-dialog.ts";
 import { type Action, actions, describe, needsNewCertificate } from "./status.ts";
 import { privilegeHint } from "./privilege.ts";
+import type { Store } from "./store.ts";
 import type { NodeView } from "./types.ts";
 
 interface Card {
@@ -22,7 +25,7 @@ export interface CardList {
 }
 
 /** The cards of some nodes. */
-export function cardList(): CardList {
+export function cardList(store: Store): CardList {
   const element = h("div", { class: "cards" });
   const cards = new Map<number, Card>();
   const timer = setInterval(() => {
@@ -42,9 +45,10 @@ export function cardList(): CardList {
       const startedAt = view.uptime === null ? null : Date.now() / 1000 - view.uptime;
       // While it is on, the last contact changes all the time and is not shown.
       const seen = view.view.state === "online" || view.last_seen === null ? null : moment(view.last_seen);
-      const content = JSON.stringify([view.node, view.view, view.pve_version, view.missing_privileges, seen]);
+      const known = knownOf(view, store);
+      const content = JSON.stringify([view.node, view.view, view.pve_version, view.missing_privileges, seen, known]);
       if (cards.get(view.node.id)?.content === content) continue;
-      cards.set(view.node.id, { element: card(view, startedAt), content, startedAt });
+      cards.set(view.node.id, { element: card(view, startedAt, known), content, startedAt });
     }
     const wanted = nodes.map(({ node }) => cards.get(node.id)!.element);
     if (wanted.length !== element.children.length || wanted.some((card, i) => element.children[i] !== card)) {
@@ -78,6 +82,7 @@ function powerControls(view: NodeView): { buttons: HTMLElement[]; failure: HTMLE
     }
   };
   const buttons = actions(view).map((action) => {
+    const name = action === "reboot" ? "reboot" : action === "dismiss" ? "done" : "power";
     const button = h(
       "button",
       {
@@ -85,6 +90,7 @@ function powerControls(view: NodeView): { buttons: HTMLElement[]; failure: HTMLE
         "data-focus": `${node.id}-${action}`,
         onclick: () => void run(action, button),
       },
+      icon(ICONS[name]),
       t(`nodes.${action}`),
     );
     return button;
@@ -100,50 +106,62 @@ export function certificateButton(view: NodeView): HTMLElement | null {
   return h("button", { "data-focus": `${view.node.id}-certificate`, onclick: check }, t("nodes.check_certificate"));
 }
 
-function card(view: NodeView, startedAt: number | null): HTMLElement {
+interface Known {
+  guests: { on: number; all: number } | null;
+  updates: number | null;
+}
+
+function knownOf({ node }: NodeView, store: Store): Known {
+  const guests = store.guests.get(node.id);
+  const own = guests?.guests.filter(({ status }) => !status.template) ?? [];
+  return {
+    guests: guests && guests.at !== null ? { on: own.filter(({ state }) => state === "running").length, all: own.length } : null,
+    updates: store.updates.find(({ node_id }) => node_id === node.id)?.count ?? null,
+  };
+}
+
+function card(view: NodeView, startedAt: number | null, { guests, updates }: Known): HTMLElement {
   const { node } = view;
   const { label, tone, detail } = describe(view.view);
   const { buttons, failure } = powerControls(view);
   const message = "message" in view.view ? (view.view.message ?? "") : "";
   const online = view.view.state === "online";
-  const facts = online
-    ? [
-        view.pve_version && h("span", {}, t("nodes.version", { version: view.pve_version })),
-        startedAt !== null && h("span", { class: "uptime" }, uptimeText(startedAt)),
-      ]
-    : [view.last_seen !== null && h("span", {}, t("nodes.last_seen", { moment: moment(view.last_seen) }))];
-
   const isOff = view.view.state === "off" || view.view.state === "stopped_by_user";
-
+  const facts: [string, Child][] = [
+    [t("nodes.address"), addressOf(node)],
+    [t("server.version"), view.pve_version && t("nodes.version", { version: view.pve_version })],
+    [t("kind.guests"), guests && h("a", { href: `#/guests?node=${node.id}` }, online ? t("nodes.guests", guests) : String(guests.all))],
+    [t("nav.updates"), updates !== null && (updates > 0 ? h("a", { class: "attention", href: "#/updates" }, counted("package", updates)) : t("updates.none"))],
+    [t("nodes.when_off"), t(`nodes.mode_${node.mode}`)],
+  ];
+  const menu = menuButton(t("app.actions_of", { name: node.name }), `${node.id}-more`, () => [
+    { label: t("nodes.edit"), icon: "edit", run: () => editNode(node, false) },
+    { label: t("nodes.remove"), icon: "remove", tone: "danger", run: () => confirmRemoval(view) },
+  ]);
   return h(
     "article",
-    { class: `card ${tone}`, "aria-label": node.name, "data-focus": `${node.id}-card`, tabindex: -1 },
+    { class: `card node ${tone}`, "aria-label": node.name, "data-focus": `${node.id}-card`, tabindex: -1 },
     h(
       "div",
       { class: "head" },
+      h("i", { class: `status ${tone}`, "aria-hidden": "true" }),
       h("h2", {}, node.name),
-      h("span", { class: `state ${tone}` }, t(label)),
+      h("span", { class: `state plain ${tone}` }, t(label)),
+      online
+        ? startedAt !== null && h("span", { class: "hint uptime" }, uptimeText(startedAt))
+        : view.last_seen !== null && h("span", { class: "hint" }, t("nodes.last_seen", { moment: moment(view.last_seen) })),
+      menu,
     ),
-    h("p", { class: "facts" }, h("span", { class: "mono" }, addressOf(node)), ...facts),
     detail && h("p", { class: "detail" }, t(detail, { message })),
+    h("dl", { class: "pairs" }, ...facts.filter(([, value]) => value).flatMap(([name, value]) => [h("dt", {}, name), h("dd", {}, value)])),
     privilegeHint(view),
     isOff && !node.mac && h("p", { class: "hint" }, t("nodes.no_mac")),
     failure,
     h(
       "div",
       { class: "foot" },
-      h("div", { class: "actions" }, ...buttons),
-      h(
-        "div",
-        { class: "links" },
-        h(
-          "a",
-          { href: panelAddress(node), target: "_blank", rel: "noreferrer" },
-          t("nodes.open"),
-        ),
-        h("button", { class: "quiet", "data-focus": `${node.id}-edit`, onclick: () => editNode(node, false) }, t("nodes.edit")),
-        h("button", { class: "quiet", "data-focus": `${node.id}-remove`, onclick: () => confirmRemoval(view) }, t("nodes.remove")),
-      ),
+      ...buttons,
+      h("a", { class: "button apart", href: panelAddress(node), target: "_blank", rel: "noreferrer" }, icon(ICONS.open), t("nodes.open")),
     ),
   );
 }

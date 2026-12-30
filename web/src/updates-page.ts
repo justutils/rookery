@@ -4,6 +4,7 @@ import { counted, t } from "./i18n.ts";
 import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
 import type { NodeUpdates, Package } from "./types.ts";
+import { groupHead } from "./widgets/groups.ts";
 import { isOn, staleText } from "./widgets/scope.ts";
 import { updateFacts } from "./widgets/updates.ts";
 
@@ -45,8 +46,8 @@ export function updatesPage(store: Store): Page {
       const count = found && (found.packages.length > 0 ? counted("package", found.packages.length) : t("updates.none"));
       return h(
         "section",
-        { class: isOn(view) ? "card" : "card off", "aria-label": view.node.name },
-        h("div", { class: "group-head" }, h("h2", {}, view.node.name), stale !== null && h("span", { class: "hint" }, stale)),
+        { class: isOn(view) ? null : "off", "aria-label": view.node.name },
+        groupHead(view, stale, "h2"),
         h("p", {}, count ?? t("metric.none")),
         ...(found ? updateFacts({ ...found, count: found.packages.length }) : []),
         found && found.packages.length > 0 && h("ul", { class: "packages" }, ...found.packages.map(row)),
@@ -82,7 +83,7 @@ function row({ name, title, old, new: next, origin }: Package): HTMLElement {
     "li",
     {},
     h("div", {}, h("b", {}, name), title && h("p", { class: "hint" }, title)),
-    h("p", { class: "mono" }, old === null ? t("updates.new", { version: next }) : `${old} → ${next}`),
+    h("p", { class: "versions" }, old === null ? t("updates.new", { version: next }) : `${old} → ${next}`),
     h("p", { class: "hint" }, origin),
   );
 }
