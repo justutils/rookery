@@ -415,6 +415,15 @@ pub const CALLS: &[Call] = &[
     ),
 ];
 
+/// Calls that need one node where Proxmox VE speaks of its whole cluster. Its own format cannot
+/// say which node, so it does not serve them.
+pub const ONE_NODE: &[Call] = &[
+    get("/version", SEE_NODE, &[], Work::Pass),
+    get("/cluster/status", SEE_NODE, &[], Work::Pass),
+    // The first free ID. It says something about the guests.
+    get("/cluster/nextid", Need::Node(&[VmAudit]), &[], Work::Pass),
+];
+
 /// The privilege for one option of a guest. Those without one are not served.
 pub(super) fn option_privilege(kind: GuestKind, option: &str) -> Option<Privilege> {
     Some(match (kind, option) {
@@ -427,10 +436,10 @@ pub(super) fn option_privilege(kind: GuestKind, option: &str) -> Option<Privileg
 }
 
 /// What stands in the braces of an address: the name there, and the text that the client wrote.
-pub type Places = Vec<(&'static str, String)>;
+pub type Places<'a> = Vec<(&'a str, String)>;
 
 /// Reads an address. There is nothing if it is not of this form.
-pub fn places(form: &'static str, parts: &[String]) -> Option<Places> {
+pub fn places<'a>(form: &'a str, parts: &[String]) -> Option<Places<'a>> {
     let wanted: Vec<_> = form[1..].split('/').collect();
     if wanted.len() != parts.len() {
         return None;

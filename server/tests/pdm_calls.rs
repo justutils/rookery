@@ -1,5 +1,6 @@
 //! The calls in the format of PDM, compared with its description.
 
+use rookery::gateway::{CALLS, ONE_NODE, ROUTES};
 use serde_json::{Value, json};
 
 fn description() -> Vec<Value> {
@@ -31,5 +32,43 @@ fn description_is_that_of_pdm() {
             .iter()
             .any(|end| path.ends_with(end));
         assert!(!guest || call["method"] == "GET", "{call}");
+    }
+}
+
+/// The names between braces are parts of the address.
+fn places(path: &str) -> Vec<&str> {
+    let parts = path.split('/').filter_map(|part| part.strip_prefix('{'));
+    parts.map(|part| part.trim_end_matches('}')).collect()
+}
+
+#[test]
+fn routes_are_those_of_pdm() {
+    let all = description();
+    for route in ROUTES {
+        let name = format!("{} {}", route.method, route.path);
+        let found = all.iter().find(|call| {
+            call["method"] == route.method.as_str() && call["path"].as_str() == Some(route.path)
+        });
+        let known = found.unwrap_or_else(|| panic!("{name} is not in PDM"));
+        let params = known["params"].as_object();
+        let has = |param: &str| {
+            params.is_some_and(|all| all.keys().any(|one| one.trim_end_matches('?') == param))
+        };
+        for param in route.params {
+            assert!(has(param), "{name} has no parameter {param}");
+        }
+        // What PDM asks for must be accepted.
+        for needed in params.into_iter().flat_map(|all| all.keys()) {
+            let served = route.params.contains(&needed.as_str())
+                || places(route.path).contains(&needed.as_str());
+            assert!(needed.ends_with('?') || served, "{name} needs {needed}");
+        }
+        let Some(path) = route.call else {
+            assert_eq!(route.method, "GET", "{name} changes nothing");
+            continue;
+        };
+        let mut core = ONE_NODE.iter().chain(CALLS);
+        let core = core.any(|call| call.method == route.method && call.path == path);
+        assert!(core, "{name} has no call in the core");
     }
 }

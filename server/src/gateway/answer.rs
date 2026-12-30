@@ -1,10 +1,17 @@
-//! Answers with the shape and the headers of Proxmox.
+//! Answers with the shape and the headers of Proxmox VE or of PDM.
 
 use axum::body::Body;
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use hyper::ext::ReasonPhrase;
 use serde_json::{Map, Value, json};
+
+/// Which of the two APIs a client speaks. The first word of its token says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Pve,
+    Pdm,
+}
 
 #[derive(Debug)]
 pub struct Answer {
@@ -12,6 +19,8 @@ pub struct Answer {
     /// For the status line, where Proxmox puts the text of an error.
     reason: Option<String>,
     body: Value,
+    /// For PDM the body of an error is only its text.
+    plain: bool,
     /// The task that the node started, with its real ID.
     pub upid: Option<String>,
 }
@@ -27,6 +36,7 @@ impl Answer {
             status: 200,
             reason: None,
             body,
+            plain: false,
             upid: None,
         }
     }
@@ -36,7 +46,16 @@ impl Answer {
             status,
             reason: Some(message.to_owned()),
             body: json!({ "data": null, "message": message }),
+            plain: false,
             upid: None,
+        }
+    }
+
+    /// An error of PDM.
+    pub fn plain(status: u16, message: &str) -> Answer {
+        Answer {
+            plain: true,
+            ..Answer::error(status, message)
         }
     }
 
@@ -59,9 +78,10 @@ impl Answer {
     }
 }
 
-impl IntoResponse for Answer {
-    fn into_response(self) -> Response {
+impl Answer {
+    pub fn into_response(self, format: Format) -> Response {
         let body = match &self.body {
+            _ if self.plain => Body::from(self.reason.clone().unwrap_or_default()),
             Value::Null => Body::empty(),
             body => Body::from(body.to_string()),
         };
@@ -70,7 +90,6 @@ impl IntoResponse for Answer {
             StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         let headers = response.headers_mut();
         for (name, value) in [
-            (header::SERVER, "pve-api-daemon/3.0"),
             (header::CACHE_CONTROL, "max-age=0"),
             (header::PRAGMA, "no-cache"),
         ] {
@@ -80,6 +99,11 @@ impl IntoResponse for Answer {
             let json = HeaderValue::from_static("application/json;charset=UTF-8");
             headers.insert(header::CONTENT_TYPE, json);
         }
+        if format == Format::Pdm {
+            return response;
+        }
+        let server = HeaderValue::from_static("pve-api-daemon/3.0");
+        headers.insert(header::SERVER, server);
         // Only the first line fits there.
         let line = self.reason.as_deref().and_then(|text| text.lines().next());
         if let Some(Ok(reason)) = line.map(|line| ReasonPhrase::try_from(line.to_owned())) {

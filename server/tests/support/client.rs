@@ -31,12 +31,23 @@ pub struct Reply {
     pub reason: String,
     pub headers: reqwest::header::HeaderMap,
     pub body: Value,
+    /// The body as it came. The errors of PDM are only text.
+    pub text: String,
 }
 
 impl Reply {
     pub fn data(&self) -> &Value {
         assert_eq!(self.status, 200, "{} {}", self.reason, self.body);
         &self.body["data"]
+    }
+
+    /// An error of PDM, whose body is only the text.
+    pub fn plain(&self) -> (u16, &str) {
+        assert_eq!(
+            self.headers["content-type"],
+            "application/json;charset=UTF-8"
+        );
+        (self.status, &self.text)
     }
 
     /// The status, with the text of the status line.
@@ -105,6 +116,25 @@ impl<'a> Client<'a> {
         Self::with(server, admin, "full", json!([{ "privileges": open }])).await
     }
 
+    /// The same token in the format of PDM.
+    pub fn pdm(&self) -> Client<'a> {
+        let (name, secret) = self.header.rsplit_once('=').unwrap();
+        let name = name.replace("PVEAPIToken=rookery@pve", "PDMAPIToken=rookery@pdm");
+        Client {
+            server: self.server,
+            http: http1(),
+            id: self.id,
+            header: format!("{name}:{secret}"),
+        }
+    }
+
+    pub async fn json(&self, method: Method, path: &str, body: Value) -> Reply {
+        let url = self.server.url(&format!("/api2/json{path}"));
+        let request = self.http.request(method, url).json(&body);
+        let request = request.header("authorization", &self.header);
+        reply(request.send().await.unwrap()).await
+    }
+
     pub async fn get(&self, path: &str) -> Reply {
         self.send(Method::GET, path, &[]).await
     }
@@ -137,5 +167,6 @@ pub async fn reply(response: reqwest::Response) -> Reply {
             .unwrap_or_default(),
         headers,
         body: serde_json::from_str(&text).unwrap_or(Value::Null),
+        text,
     }
 }

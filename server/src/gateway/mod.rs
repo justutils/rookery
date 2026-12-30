@@ -1,25 +1,28 @@
-//! The API that looks like the one of a Proxmox VE cluster made of all the nodes.
+//! The API for other programs. It has two formats: the one of Proxmox VE, as one cluster made of
+//! all the nodes, and the one of Proxmox Datacenter Manager, as one remote for each node.
 //!
 //! A request goes through these steps: the token, the call, the node and the guest that
 //! the address names, the permission, the parameters, and at last the node itself.
 
 mod answer;
 mod core;
+mod pdm;
 mod privileges;
 mod pve;
 mod record;
 mod tokens;
 
-pub use core::calls::{CALLS, Call, Need};
+pub use core::calls::{CALLS, Call, Need, ONE_NODE};
+pub use pdm::{ROUTES, Route};
 pub use privileges::Privilege;
 pub use record::{Entry, Record};
 pub use tokens::{Grant, Place, Target, Token, TokenError, Tokens, is_token_name};
 
-use axum::body::to_bytes;
+use axum::body::{Body, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::request::Parts;
 use axum::http::{Method, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use serde_json::{Map as Object, Value, json};
 use tokio::sync::Semaphore;
 
@@ -27,7 +30,7 @@ pub(crate) use tokens::unescape;
 
 use crate::AppState;
 use crate::nodes::Node;
-use answer::Answer;
+use answer::{Answer, Format};
 use core::Fault;
 use core::calls::Places;
 
@@ -44,39 +47,126 @@ type Params = Vec<(String, String)>;
 
 /// What an address names, for the record.
 struct Named {
-    call: &'static Call,
+    method: Method,
+    /// The address of the call of the core, so it has one name in both formats.
+    call: &'static str,
     /// As the client wrote it, whether it exists or not.
     name: String,
     node: Option<Node>,
     vmid: Option<u32>,
 }
 
-/// Answers every request under `/api2`.
-pub async fn serve(State(state): State<AppState>, request: Request) -> Response {
-    match respond(&state, request).await {
-        Ok(answer) | Err(answer) => answer.into_response(),
+/// A served call of one of the formats.
+enum Found {
+    Pve(pve::Found),
+    Pdm(pdm::Found),
+}
+
+impl Found {
+    fn places(&self) -> &Places<'static> {
+        match self {
+            Found::Pve(found) => found.places(),
+            Found::Pdm(found) => found.places(),
+        }
+    }
+
+    fn named(&self) -> Named {
+        match self {
+            Found::Pve(found) => found.named(),
+            Found::Pdm(found) => found.named(),
+        }
+    }
+
+    async fn answer(
+        &self,
+        state: &AppState,
+        token: Token,
+        params: Result<Params, Fault>,
+    ) -> Answer {
+        match self {
+            Found::Pve(found) => found.answer(state, token, params).await,
+            Found::Pdm(found) => found.answer(state, token, params).await,
+        }
     }
 }
 
-async fn respond(state: &AppState, request: Request) -> Result<Answer, Answer> {
+impl Format {
+    fn of(parts: &Parts) -> Format {
+        if authorization(parts).trim().starts_with("PDMAPIToken") {
+            Format::Pdm
+        } else {
+            Format::Pve
+        }
+    }
+
+    fn internal(self, error: &anyhow::Error) -> Answer {
+        match self {
+            Format::Pve => pve::internal(error),
+            Format::Pdm => pdm::internal(error),
+        }
+    }
+}
+
+/// Answers every request under `/api2`.
+pub async fn serve(State(state): State<AppState>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
-    let path = parts.uri.path().strip_prefix(BASE);
+    let format = Format::of(&parts);
+    answer(&state, parts, body, format).await
+}
+
+/// The same on the port of Proxmox VE, which knows only its own format.
+pub async fn serve_pve(State(state): State<AppState>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    answer(&state, parts, body, Format::Pve).await
+}
+
+async fn answer(state: &AppState, parts: Parts, body: Body, format: Format) -> Response {
+    match respond(state, parts, body, format).await {
+        Ok(answer) | Err(answer) => answer.into_response(format),
+    }
+}
+
+async fn respond(
+    state: &AppState,
+    parts: Parts,
+    body: Body,
+    format: Format,
+) -> Result<Answer, Answer> {
+    let full = parts.uri.path();
+    let path = full.strip_prefix(BASE);
     // Proxmox has other formats too, for its own pages.
     let path = path
         .and_then(|path| path.strip_prefix("/json"))
         .filter(|path| path.is_empty() || path.starts_with('/'));
-    let path = path.ok_or_else(|| Answer::bare(501, "no such uri"))?;
-    let token = enter(state, &parts).await?;
+    if path.is_none() && format == Format::Pve {
+        return Err(Answer::bare(501, "no such uri"));
+    }
+    let token = enter(state, &parts, format).await?;
 
     let nodes = state.nodes.list().await;
-    let nodes = nodes.map_err(|error| pve::internal(&error))?;
-    let found = split(path).and_then(|names| pve::Found::new(nodes, &parts.method, &names));
-    let found = found.ok_or_else(|| {
-        let shown = tokens::unescape(path).unwrap_or_else(|| path.to_owned());
-        pve::no_call(&parts.method, if shown.is_empty() { "/" } else { &shown })
-    })?;
+    let nodes = nodes.map_err(|error| format.internal(&error))?;
+    let names = path.and_then(split);
+    let found = match format {
+        Format::Pve => {
+            let found = names.and_then(|names| pve::Found::new(nodes, &parts.method, &names));
+            let shown = path.and_then(tokens::unescape);
+            let shown = shown.unwrap_or_else(|| path.unwrap_or_default().to_owned());
+            let shown = if shown.is_empty() { "/" } else { &shown };
+            let found = found.map(Found::Pve);
+            found.ok_or_else(|| pve::no_call(&parts.method, shown))?
+        }
+        Format::Pdm => {
+            let names = names.as_deref();
+            let found = names.and_then(|names| pdm::Found::new(nodes, &parts.method, names));
+            let found = found.map(Found::Pdm);
+            found.ok_or_else(|| pdm::no_call(&parts.method, full, names))?
+        }
+    };
     let body = to_bytes(body, LONGEST_BODY).await;
-    let body = body.map_err(|_| Answer::bare(413, "Request Entity Too Large"))?;
+    let body = body.map_err(|_| match format {
+        Format::Pve => Answer::bare(413, "Request Entity Too Large"),
+        Format::Pdm => Answer::plain(413, "Request Entity Too Large"),
+    })?;
     let params = read_params(&parts, &body, found.places());
     if parts.method == Method::GET {
         return Ok(found.answer(state, token, params).await);
@@ -101,7 +191,7 @@ async fn respond(state: &AppState, request: Request) -> Result<Answer, Answer> {
         }
         answer
     });
-    change.await.map_err(|error| pve::internal(&error.into()))
+    change.await.map_err(|error| format.internal(&error.into()))
 }
 
 /// What is known of a change before it happens.
@@ -119,8 +209,8 @@ fn trace(state: &AppState, token: &Token, named: &Named, params: Option<&Params>
         time: state.clock.now(),
         token_id: token.id,
         token: token.name.clone(),
-        method: named.call.method.to_string(),
-        call: named.call.path.to_owned(),
+        method: named.method.to_string(),
+        call: named.call.to_owned(),
         node: named.name.chars().take(LONGEST_NAME).collect(),
         node_id: named.node.as_ref().map(|node| node.id),
         vmid: named.vmid,
@@ -132,17 +222,27 @@ fn trace(state: &AppState, token: &Token, named: &Named, params: Option<&Params>
     }
 }
 
-/// The token of the request. Without a good one, the answer comes late.
-async fn enter(state: &AppState, parts: &Parts) -> Result<Token, Answer> {
+fn authorization(parts: &Parts) -> &str {
     let header = parts.headers.get(header::AUTHORIZATION);
-    let header = header
+    header
         .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    if let Some(token) = state.tokens.check(header, state.clock.now()).await {
+        .unwrap_or_default()
+}
+
+/// The token of the request. Without a good one, the answer comes late.
+async fn enter(state: &AppState, parts: &Parts, format: Format) -> Result<Token, Answer> {
+    let header = authorization(parts);
+    // The port of Proxmox VE does not take the word of the other.
+    if Format::of(parts) == format
+        && let Some(token) = state.tokens.check(header, state.clock.now()).await
+    {
         return Ok(token);
     }
     if let Ok(_waiting) = WAITING.try_acquire() {
         tokio::time::sleep(state.config.timing.wrong_token).await;
+    }
+    if format == Format::Pdm {
+        return Err(Answer::plain(401, "authentication failed"));
     }
     let text = if header.contains("PVEAPIToken") {
         "invalid token value!"
@@ -169,7 +269,7 @@ fn split(path: &str) -> Option<Vec<String>> {
 }
 
 /// The parameters of the body and of the address, without those that the address has already.
-fn read_params(parts: &Parts, body: &[u8], places: &Places) -> Result<Params, Fault> {
+fn read_params(parts: &Parts, body: &[u8], places: &Places<'_>) -> Result<Params, Fault> {
     let bad = || Fault::Unreadable;
     let mut params = Params::new();
     let mut add = |new: Params| {

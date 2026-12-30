@@ -93,7 +93,8 @@ impl<'a> Ask<'a> {
             return Err(refused(call));
         }
 
-        if call.path.contains("{node}") && node.is_none() {
+        let of_node = matches!(call.need, Need::Node(_) | Need::Guest(_));
+        if (of_node || call.path.contains("{node}")) && node.is_none() {
             return Err(Fault::NoNode);
         }
         for (name, _) in &params {
@@ -115,7 +116,9 @@ impl<'a> Ask<'a> {
             let task = upid.as_ref();
             let task = task.and_then(|upid| crate::pve::task_path(upid).ok());
             if call.path.contains("{upid}") && task.is_none() {
-                errors.insert("upid".into(), json!("no such task"));
+                errors
+                    .entry("upid")
+                    .or_insert_with(|| json!("no such task"));
             }
             for part in call.path[1..].split('/') {
                 path.push('/');
@@ -149,6 +152,13 @@ impl<'a> Ask<'a> {
 
     pub fn may(&self, privilege: Privilege, target: Target) -> bool {
         self.token.may(privilege, target, &self.state.guests)
+    }
+
+    /// Whether the token has a permission for the node, or for something in it. Without a node,
+    /// whether it has one for all of them.
+    pub fn reaches(&self, node: Option<&Node>) -> bool {
+        let id = node.map(|node| node.id);
+        self.token.reaches(id, &self.state.guests)
     }
 
     /// Asks the node who has the ID now, when a permission is for that guest alone. Another

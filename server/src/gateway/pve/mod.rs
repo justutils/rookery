@@ -21,7 +21,7 @@ use ids::Map;
 /// A served call, with what its address names.
 pub struct Found {
     call: &'static Call,
-    places: Places,
+    places: Places<'static>,
     map: Map,
     node: Option<Node>,
     vmid: Option<u32>,
@@ -45,13 +45,14 @@ impl Found {
         Some(found)
     }
 
-    pub fn places(&self) -> &Places {
+    pub fn places(&self) -> &Places<'static> {
         &self.places
     }
 
     pub fn named(&self) -> Named {
         Named {
-            call: self.call,
+            method: self.call.method.clone(),
+            call: self.call.path,
             name: self.place("node").to_owned(),
             node: self.node.clone(),
             vmid: self.vmid,
@@ -361,7 +362,7 @@ impl Found {
                 answer.with_errors(errors.collect())
             }
             Fault::NodeToken => Answer::error(500, "authentication failure\n"),
-            Fault::Locked { guest, running } => locked(guest, running, id),
+            Fault::Locked { guest, running } => Answer::error(500, &locked(guest, running, id)),
             Fault::Busy => Answer::error(500, "the node is already shutting down\n"),
             Fault::Internal(error) => internal(&error),
         }
@@ -378,7 +379,8 @@ pub fn internal(error: &anyhow::Error) -> Answer {
 }
 
 /// The answer of Proxmox while another action holds the guest.
-fn locked(guest: GuestId, running: Action, id: &str) -> Answer {
+/// What Proxmox says while another action holds a guest.
+pub fn locked(guest: GuestId, running: Action, id: &str) -> String {
     let lock = match running {
         Action::SnapshotCreate => Some("snapshot"),
         Action::SnapshotRollback => Some("rollback"),
@@ -393,11 +395,10 @@ fn locked(guest: GuestId, running: Action, id: &str) -> Answer {
         GuestKind::Container => ("CT", format!("/run/lock/lxc/pve-config-{id}.lock")),
         GuestKind::Vm => ("VM", format!("/var/lock/qemu-server/lock-{id}.conf")),
     };
-    let text = match lock {
+    match lock {
         Some(lock) => format!("{kind} is locked ({lock})\n"),
         None => format!("can't lock file '{file}' - got timeout\n"),
-    };
-    Answer::error(500, &text)
+    }
 }
 
 /// A node that is off, and the guests it had.
