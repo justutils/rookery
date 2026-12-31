@@ -253,6 +253,27 @@ impl Poller {
         self.shared.updates_changes.subscribe()
     }
 
+    /// Takes a list that was not read by the poller.
+    pub(crate) async fn record_updates(&self, updates: NodeUpdates) {
+        let id = updates.node_id;
+        let current = lock(&self.shared.watched)
+            .get(&id)
+            .map(|watched| watched.current.clone());
+        if let Some(current) = current {
+            self.set_updates(&*current.lock().await, Some(updates))
+                .await;
+        }
+    }
+
+    pub(crate) fn updates_of(&self, id: i64) -> Option<Arc<NodeUpdates>> {
+        lock(&self.shared.updates).get(&id).cloned()
+    }
+
+    /// Makes the pages look again at what the nodes do with their updates.
+    pub(crate) fn touch_updates(&self) {
+        self.shared.updates_changes.send_modify(|count| *count += 1);
+    }
+
     /// Holds a node still: until the result is dropped, nothing else changes its state.
     pub async fn act(&self, id: i64) -> Option<Acting> {
         let current = lock(&self.shared.watched).get(&id)?.current.clone();

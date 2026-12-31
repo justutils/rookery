@@ -117,6 +117,8 @@ pub fn router(state: AppState) -> Router {
         .route("/tokens", get(tokens::list).post(tokens::create))
         .route("/tokens/actions", get(tokens::actions))
         .route("/tokens/{id}", put(tokens::update).delete(tokens::revoke))
+        .route("/nodes/{id}/updates/check", post(updates::check))
+        .route("/nodes/{id}/updates/changes", get(updates::changes))
         .route("/nodes/{id}/update-history", get(updates::history))
         .route(
             "/nodes/{id}/update-history/{start}/{index}/changes",

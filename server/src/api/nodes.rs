@@ -193,6 +193,7 @@ pub async fn remove(
     state.jobs.remove_node(id);
     state.tokens.remove_node(id);
     state.roots.remove_node(id);
+    state.checks.remove_node(id);
     state.cache.forget(id);
     tracing::info!("server {id} removed");
     Ok(StatusCode::NO_CONTENT)

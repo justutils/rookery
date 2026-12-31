@@ -360,9 +360,14 @@ async fn answer(State(shared): State<Arc<Mutex<Shared>>>, request: Request) -> R
         // An answer for this very query comes first.
         let query = parts.uri.query().unwrap_or_default();
         let exact = (method.clone(), format!("{path}?{query}"));
+        // Then one only for who has a ticket.
+        let root = (format!("root {method}"), path.to_owned());
+        let root = shared.answers.get(&root);
+        let root = root.filter(|_| parts.headers.contains_key("cookie"));
         shared
             .answers
             .get(&exact)
+            .or(root)
             .or_else(|| shared.answers.get(&(method, path.to_owned())))
             .map(|answer| (answer.status, answer.data.clone(), answer.delay))
     };

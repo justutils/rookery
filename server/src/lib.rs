@@ -54,6 +54,7 @@ use crate::poller::Poller;
 use crate::root::Roots;
 use crate::secrets::SecretBox;
 use crate::settings::SettingsStore;
+use crate::updates::Checks;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -71,6 +72,7 @@ pub struct AppState {
     pub roots: Roots,
     pub settings: SettingsStore,
     pub consoles: Consoles,
+    pub checks: Checks,
     pub tokens: Tokens,
     pub record: Record,
     /// Where the API answers alone, once it does.
@@ -124,6 +126,7 @@ impl AppState {
             jobs: Jobs::new(db.clone(), clock.clone()),
             settings: SettingsStore::new(db.clone()),
             consoles: Consoles::default(),
+            checks: Checks::default(),
             record: Record::new(db.clone()),
             api_port: Arc::default(),
             tokens: Tokens::load(db.clone()).await?,

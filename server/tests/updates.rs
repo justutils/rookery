@@ -5,7 +5,7 @@ use std::time::Duration;
 use reqwest::Method;
 use serde_json::{Value, json};
 use support::fake_pve::FakePve;
-use support::{Admin, TestServer, node_input};
+use support::{Admin, Events, TestServer, node_input};
 
 const PENDING: &str = "/nodes/node-a/apt/update";
 const TASKS: &str = "/nodes/node-a/tasks";
@@ -21,6 +21,8 @@ async fn node_with(version: &str) -> FakePve {
     let mut status: Value = serde_json::from_str(text).unwrap();
     status["pveversion"] = json!(format!("pve-manager/{version}/0123456789abcdef"));
     fake.respond("GET", "/nodes/node-a/status", 200, status);
+    let release = json!({ "version": version, "release": "9.2", "repoid": "x" });
+    fake.respond("GET", "/version", 200, release);
     let read = |text| serde_json::from_str::<Value>(text).unwrap();
     let history = read(include_str!("fixtures/pve/apt-history.json"));
     let changes = read(include_str!("fixtures/pve/apt-changelogs.json"));
@@ -319,4 +321,211 @@ async fn long_changes_are_cut() {
     let text = log["text"].as_str().unwrap();
     assert!(log["cut"] == true && text.len() <= 1024 * 1024);
     assert!(text.starts_with("0123456789\n") && text.ends_with("end"));
+}
+
+const REFRESH: &str = "UPID:node-a:0000000A:00000001:6B49D200:aptupdate::root@pam:";
+const REFRESHED: &str =
+    "/nodes/node-a/tasks/UPID:node-a:0000000A:00000001:6B49D200:aptupdate::root@pam:/status";
+const PENDING_CHANGES: &str = "/nodes/node-a/apt/update-changelogs";
+const ROOT: &str = "root password of the node";
+
+/// What only root can do on a node, which finds one update.
+fn let_root_check(fake: &FakePve) {
+    fake.set_root(ROOT, None);
+    fake.respond("root POST", PENDING, 200, json!(REFRESH));
+    fake.respond(
+        "root GET",
+        REFRESHED,
+        200,
+        json!({ "status": "stopped", "exitstatus": "OK" }),
+    );
+    let list = json!([{ "Package": "example", "OldVersion": "1", "Version": "2", "Origin": "x" }]);
+    fake.respond("root GET", PENDING, 200, list);
+    let changes = include_str!("fixtures/pve/apt-changelogs.json");
+    let changes = serde_json::from_str(changes).unwrap();
+    fake.respond("root GET", PENDING_CHANGES, 200, changes);
+}
+
+async fn check(admin: &Admin<'_>, id: i64, body: Value) -> (u16, Value) {
+    let path = format!("/api/nodes/{id}/updates/check");
+    let (status, body) = admin.send(Method::POST, &path, body).await;
+    (status, body["error"]["code"].clone())
+}
+
+fn proof() -> Value {
+    json!({ "proof": { "password": ROOT } })
+}
+
+/// The state of the check in the next event that `wanted` accepts.
+async fn event(events: &mut Events, wanted: impl Fn(&Value) -> bool) -> Value {
+    loop {
+        let next = events.next_of("updates");
+        let next = tokio::time::timeout(Duration::from_secs(5), next).await;
+        let list = next.expect("no such event").unwrap();
+        if wanted(&list[0]) {
+            return list[0].clone();
+        }
+    }
+}
+
+#[tokio::test]
+async fn check_reads_everything() {
+    for version in ["9.2.30", "9.2.31"] {
+        let (server, fake) = (TestServer::start().await, node_with(version).await);
+        let admin = server.set_up().await;
+        let_root_check(&fake);
+        let id = add(&admin, &fake).await;
+        wait_for(&admin, |list| list[0].is_object()).await;
+        let changes = format!("/api/nodes/{id}/updates/changes");
+        assert_eq!(admin.get(&changes).await.1["error"]["code"], "not_checked");
+        // The node lists the same afterwards.
+        let list =
+            json!([{ "Package": "example", "OldVersion": "1", "Version": "2", "Origin": "x" }]);
+        if version == "9.2.31" {
+            fake.respond("GET", PENDING, 200, list);
+        }
+        let mut events = admin.events().await;
+        server.clock.advance(50);
+        assert_eq!(check(&admin, id, proof()).await, (202, Value::Null));
+        let done = event(&mut events, |node| {
+            node["count"] == 1 && node["check"].is_null()
+        })
+        .await;
+        assert_eq!(done["list_needs_root"], version == "9.2.30");
+        assert_eq!(done["listed_at"], 1_800_000_050);
+        let list = admin.get("/api/updates").await.1;
+        assert_eq!(list[0]["packages"][0]["name"], "example");
+
+        let asked = fake.requests();
+        let asks = |method: &str, path: &str| {
+            let asked = asked
+                .iter()
+                .filter(|one| one.method == method && one.path == path);
+            asked.filter(|one| !one.cookie.is_empty()).count()
+        };
+        assert_eq!((asks("POST", PENDING), asks("GET", PENDING)), (1, 1));
+        let (status, body) = admin.get(&changes).await;
+        if version == "9.2.30" {
+            assert_eq!((status, asks("GET", PENDING_CHANGES)), (404, 0));
+        } else {
+            assert_eq!((status, asks("GET", PENDING_CHANGES)), (200, 1));
+            assert_eq!(body["packages_of"], 1_800_000_050);
+            assert_eq!(body["list"][0]["source"], "example");
+        }
+    }
+}
+
+#[tokio::test]
+async fn check_needs_the_password() {
+    let (server, fake) = (TestServer::start().await, node_with("9.2.31").await);
+    let admin = server.set_up().await;
+    let_root_check(&fake);
+    let id = add(&admin, &fake).await;
+    wait_for(&admin, |list| list[0].is_object()).await;
+    let nothing = check(&admin, id, json!({})).await;
+    assert_eq!(nothing, (403, json!("root_password_needed")));
+    let wrong = json!({ "proof": { "password": "no" } });
+    let wrong = check(&admin, id, wrong).await;
+    assert_eq!(wrong, (403, json!("root_password_wrong")));
+    fake.set_root(ROOT, Some((r#"{"totp":true}"#, "314159")));
+    let code = check(&admin, id, proof()).await;
+    assert_eq!(code, (403, json!("root_code_needed")));
+    let asked = fake.requests();
+    assert!(
+        !asked
+            .iter()
+            .any(|one| one.method == "POST" && one.path != "/access/ticket")
+    );
+    // A failed one leaves the place free.
+    fake.set_root(ROOT, None);
+    assert_eq!(check(&admin, id, proof()).await.0, 202);
+}
+
+#[tokio::test]
+async fn failed_check_says_why() {
+    let (server, fake) = (TestServer::start().await, node_with("9.2.31").await);
+    let admin = server.set_up().await;
+    let_root_check(&fake);
+    let failed = json!({ "status": "stopped", "exitstatus": "command 'apt-get update' failed: exit code 100" });
+    fake.respond("root GET", REFRESHED, 200, failed);
+    let id = add(&admin, &fake).await;
+    let before = wait_for(&admin, |list| list[0].is_object()).await;
+    let mut events = admin.events().await;
+    assert_eq!(check(&admin, id, proof()).await.0, 202);
+    let done = event(&mut events, |node| node["check"]["state"] == "failed").await;
+    let message = done["check"]["message"].as_str().unwrap();
+    assert!(message.contains("exit code 100"), "{message}");
+    assert_eq!(admin.get("/api/updates").await.1, before);
+}
+
+#[tokio::test]
+async fn one_check_at_a_time() {
+    let (server, fake) = (TestServer::start().await, node_with("9.2.31").await);
+    let admin = server.set_up().await;
+    let_root_check(&fake);
+    fake.respond("root GET", REFRESHED, 200, json!({ "status": "running" }));
+    let id = add(&admin, &fake).await;
+    wait_for(&admin, |list| list[0].is_object()).await;
+    let mut events = admin.events().await;
+    assert_eq!(check(&admin, id, proof()).await.0, 202);
+    event(&mut events, |node| node["check"]["state"] == "running").await;
+    let second = check(&admin, id, proof()).await;
+    assert_eq!(second, (409, json!("updates_busy")));
+    let logins = fake.requests();
+    let logins = logins.iter().filter(|one| one.path == "/access/ticket");
+    assert_eq!(logins.count(), 1);
+    // It is never over by itself: after 10 minutes nobody waits any more.
+    server.clock.advance(601);
+    let done = event(&mut events, |node| node["check"]["state"] == "failed").await;
+    assert_eq!(done["check"]["message"], "");
+    assert_eq!(check(&admin, id, proof()).await.0, 202);
+}
+
+#[tokio::test]
+async fn changes_go_with_their_list() {
+    let (server, mut fake) = (TestServer::start().await, node_with("9.2.31").await);
+    let admin = server.set_up().await;
+    let_root_check(&fake);
+    let id = add(&admin, &fake).await;
+    wait_for(&admin, |list| list[0].is_object()).await;
+    check(&admin, id, proof()).await;
+    wait_for(&admin, |list| list[0]["packages"][0]["name"] == "example").await;
+    let changes = format!("/api/nodes/{id}/updates/changes");
+    // They are there before the new list is.
+    assert_eq!(admin.get(&changes).await.0, 200);
+    // The node lists something else the next time.
+    fake.stop();
+    admin
+        .wait_for(id, |entry| entry["view"]["state"] == "off")
+        .await;
+    fake.resume().await;
+    wait_for(&admin, |list| list[0]["packages"][0]["name"] == "bash").await;
+    assert_eq!(admin.get(&changes).await.0, 404);
+}
+
+#[tokio::test]
+async fn ticket_is_nowhere() {
+    let (server, fake) = (TestServer::start().await, node_with("9.2.31").await);
+    let admin = server.set_up().await;
+    let_root_check(&fake);
+    let id = add(&admin, &fake).await;
+    wait_for(&admin, |list| list[0].is_object()).await;
+    let (_, answer) = admin
+        .send(
+            Method::POST,
+            &format!("/api/nodes/{id}/updates/check"),
+            proof(),
+        )
+        .await;
+    let list = wait_for(&admin, |list| list[0]["packages"][0]["name"] == "example").await;
+    let mut seen = format!("{answer}{list}").into_bytes();
+    for file in std::fs::read_dir(server.dir.path()).unwrap() {
+        seen.extend(std::fs::read(file.unwrap().path()).unwrap());
+    }
+    for secret in [ROOT, "PVE:root@pam", support::fake_pve::CSRF] {
+        let found = seen
+            .windows(secret.len())
+            .any(|part| part == secret.as_bytes());
+        assert!(!found, "{secret}");
+    }
 }

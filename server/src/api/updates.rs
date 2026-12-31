@@ -1,12 +1,14 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use super::reads::{online, refusal};
-use super::{Admin, ApiError};
+use super::{Admin, ApiError, Body};
 use crate::AppState;
 use crate::pve::{Changes, HISTORY, Output, PveClient, Transaction, Version};
+use crate::root::{Proof, RootError};
 
 const TRANSACTIONS: u32 = 50;
 
@@ -17,6 +19,57 @@ pub async fn list(_: Admin, State(state): State<AppState>) -> Result<Json<Value>
     Ok(Json(
         serde_json::to_value(list).map_err(anyhow::Error::from)?,
     ))
+}
+
+#[derive(Deserialize)]
+pub struct WithProof {
+    proof: Option<Proof>,
+}
+
+/// Answers once Proxmox has accepted the password. The rest goes on by itself.
+pub async fn check(
+    _: Admin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Body(WithProof { proof }): Body<WithProof>,
+) -> Result<StatusCode, ApiError> {
+    let (_, node) = online(&state, id).await?;
+    let proof = proof.ok_or(&RootError::PasswordNeeded)?;
+    let turn = state.checks.enter(id).ok_or_else(busy)?;
+    // A login that nobody waits for would leave its attempt counted as failed.
+    let started = tokio::spawn(async move {
+        let root = state.roots.enter(&state, id, proof).await?;
+        tracing::info!("server {id}: root@pam checks for updates");
+        state.checks.start(&state, turn, node.pve_node, root);
+        Ok::<_, ApiError>(())
+    });
+    started.await.map_err(anyhow::Error::from)??;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// What the pending packages change, from the last check.
+pub async fn changes(
+    _: Admin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let updates = state.poller.updates_of(id);
+    let found = updates.and_then(|updates| state.checks.changes(&updates));
+    let found = found.ok_or_else(|| {
+        let text = "The changes are read by a check with the password of root@pam";
+        ApiError::new(StatusCode::NOT_FOUND, "not_checked", text)
+    })?;
+    Ok(Json(
+        json!({ "packages_of": found.at, "list": *found.list }),
+    ))
+}
+
+fn busy() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "updates_busy",
+        "This server is already checking or installing updates",
+    )
 }
 
 /// What the node installed, the newest first.

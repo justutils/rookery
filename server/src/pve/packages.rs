@@ -140,7 +140,18 @@ impl PveClient {
         Ok(Output::new(text))
     }
 
-    pub(super) async fn changes(&self, path: &str) -> Result<Vec<Changes>, PveError> {
+    /// Downloads the lists of packages. Answers with the task. Only root can.
+    pub async fn refresh_updates(&self, node: &str) -> Result<String, PveError> {
+        self.ask(&format!("/nodes/{node}/apt/update"), &[]).await
+    }
+
+    /// What the pending updates change. Only root can.
+    pub async fn pending_changes(&self, node: &str) -> Result<Vec<Changes>, PveError> {
+        self.changes(&format!("/nodes/{node}/apt/update-changelogs"))
+            .await
+    }
+
+    async fn changes(&self, path: &str) -> Result<Vec<Changes>, PveError> {
         let mut list: Vec<Changes> = self.get_slow(path).await?;
         list.iter_mut().for_each(Changes::shorten);
         Ok(list)
