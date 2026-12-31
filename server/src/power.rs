@@ -18,6 +18,8 @@ pub enum PowerError {
     Busy,
     #[error("This server is already on")]
     AlreadyOn,
+    #[error("This server is installing updates. Turning it off now could damage it")]
+    Updating,
     #[error("Add the MAC address of this server to turn it on from here")]
     NoMac,
     #[error("Cannot send the wake-up packet: {0}")]
@@ -68,6 +70,9 @@ pub async fn stop(
 ) -> anyhow::Result<NodeView> {
     not_busy(&acting)?;
     let node = acting.node().clone();
+    if state.is_upgrading(node.id) {
+        return Err(PowerError::Updating.into());
+    }
     let client = state.nodes.client(node.id).await?;
     let request = Event::Requested(match command {
         NodeCommand::Shutdown => Transition::Stopping,

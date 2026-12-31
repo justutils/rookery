@@ -253,6 +253,45 @@ impl Poller {
         self.shared.updates_changes.subscribe()
     }
 
+    /// Takes a list that was not read by the poller.
+    pub(crate) async fn record_updates(&self, updates: NodeUpdates) {
+        let id = updates.node_id;
+        let current = lock(&self.shared.watched)
+            .get(&id)
+            .map(|watched| watched.current.clone());
+        if let Some(current) = current {
+            self.set_updates(&*current.lock().await, Some(updates))
+                .await;
+        }
+    }
+
+    /// Forgets a list that only root can read again.
+    pub(crate) fn forget_list(&self, id: i64) {
+        if let Some(updates) = lock(&self.shared.updates).get_mut(&id)
+            && updates.list_needs_root
+        {
+            let updates = Arc::make_mut(updates);
+            updates.listed_at = None;
+            updates.packages = Vec::new();
+        }
+    }
+
+    /// When the node last started, if it was seen since.
+    pub(crate) fn booted_at(&self, id: i64) -> Option<i64> {
+        let views = lock(&self.shared.views);
+        let view = views.get(&id)?;
+        Some(view.last_seen? - i64::try_from(view.uptime?).ok()?)
+    }
+
+    pub(crate) fn updates_of(&self, id: i64) -> Option<Arc<NodeUpdates>> {
+        lock(&self.shared.updates).get(&id).cloned()
+    }
+
+    /// Makes the pages look again at what the nodes do with their updates.
+    pub(crate) fn touch_updates(&self) {
+        self.shared.updates_changes.send_modify(|count| *count += 1);
+    }
+
     /// Holds a node still: until the result is dropped, nothing else changes its state.
     pub async fn act(&self, id: i64) -> Option<Acting> {
         let current = lock(&self.shared.watched).get(&id)?.current.clone();
@@ -451,7 +490,16 @@ impl Poller {
         if let Some(new) = &mut updates {
             // A node forgets its old tasks, but what it said once is still true.
             let old = lock(&self.shared.updates).get(&id).cloned();
-            new.checked_at = new.checked_at.or(old.and_then(|old| old.checked_at));
+            new.checked_at = new
+                .checked_at
+                .or(old.as_ref().and_then(|old| old.checked_at));
+            if new.list_needs_root
+                && new.listed_at.is_none()
+                && let Some(old) = old
+            {
+                new.listed_at = old.listed_at;
+                new.packages = old.packages.clone();
+            }
         }
         if let Err(error) = self.shared.store.save_updates(id, updates.as_ref()).await {
             tracing::error!("server {id}: cannot save its updates: {error:#}");

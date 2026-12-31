@@ -395,8 +395,17 @@ fn is_true(value: &Value) -> bool {
     }
 }
 
-fn perl_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+pub(super) fn perl_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
     Ok(is_true(&Value::deserialize(deserializer)?))
+}
+
+pub(super) fn integer<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+    let number = match Value::deserialize(deserializer)? {
+        Value::Number(number) => number.as_i64(),
+        Value::String(text) => text.parse().ok(),
+        _ => None,
+    };
+    number.ok_or_else(|| serde::de::Error::custom("expected a number"))
 }
 
 pub(super) fn perl_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {

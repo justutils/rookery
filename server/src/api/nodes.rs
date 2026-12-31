@@ -15,6 +15,7 @@ use crate::nodes::{
     parse_mac, parse_token,
 };
 use crate::poller::NodeView;
+use crate::power::PowerError;
 use crate::pve::{
     Endpoint, Missing, PveClient, PveError, Token, missing_privileges, read_fingerprint,
 };
@@ -182,6 +183,9 @@ pub async fn remove(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
+    if state.upgrades.is_running(id) {
+        return Err((&PowerError::Updating).into());
+    }
     if !state.nodes.delete(id).await? {
         return Err(anyhow::Error::from(SaveError::NotFound).into());
     }
@@ -193,6 +197,8 @@ pub async fn remove(
     state.jobs.remove_node(id);
     state.tokens.remove_node(id);
     state.roots.remove_node(id);
+    state.checks.remove_node(id);
+    state.upgrades.remove_node(id);
     state.cache.forget(id);
     tracing::info!("server {id} removed");
     Ok(StatusCode::NO_CONTENT)

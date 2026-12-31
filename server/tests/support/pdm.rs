@@ -118,4 +118,28 @@ pub fn complete(fake: &FakePve, node: &str) {
         "Version": "5.2.37-2+deb13u1",
     }]);
     fake.respond("GET", &format!("/nodes/{node}/apt/update"), 200, updates);
+    let package = json!({ "action": "upgrade", "arch": "amd64", "package": "bash",
+        "old-version": "5.2.37-1", "new-version": "5.2.37-2", "automatic": 0 });
+    let entry = json!({ "package": "bash", "version": "5.2.37-2", "distributions": "trixie",
+        "changes": "  * redacted", "urgency": "medium", "maintainer": "redacted" });
+    let changes = json!([{ "source": "bash", "packages": [package], "entries": [entry] }]);
+    let history = json!([{ "start-time": 1_799_000_000, "end-time": 1_799_000_060,
+        "start-index": 0, "command-line": "apt-get dist-upgrade", "packages": [package] }]);
+    // The digest of a file is a list of bytes here, and PDM has a text.
+    let repositories = json!({ "digest": "00ff", "errors": [], "infos": [
+        { "index": "0", "kind": "origin", "message": "Debian", "path": "/etc/apt/x.sources" },
+    ], "standard-repos": [{ "handle": "enterprise", "name": "Enterprise", "description": "x",
+        "status": 0 }], "files": [{ "digest": [0, 255], "file-type": "sources",
+        "path": "/etc/apt/x.sources", "repositories": [{ "Components": ["main"], "Enabled": 1,
+            "FileType": "sources", "Suites": ["trixie"], "Types": ["deb"],
+            "URIs": ["http://deb.debian.org/debian"] }] }] });
+    for (name, answer) in [
+        ("history", history),
+        ("transaction-changelogs", changes),
+        ("installed-changelog", json!([entry])),
+        ("termlog", json!("Setting up bash\r\n")),
+        ("repositories", repositories),
+    ] {
+        fake.respond("GET", &format!("/nodes/{node}/apt/{name}"), 200, answer);
+    }
 }

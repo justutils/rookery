@@ -1,4 +1,4 @@
-//! The console of a guest, as Proxmox gives it to its own pages.
+//! The consoles of a node and of its guests, as Proxmox gives them to its own pages.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -55,6 +55,36 @@ struct Ticket {
 impl PveClient {
     pub async fn open_console(&self, node: &str, guest: GuestId) -> Result<Console, PveError> {
         tokio::time::timeout(TIMEOUT, self.console(node, guest))
+            .await
+            .unwrap_or_else(|_| Err(PveError::Unreachable("no answer in time".to_owned())))
+    }
+
+    /// Starts the installation of the updates. Only root can.
+    pub async fn open_upgrade(&self, node: &str) -> Result<Console, PveError> {
+        self.open_on_node(node, "upgrade").await
+    }
+
+    /// The shell of root. Only root can.
+    pub async fn open_login(&self, node: &str) -> Result<Console, PveError> {
+        self.open_on_node(node, "login").await
+    }
+
+    async fn open_on_node(&self, node: &str, command: &str) -> Result<Console, PveError> {
+        let opening = async {
+            let path = format!("/nodes/{node}");
+            let form = [("cmd", command)];
+            let ticket: Ticket = self.ask(&format!("{path}/termproxy"), &form).await?;
+            let mut socket = self
+                .connect(&format!("{path}/vncwebsocket"), &ticket)
+                .await?;
+            Ok(Console {
+                screen: Screen::Terminal,
+                password: None,
+                first: log_in(&mut socket, &ticket).await?,
+                socket,
+            })
+        };
+        tokio::time::timeout(TIMEOUT, opening)
             .await
             .unwrap_or_else(|_| Err(PveError::Unreachable("no answer in time".to_owned())))
     }

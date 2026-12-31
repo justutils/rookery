@@ -52,14 +52,24 @@ export function rootFields(server: string) {
 }
 
 /** Asks for what a token cannot do. `send` makes the request with the proof. */
-export function askRoot(title: string, summary: string[], server: string, send: (proof: Proof) => Promise<void>): void {
+export function askRoot(
+  title: string,
+  summary: string[],
+  server: string,
+  words: { risk?: string; submit: string },
+  send: (proof: Proof) => Promise<void>,
+): void {
   const root = rootFields(server);
   openDialog(
     title,
     (close) => {
       const { form } = taskForm(
-        [h("ul", {}, ...summary.map((line) => h("li", {}, line))), h("p", { class: "notice" }, t("root.risk")), ...root.elements],
-        t("root.submit"),
+        [
+          h("ul", {}, ...summary.map((line) => h("li", {}, line))),
+          ...(words.risk ? [h("p", { class: "notice" }, words.risk)] : []),
+          ...root.elements,
+        ],
+        words.submit,
         async () => {
           try {
             await send(root.proof());

@@ -511,6 +511,18 @@ dialog > .details { grid-template-columns: 11rem minmax(0, 1fr); align-items: ce
   border-top: 1px solid var(--line); overflow-wrap: anywhere;
 }
 .packages { margin-top: 0.6rem; }
+.packages li.changes { display: block; padding-top: 0; border-top: 0; }
+.packages li.changes > details { text-align: left; }
+.packages summary { font-size: 0.9375rem; font-weight: 450; color: var(--soft); }
+.changelog { display: grid; gap: 0.8rem; margin-top: 0.6rem; }
+.changelog pre { margin-top: 0.3rem; max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.update-actions { justify-content: flex-start; margin: 0.8rem 0; }
+.update-list .notice, .update-list .alert { margin: 0.6rem 0; }
+.history > li { padding: 0.7rem 0; border-top: 1px solid var(--line); }
+.history > li:first-child { border-top: 0; }
+.history details[open] > * + * { margin-top: 0.7rem; }
+.history .state { margin-left: 0.4rem; }
+dialog:has(.history) { width: min(47rem, calc(100vw - 1.5rem)); }
 .packages li > :last-child { text-align: right; }
 @media (max-width: 699px) { .packages li { grid-template-columns: minmax(0, 1fr); } .packages li > :last-child { text-align: left; } }
 

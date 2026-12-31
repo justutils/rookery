@@ -176,6 +176,31 @@ pub const CALLS: &[Call] = &[
     ),
     get("/nodes/{node}/apt/versions", SEE_NODE, &[], Work::Pass),
     get(
+        "/nodes/{node}/apt/history",
+        SEE_NODE,
+        &["limit", "package", "since", "until"],
+        Work::Pass,
+    ),
+    get(
+        "/nodes/{node}/apt/transaction-changelogs",
+        SEE_NODE,
+        &["start-index", "start-time"],
+        Work::Pass,
+    ),
+    get(
+        "/nodes/{node}/apt/installed-changelog",
+        SEE_NODE,
+        &["name", "since-version", "to-version"],
+        Work::Pass,
+    ),
+    get(
+        "/nodes/{node}/apt/termlog",
+        Need::Node(&[SysSyslog]),
+        &["format", "start-index", "start-time"],
+        Work::Pass,
+    ),
+    get("/nodes/{node}/apt/repositories", SEE_NODE, &[], Work::Pass),
+    get(
         "/nodes/{node}/journal",
         Need::Node(&[SysSyslog]),
         &[

@@ -319,6 +319,7 @@ impl Found {
             Fault::Locked { guest, running } => {
                 of_node(500, &locked(guest, running, self.place("vmid")))
             }
+            Fault::Updating => "the node is installing updates".to_owned(),
             Fault::Busy => "the node is already shutting down".to_owned(),
             Fault::Internal(error) => return internal(&error),
         };

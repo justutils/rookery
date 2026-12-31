@@ -1,5 +1,6 @@
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -11,6 +12,9 @@ use tracing_subscriber::filter::{FilterExt, filter_fn};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
+
+/// How long an installation of updates can hold Rookery. Systemd waits 90 seconds.
+const STOPPING: Duration = Duration::from_secs(60);
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -58,10 +62,17 @@ async fn serve(config: Config) -> Result<()> {
     tracing::info!("listening on https://{address}");
     let api = api.and_then(rookery::listen_for_api);
     let mut terminate = signal(SignalKind::terminate())?;
+    let upgrades = state.upgrades.clone();
+    let stop = async {
+        tokio::select! {
+            _ = terminate.recv() => (),
+            _ = tokio::signal::ctrl_c() => (),
+        }
+        upgrades.wait(STOPPING).await;
+    };
     tokio::select! {
         result = rookery::serve(state, listener, api) => result,
-        _ = terminate.recv() => Ok(()),
-        _ = tokio::signal::ctrl_c() => Ok(()),
+        () = stop => Ok(()),
     }
 }
 

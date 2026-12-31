@@ -46,27 +46,14 @@ pub async fn open(
             ));
         }
     }
-    let full = || {
-        ApiError::new(
-            StatusCode::CONFLICT,
-            "too_many_consoles",
-            "Too many consoles are open. Close one first",
-        )
-    };
     if !asks_upgrade {
         if state.consoles.is_full() {
-            return Err(full());
+            return Err(too_many());
         }
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
-    let upgrade = upgrade.map_err(|rejection| {
-        ApiError::new(
-            rejection.status(),
-            "invalid_request",
-            "The request is not valid",
-        )
-    })?;
-    let place = state.consoles.enter().ok_or_else(full)?;
+    let upgrade = upgrade.map_err(not_upgraded)?;
+    let place = state.consoles.enter().ok_or_else(too_many)?;
     let upgrade = upgrade.max_message_size(MESSAGE).max_frame_size(MESSAGE);
     Ok(upgrade.on_upgrade(async move |browser| {
         let _place = place;
@@ -75,4 +62,20 @@ pub async fn open(
             Err(error) => console::refuse(browser, refusal(error)).await,
         }
     }))
+}
+
+pub(super) fn too_many() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "too_many_consoles",
+        "Too many consoles are open. Close one first",
+    )
+}
+
+pub(super) fn not_upgraded(rejection: WebSocketUpgradeRejection) -> ApiError {
+    ApiError::new(
+        rejection.status(),
+        "invalid_request",
+        "The request is not valid",
+    )
 }

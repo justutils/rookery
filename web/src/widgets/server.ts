@@ -10,6 +10,7 @@ import { describe } from "../status.ts";
 import type { Store } from "../store.ts";
 import type { NodeView, Part, Readings, Widget } from "../types.ts";
 import { type Disk, disksOf } from "../summary.ts";
+import { countText, workText } from "../updates.ts";
 import { openDetails } from "./details.ts";
 import { type Figure, figuresDrawer, linesOf, region } from "./figures.ts";
 import { isOld, isOn, nodesOf, type WidgetView } from "./scope.ts";
@@ -148,14 +149,14 @@ function createHost(first: NodeView, widget: Widget, store: Store): Host {
     const updates = store.updates.find((one) => one.node_id === id);
     const link = panelAddress(view.node);
     const on = isOn(view);
-    show.facts([own?.length, running, updates?.count, view.pve_version, link, on, view.missing_privileges], () => [
+    show.facts([own?.length, running, updates && [workText(updates), countText(updates)], view.pve_version, link, on, view.missing_privileges], () => [
       shows("guests") && own && !(own.length === 0 && privilegeHint(view, "VM.Audit")) &&
         h("a", { href: "#/guests" }, on
           ? t("server.guests", { on: running, all: own.length })
           : t("server.guests_off", { all: own.length })),
-      shows("updates") && updates && (updates.count > 0
-        ? h("a", { href: "#/updates" }, t("server.updates", { count: updates.count }))
-        : h("span", {}, t("updates.none"))),
+      shows("updates") && updates && (updates.count > 0 || workText(updates)
+        ? h("a", { href: "#/updates" }, workText(updates) ?? t("server.updates", { count: updates.count }))
+        : h("span", {}, countText(updates))),
       shows("version") && view.pve_version !== null && h("span", {}, t("nodes.version", { version: view.pve_version })),
       h("a", { href: link, target: "_blank", rel: "noreferrer" }, t("nodes.open")),
     ]);

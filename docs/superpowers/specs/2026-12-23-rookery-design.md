@@ -245,8 +245,14 @@ For each machine: number of packages, a list with current and new versions, whet
 - **Read:** `GET /nodes/{node}/apt/update`, which needs only `Sys.Audit`. It shows the last list the node downloaded by itself. The time of the last check is the end of the node's last `aptupdate` task.
 - **Security:** the API gives only the origin of a package, and Debian uses the same one for security and other updates. Rookery says so and does not guess.
 - **Reboot:** needed when the newest installed kernel is newer than the running one. Other reasons are not visible from the API.
+- **Older nodes:** before Proxmox VE 9.2.31 the list itself needs `Sys.Modify`, which the token never gets. There, Rookery says so, and shows the list only after a check with the password of root.
+- **Check now:** downloads the lists of packages and the changes of each pending update. Proxmox asks `Sys.Modify` for both, so it needs the `root@pam` password. Without it, the page still shows what the node found by itself.
 - **Install:** Proxmox reserves this for `root@pam`. It uses the same password confirmation as privileged containers, with the same rules. The Proxmox upgrade terminal opens and the user follows it.
-- Before starting, Rookery lists the running guests. The node never reboots automatically.
+- **The terminal stays on the server.** Proxmox ends the upgrade when its terminal closes, even in the middle of a package. So Rookery keeps it open when the page closes or the network of the browser drops, and the user finds it again.
+- **With `tmux` on the node,** the installation belongs to the node. It goes on even if Rookery stops, and the user finds it again with the password of root. For this Rookery opens the login shell of root and types one fixed line. It never types anything else. Rookery does not install `tmux`: without it, everything works as above.
+- **No shell after it.** The Proxmox terminal goes on with a shell of root. Rookery closes it there: the shell of a node is a later version, with its own design.
+- Before starting, Rookery lists the running guests. The node never reboots automatically. While it updates, Rookery does not shut it down or reboot it.
+- **History:** what was installed, when, whether it failed, and what changed. It needs Proxmox VE 9.2.31 and only the permissions that the token has.
 
 ### VMs and containers
 

@@ -123,7 +123,7 @@ impl Page {
                 result = self.updates.changed() => {
                     result.ok()?;
                     let updates = self.state.poller.updates();
-                    let summaries: Vec<_> = updates.iter().map(|node| node.summary()).collect();
+                    let summaries: Vec<_> = updates.iter().map(|node| node.summary(&self.state)).collect();
                     self.send("updates", summaries)?;
                 }
                 result = self.dashboard.changed() => {

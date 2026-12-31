@@ -4,6 +4,20 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-31
+
+### Added
+
+- Check a node for updates and install them, with the password of `root@pam`, which is never kept. The installation runs in a terminal that stays on the server, so its page can be closed and opened again.
+- With `tmux` on the node, the installation goes on even if Rookery stops. Without it, the terminal says so before anything is installed.
+- What changes in each package, and the history of the installations with their output. These need Proxmox VE 9.2.31.
+- In the API, the history, the changes, the output and the repositories in both formats, and the summary of the updates in the one of PDM.
+
+### Changed
+
+- A node that lists its updates only to root says that they are unknown, and no longer looks up to date.
+- While a node installs updates, Rookery and its API refuse to shut it down, reboot it or remove it.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added

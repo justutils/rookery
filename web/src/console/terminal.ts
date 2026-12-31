@@ -36,7 +36,10 @@ export function openTerminal(target: HTMLElement, channel: Channel): View {
   fit.fit();
   size();
   const alive = setInterval(() => channel.send("2"), ALIVE);
-  channel.onmessage = ({ data }) => terminal.write(new Uint8Array(data as ArrayBuffer));
+  channel.onmessage = ({ data }) => {
+    // Text comes from Rookery itself, for the page. The terminal sends bytes.
+    if (typeof data !== "string") terminal.write(new Uint8Array(data as ArrayBuffer));
+  };
 
   return {
     focus: () => terminal.focus(),

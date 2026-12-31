@@ -29,6 +29,7 @@ pub mod settings;
 pub mod state;
 mod tls;
 pub mod updates;
+pub mod upgrade;
 
 use std::net::{SocketAddr, TcpListener};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -54,6 +55,8 @@ use crate::poller::Poller;
 use crate::root::Roots;
 use crate::secrets::SecretBox;
 use crate::settings::SettingsStore;
+use crate::updates::Checks;
+use crate::upgrade::{Outcome, UpgradeState, Upgrades};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -71,6 +74,8 @@ pub struct AppState {
     pub roots: Roots,
     pub settings: SettingsStore,
     pub consoles: Consoles,
+    pub checks: Checks,
+    pub upgrades: Upgrades,
     pub tokens: Tokens,
     pub record: Record,
     /// Where the API answers alone, once it does.
@@ -80,6 +85,17 @@ pub struct AppState {
 impl AppState {
     pub async fn open(config: Config) -> Result<AppState> {
         Self::open_with(config, Arc::new(SystemClock)).await
+    }
+
+    /// The last installation of updates on a node.
+    pub fn upgrade_of(&self, node_id: i64) -> Option<UpgradeState> {
+        self.upgrades.state(node_id, self.poller.booted_at(node_id))
+    }
+
+    /// Whether the node installs updates now, or can still do it without Rookery.
+    pub fn is_upgrading(&self, node_id: i64) -> bool {
+        let last = self.upgrade_of(node_id);
+        last.is_some_and(|last| matches!(last.outcome, None | Some(Outcome::Interrupted)))
     }
 
     pub async fn open_with(config: Config, clock: Arc<dyn Clock>) -> Result<AppState> {
@@ -110,6 +126,7 @@ impl AppState {
         let db = Db::open(&db_path)?;
         let auth = Arc::new(Auth::load(&db).await?);
         let nodes = NodeStore::new(db.clone(), secrets.clone());
+        let upgrades = Upgrades::load(&nodes).await?;
         let guests = Guests::new(db.clone());
         let timing = config.timing.clone();
         let poller = Poller::new(nodes.clone(), guests.clone(), clock.clone(), timing);
@@ -124,6 +141,8 @@ impl AppState {
             jobs: Jobs::new(db.clone(), clock.clone()),
             settings: SettingsStore::new(db.clone()),
             consoles: Consoles::default(),
+            checks: Checks::default(),
+            upgrades,
             record: Record::new(db.clone()),
             api_port: Arc::default(),
             tokens: Tokens::load(db.clone()).await?,
