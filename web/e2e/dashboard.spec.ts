@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import { add, card, choose, command, info, layout, overflow, setUp, useServer, widget } from "./support.ts";
+import { add, card, choose, command, info, layout, overflow, saveLayout, setUp, useServer, widget } from "./support.ts";
 
 useServer();
 
@@ -153,7 +153,6 @@ test("a new node brings its widget and a removed one takes it away", async ({ pa
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
 
   await layout(page, [{ kind: "server", node: 1, w: 6 }, { kind: "guests", node: 1 }, { kind: "tasks" }]);
-  await page.reload();
   await expect(page.getByRole("article", { name: "node-a" })).toBeVisible();
   await add(page, 1, "node-b");
   await page.getByRole("link", { name: "Dashboard" }).click();
@@ -180,7 +179,7 @@ test("a new node can stay out of the dashboard", async ({ page }) => {
 test("a widget of a node that is no more can be removed", async ({ page }) => {
   await open(page);
   // As when another page saves a layout that it had open before the removal.
-  await layout(page, [{ kind: "guests", node: 99 }, { kind: "tasks" }]);
+  await saveLayout(page, [{ kind: "guests", node: 99 }, { kind: "tasks" }]);
   await expect(widget(page, "Recent tasks").getByRole("link", { name: "All tasks" })).toBeVisible();
   await expect(widget(page, "VMs and containers").getByText("This node was removed")).toBeVisible();
   await button(page, "Remove the widget").click();
