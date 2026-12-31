@@ -15,7 +15,7 @@ Rookery is for people who manage several Proxmox VE nodes that are not joined in
 - Decide per node whether being off is an error.
 - Power nodes on with Wake-on-LAN, shut them down and reboot them. Before a shutdown you see which VMs and containers will stop.
 - Arrange a dashboard of widgets. Each node has one with its state, CPU, RAM, network, disks, guests and updates together, and you choose what it shows. Others list VMs and containers, updates, recent tasks and log. A node that is off stays there in grey, with its last values.
-- See which packages each node can update, and when it last looked for them.
+- See which packages each node can update and what changes in them, check for new ones and install them in a terminal, with the password of `root@pam`. The history shows what was installed.
 - See every VM and container with its MAC and IP addresses, and decide for each one whether being off is an error.
 - Start, shut down, reboot and stop guests. Starting one on a node that is off can power on the node first.
 - Make, delete and roll back snapshots.
@@ -33,7 +33,7 @@ The [installation guide](docs/installation.md) covers the server and the permiss
 
 ## Planned
 
-- Install updates on nodes, and see and install those of guests.
+- See and install the updates of guests.
 - Search, saved views and actions on many guests at once.
 - Move guests from one node to another.
 - Shell of a node, network and firewall.

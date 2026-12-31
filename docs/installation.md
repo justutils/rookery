@@ -114,7 +114,7 @@ Charts, tasks and logs are read only while someone looks at them. When a privile
 - **A node that is off** keeps its last values, in grey and with their time. Rookery saves them every 10 minutes, and as soon as the node stops answering.
 - **Totals** add up only the nodes that are on.
 - **Log levels** need Proxmox VE 9.2.4 or newer. Older nodes show all their messages.
-- **Updates** are those that Proxmox found at its last daily check. Rookery does not start a check and installs nothing. Proxmox does not tell which updates are for security, so Rookery does not either. For their security notes, see the node's **Updates** page in Proxmox and the [Debian security tracker](https://security-tracker.debian.org/).
+- **Updates** are those that Proxmox found at its last check, which it does every day. The page of the updates can check and install, as in [Updates of the nodes](#updates-of-the-nodes). Proxmox does not tell which updates are for security, so Rookery does not either. For their security notes, see the node's **Updates** page in Proxmox and the [Debian security tracker](https://security-tracker.debian.org/).
 
 ## 7. Manage the guests
 
@@ -156,6 +156,43 @@ Skip this for nodes that you never power on from Rookery.
 2. On the node, find the physical network card and its MAC address with `ip link`. The card is not `vmbr0`.
 3. Check the card with `ethtool CARD | grep Wake-on`. The second line must show `g`. If it shows `d`, run `ethtool -s CARD wol g`. To keep it after a reboot, add `post-up /usr/sbin/ethtool -s CARD wol g` under that card in `/etc/network/interfaces`.
 4. Enter the MAC address in Rookery, shut the node down from Rookery and power it on again. Do this while you can reach the node's power button.
+
+## Updates of the nodes
+
+![The updates of a node, with the changes of a package](images/updates.png)
+
+**Updates** lists what waits on each node. Only root can check for updates and install them, so Rookery asks for the password of `root@pam`, and for the one-time code if the login needs it. It uses them once and keeps neither.
+
+- **Check for updates** downloads the lists of packages and what changes in them. It installs nothing.
+- **Install** opens a terminal with the same program that Proxmox uses. It asks you before it installs, and Rookery never answers for you. The button is there only if the last check is not older than two days.
+- You can close the page of the terminal and open it again from **Updates**. Another login needs the password.
+- Until the end, Rookery does not shut down, reboot or remove that node. It never reboots by itself: when a new kernel waits, a button opens the usual question.
+- **History** shows what was installed, how it ended and the output.
+
+| Version of the node | What is missing |
+| --- | --- |
+| Older than 9.2.31 | The history, and what changes in the packages |
+| Some older ones | The list for the token. The page says so, and a check with the password reads it |
+
+### Keep an installation alive with tmux
+
+Install `tmux` once on each node:
+
+```sh
+apt install tmux
+```
+
+With it, the installation runs inside the node and goes on when Rookery stops or the network drops. **Open it again** finds it. Rookery does not install `tmux` by itself.
+
+Without it, the terminal ends together with its connection, and an update can stop half way. On the node that hosts Rookery this is likely, because an update can restart the network. The terminal says at the start whether the node keeps the installation, so you can still answer no.
+
+### When an installation stopped half way
+
+This happens when the node loses power, or when the connection drops without `tmux`. Run this on the node as root, then check for updates and install again:
+
+```sh
+dpkg --configure -a
+```
 
 ## Maintenance
 
