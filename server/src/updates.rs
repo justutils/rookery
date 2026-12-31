@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::AppState;
 use crate::nodes::NodeStore;
 use crate::pve::{Changes, HISTORY, Outcome, Package, PveClient, PveError, TaskState, Version};
+use crate::upgrade::UpgradeState;
 
 const TABLE: &str = "updates";
 /// How long a check can last, in seconds.
@@ -42,6 +43,7 @@ pub struct Summary {
     count: usize,
     waiting_kernel: Option<String>,
     check: Option<CheckState>,
+    upgrade: Option<UpgradeState>,
 }
 
 impl NodeUpdates {
@@ -83,6 +85,7 @@ impl NodeUpdates {
             count: self.packages.len(),
             waiting_kernel: self.waiting_kernel.clone(),
             check: state.checks.state(self.node_id),
+            upgrade: state.upgrade_of(self.node_id),
         }
     }
 }

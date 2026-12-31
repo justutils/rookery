@@ -41,6 +41,8 @@ pub enum Fault {
     },
     /// The node is already shutting down.
     Busy,
+    /// The node is installing updates.
+    Updating,
     Internal(anyhow::Error),
 }
 

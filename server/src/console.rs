@@ -139,7 +139,7 @@ async fn type_in(
 }
 
 /// Ends when the session does, or when the browser is lost.
-async fn watch(state: &AppState, session: Vec<u8>, heard: &AtomicBool) -> &'static str {
+pub async fn watch(state: &AppState, session: Vec<u8>, heard: &AtomicBool) -> &'static str {
     let mut silent = 0;
     loop {
         tokio::time::sleep(state.config.timing.keep_alive).await;
@@ -161,11 +161,11 @@ async fn watch(state: &AppState, session: Vec<u8>, heard: &AtomicBool) -> &'stat
     }
 }
 
-fn text(data: &serde_json::Value) -> Message {
+pub fn text(data: &serde_json::Value) -> Message {
     Message::Text(data.to_string().into())
 }
 
-fn frame(reason: &'static str) -> Option<CloseFrame> {
+pub fn frame(reason: &'static str) -> Option<CloseFrame> {
     Some(CloseFrame {
         code: axum::extract::ws::close_code::NORMAL,
         reason: reason.into(),

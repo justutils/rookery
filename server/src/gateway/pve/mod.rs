@@ -363,6 +363,7 @@ impl Found {
             }
             Fault::NodeToken => Answer::error(500, "authentication failure\n"),
             Fault::Locked { guest, running } => Answer::error(500, &locked(guest, running, id)),
+            Fault::Updating => Answer::error(500, "the node is installing updates\n"),
             Fault::Busy => Answer::error(500, "the node is already shutting down\n"),
             Fault::Internal(error) => internal(&error),
         }

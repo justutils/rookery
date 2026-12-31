@@ -172,8 +172,10 @@ impl Ask<'_> {
         let Err(error) = power::stop(self.state, acting, command).await else {
             return Ok(json!({ "data": null }));
         };
-        if let Some(PowerError::Busy) = error.downcast_ref() {
-            return Err(Fault::Busy);
+        match error.downcast_ref() {
+            Some(PowerError::Busy) => return Err(Fault::Busy),
+            Some(PowerError::Updating) => return Err(Fault::Updating),
+            _ => {}
         }
         Err(match error.downcast_ref() {
             Some(PveError::Api { status, message }) => Fault::node(*status, message),

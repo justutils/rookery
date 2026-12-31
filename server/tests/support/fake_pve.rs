@@ -1,6 +1,6 @@
 //! A small server that answers like the API of a Proxmox VE node.
 
-use super::fake_console::{self, Consoles};
+use super::fake_console::{self, Behind, Consoles};
 use std::collections::HashMap;
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
@@ -376,10 +376,17 @@ async fn answer(State(shared): State<Arc<Mutex<Shared>>>, request: Request) -> R
         // The proxy that the client asked for last says what is behind the port.
         let mut asked = shared.requests.iter().rev();
         let proxy = asked.find(|request| request.path.ends_with("proxy"));
-        let screen = proxy.is_some_and(|request| request.path.ends_with("/vncproxy"));
+        let behind = proxy.map_or(Behind::Guest, |request| {
+            match (request.path.as_str(), request.body.as_str()) {
+                ("/nodes/node-a/termproxy", "cmd=login") => Behind::Login,
+                ("/nodes/node-a/termproxy", _) => Behind::Upgrade,
+                (path, _) if path.ends_with("/vncproxy") => Behind::Screen,
+                _ => Behind::Guest,
+            }
+        });
         let consoles = shared.consoles.clone();
         let query = parts.uri.query().unwrap_or_default();
-        return consoles.open(screen, query, socket.unwrap());
+        return consoles.open(behind, query, socket.unwrap());
     }
     let root = shared.lock().unwrap().root.clone();
     let found = match root {

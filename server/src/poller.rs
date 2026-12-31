@@ -265,6 +265,24 @@ impl Poller {
         }
     }
 
+    /// Forgets a list that only root can read again.
+    pub(crate) fn forget_list(&self, id: i64) {
+        if let Some(updates) = lock(&self.shared.updates).get_mut(&id)
+            && updates.list_needs_root
+        {
+            let updates = Arc::make_mut(updates);
+            updates.listed_at = None;
+            updates.packages = Vec::new();
+        }
+    }
+
+    /// When the node last started, if it was seen since.
+    pub(crate) fn booted_at(&self, id: i64) -> Option<i64> {
+        let views = lock(&self.shared.views);
+        let view = views.get(&id)?;
+        Some(view.last_seen? - i64::try_from(view.uptime?).ok()?)
+    }
+
     pub(crate) fn updates_of(&self, id: i64) -> Option<Arc<NodeUpdates>> {
         lock(&self.shared.updates).get(&id).cloned()
     }

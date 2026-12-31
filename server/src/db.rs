@@ -80,6 +80,10 @@ INSERT INTO api_tasks (token_id, node_id, upid)
   JOIN nodes n ON n.id = a.data ->> 'node_id'
   WHERE a.data ->> 'upid' IS NOT NULL ORDER BY a.id;
 ",
+    "CREATE TABLE upgrades (
+  node_id INTEGER PRIMARY KEY REFERENCES nodes (id) ON DELETE CASCADE,
+  data TEXT NOT NULL);
+",
 ];
 
 #[derive(Clone)]

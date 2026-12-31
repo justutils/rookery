@@ -26,6 +26,8 @@ jobs:
           npm ci
           npm test
           npm run build
+      - name: Tools of the tests
+        run: sudo apt-get install -y -q tmux
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
