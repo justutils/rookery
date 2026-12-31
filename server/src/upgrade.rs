@@ -29,7 +29,8 @@ const TABLE: &str = "upgrades";
 const KEPT: usize = 1024 * 1024;
 /// How much a page gets at a time.
 const PART: usize = 64 * 1024;
-/// How long a terminal stays without pages and without output, in seconds.
+/// How long a terminal stays without pages and without output, in seconds. Only when the node
+/// keeps the installation: otherwise it would stop half way.
 const IDLE: i64 = 12 * 3600;
 /// How long the shell of root has to say that it is ready, and then to start the program.
 const GREETING: Duration = Duration::from_secs(3);
@@ -464,13 +465,11 @@ impl Upgrades {
         slot.is_some_and(|slot| slot.state.outcome.is_none())
     }
 
-    /// Lets a login see the terminal of an upgrade that runs.
+    /// Lets a login see the terminal of an upgrade that runs or has ended.
     pub fn allow(&self, node_id: i64, session: Vec<u8>) -> bool {
         let slots = lock(&self.0);
-        let running = slots
-            .get(&node_id)
-            .filter(|slot| slot.state.outcome.is_none());
-        let Some(terminal) = running.and_then(|slot| slot.terminal.as_ref()) else {
+        let slot = slots.get(&node_id);
+        let Some(terminal) = slot.and_then(|slot| slot.terminal.as_ref()) else {
             return false;
         };
         lock(&terminal.allowed).insert(session);
@@ -635,7 +634,7 @@ async fn follow(
                     active = now;
                 }
                 let alive = NodeMessage::Binary(Bytes::from_static(b"2"));
-                if now - active > IDLE || to_node.send(alive).await.is_err() {
+                if (terminal.kept && now - active > IDLE) || to_node.send(alive).await.is_err() {
                     break lost;
                 }
             }

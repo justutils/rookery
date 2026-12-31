@@ -41,8 +41,16 @@ async fn add(admin: &Admin<'_>, fake: &FakePve, age: i64) -> i64 {
 
 /// The status, and the code of the error or whether the node keeps the installation.
 async fn upgrade(admin: &Admin<'_>, id: i64) -> (u16, Value) {
+    send(admin, id, json!({ "proof": { "password": ROOT } })).await
+}
+
+async fn reopen(admin: &Admin<'_>, id: i64) -> (u16, Value) {
+    let body = json!({ "proof": { "password": ROOT }, "reopen": true });
+    send(admin, id, body).await
+}
+
+async fn send(admin: &Admin<'_>, id: i64, body: Value) -> (u16, Value) {
     let path = format!("/api/nodes/{id}/upgrade");
-    let body = json!({ "proof": { "password": ROOT } });
     let (status, body) = admin.send(Method::POST, &path, body).await;
     let error = body["error"]["code"].clone();
     let said = if status < 300 {
@@ -240,23 +248,88 @@ async fn last_size_wins() {
     narrow.shows("for both").await;
 }
 
+/// Without `tmux`, the end of the terminal would stop the installation half way.
 #[tokio::test]
-async fn silent_terminal_ends_after_half_a_day() {
+async fn only_a_kept_terminal_ends_after_half_a_day() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let admin = server.set_up().await;
     let id = add(&admin, &fake, 60).await;
     upgrade(&admin, id).await;
+    server.clock.advance(13 * 3600);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(server.state.upgrades.is_running(id));
+    fake.consoles().close_all();
+    let mut events = admin.events().await;
+    event(&mut events, |node| node["upgrade"]["outcome"].is_object()).await;
+
+    fake.consoles().set_tmux(Tmux::Empty);
+    server.clock.advance(-13 * 3600);
+    assert_eq!(upgrade(&admin, id).await, (201, json!(true)));
     let page = Page::open(&server, &admin, id).await;
     // Someone looks at it.
-    server.clock.advance(6 * 3600 + 10);
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    server.clock.advance(6 * 3600 + 10);
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    server.clock.advance(13 * 3600);
+    tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(server.state.upgrades.is_running(id));
     drop(page);
     tokio::time::sleep(Duration::from_millis(600)).await;
-    server.clock.advance(12 * 3600 + 10);
-    fake.consoles().wait_for_open(0).await;
+    server.clock.advance(13 * 3600);
+    event(&mut events, |node| {
+        node["upgrade"]["outcome"]["result"] == "interrupted"
+    })
+    .await;
+}
+
+/// To look at an installation again must never start one.
+#[tokio::test]
+async fn reopening_never_starts() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake, 60).await;
+    assert_eq!(reopen(&admin, id).await, (404, json!("upgrade_gone")));
+    upgrade(&admin, id).await;
+    let mut page = Page::open(&server, &admin, id).await;
+    fake.consoles()
+        .write(b"\r\nYour System is up-to-date\r\n\r\nstarting shell\r\n");
+    let ended = json!({ "outcome": { "result": "up_to_date" } });
+    assert_eq!(page.said().await.unwrap(), ended);
+
+    // Another login sees how it ended.
+    let login = json!({ "password": support::PASSWORD });
+    let other = support::cookie(&server.post("/api/login", login).await);
+    let other = server.with_cookie(other).await;
+    assert_eq!(
+        ask(&server, id, &other.cookie, &server.origin())
+            .await
+            .status(),
+        403
+    );
+    assert_eq!(reopen(&other, id).await, (200, json!(false)));
+    let mut page = Page::open(&server, &other, id).await;
+    assert_eq!(page.said().await.unwrap(), ended);
+    let asked = fake.requests();
+    assert_eq!(
+        asked.iter().filter(|one| one.body == "cmd=upgrade").count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn after_a_restart_the_terminal_says_that_the_node_goes_on() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let cookie = admin.cookie.clone();
+    let id = add(&admin, &fake, 60).await;
+    fake.consoles().set_tmux(Tmux::Empty);
+    upgrade(&admin, id).await;
+    let server = server.restart().await;
+    let admin = server.with_cookie(cookie).await;
+    let answer = ask(&server, id, &admin.cookie, &server.origin()).await;
+    let body: Value = serde_json::from_str(&answer.text().await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "upgrade_lost");
+    admin
+        .wait_for(id, |entry| entry["view"]["state"] == "online")
+        .await;
+    assert_eq!(reopen(&admin, id).await, (201, json!(true)));
 }
 
 #[tokio::test]

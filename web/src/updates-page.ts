@@ -63,7 +63,7 @@ export function updatesPage(store: Store): Page {
       t("upgrade.asks"),
     ];
     const risk = node.hosts_panel ? t("upgrade.panel") : undefined;
-    askUpgrade(node, t("upgrade.title", { name: node.name }), summary.filter((line) => line !== false), go(node.id), risk);
+    askUpgrade(node, t("upgrade.title", { name: node.name }), summary.filter((line) => line !== false), go(node.id), { risk });
   };
 
   /** The buttons of a node that is on. */

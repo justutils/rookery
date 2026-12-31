@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { add, card, command, layout, overflow, setUp, useServer, widget } from "./support.ts";
+import { add, card, command, info, layout, overflow, setUp, useServer, widget } from "./support.ts";
 
 useServer();
 
@@ -197,6 +197,21 @@ test("another login gives the password for the same terminal", async ({ page, br
   await other.getByRole("button", { name: "Give the password" }).click();
   await other.getByLabel("Password of root@pam").fill(ROOT);
   await other.getByRole("dialog").getByRole("button", { name: "Open the terminal" }).click();
+  await expect(rows(other)).toContainText("Starting system upgrade");
+  await command('write 0 - "\\r\\nYour System is up-to-date\\r\\n\\r\\nstarting shell\\r\\n"');
+  await expect(other.getByText("The node has no more updates")).toBeVisible();
+
+  // Who comes after the end sees how it ended, and starts nothing.
+  await other.context().clearCookies();
+  await other.goto(info.url);
+  await other.getByLabel("Password").fill("correct horse battery");
+  await other.getByRole("button", { name: "Log in" }).click();
+  await expect(other.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await other.goto(url);
+  await other.getByRole("button", { name: "Give the password" }).click();
+  await other.getByLabel("Password of root@pam").fill(ROOT);
+  await other.getByRole("dialog").getByRole("button", { name: "Open the terminal" }).click();
+  await expect(state(other)).toHaveText("Ended");
   await expect(rows(other)).toContainText("Starting system upgrade");
   await other.context().close();
 });

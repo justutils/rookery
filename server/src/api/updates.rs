@@ -73,6 +73,14 @@ pub async fn changes(
 /// day Proxmox refuses them.
 const FRESH: i64 = 2 * 24 * 3600;
 
+#[derive(Deserialize)]
+pub struct Install {
+    proof: Option<Proof>,
+    /// Only looks at the last installation, and never starts one.
+    #[serde(default)]
+    reopen: bool,
+}
+
 #[derive(Serialize)]
 pub struct Started {
     kept: bool,
@@ -83,20 +91,27 @@ pub async fn upgrade(
     Admin(session): Admin,
     State(state): State<AppState>,
     Path(id): Path<i64>,
-    Body(WithProof { proof }): Body<WithProof>,
+    Body(Install { proof, reopen }): Body<Install>,
 ) -> Result<(StatusCode, Json<Started>), ApiError> {
     let (_, node) = online(&state, id).await?;
     let last = state.upgrade_of(id);
-    let running = last.as_ref().filter(|last| last.outcome.is_none());
-    if let Some(running) = running {
-        let kept = running.kept;
+    let lost = last
+        .as_ref()
+        .is_some_and(|last| last.outcome == Some(Outcome::Interrupted));
+    let running = last.as_ref().is_some_and(|last| last.outcome.is_none());
+    if running || (reopen && !lost) {
+        let kept = last.ok_or(&UpgradeError::Gone)?.kept;
         let proof = proof.ok_or(&RootError::PasswordNeeded)?;
-        state.roots.enter(&state, id, proof).await?;
-        // It can have ended in the meantime. The page then finds how.
-        state.upgrades.allow(id, session.token_hash);
+        let allowed = tokio::spawn(async move {
+            state.roots.enter(&state, id, proof).await?;
+            // It can have ended in the meantime. The page then finds how.
+            Ok::<_, ApiError>(state.upgrades.allow(id, session.token_hash))
+        });
+        if !allowed.await.map_err(anyhow::Error::from)?? {
+            return Err(ApiError::from(&UpgradeError::Gone));
+        }
         return Ok((StatusCode::OK, Json(Started { kept })));
     }
-    let lost = last.is_some_and(|last| last.outcome == Some(Outcome::Interrupted));
     let way = if lost { Way::Return } else { Way::New };
     if way == Way::New {
         let updates = state.poller.updates_of(id);
@@ -146,7 +161,14 @@ pub async fn terminal(
         same_origin(&uri, &headers)?;
     }
     let page = state.upgrades.attach(id, &session.token_hash);
-    let page = page.ok_or_else(|| ApiError::from(&UpgradeError::Gone))?;
+    let page = page.ok_or_else(|| {
+        let last = state.upgrade_of(id).and_then(|last| last.outcome);
+        if last == Some(Outcome::Interrupted) {
+            let text = "The connection to the terminal is lost, and the node goes on";
+            return ApiError::new(StatusCode::NOT_FOUND, "upgrade_lost", text);
+        }
+        ApiError::from(&UpgradeError::Gone)
+    })?;
     let page = page.map_err(|()| {
         ApiError::new(
             StatusCode::FORBIDDEN,

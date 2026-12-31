@@ -70,7 +70,15 @@ function show(state: State, why: string | null = null): void {
 /** Another login gives the password too, and so does who finds an installation again. */
 function showLocked(text: string, label: string): void {
   show("disconnected", text);
-  again.replaceWith(h("button", { class: "primary", onclick: () => node && askReopen(node, () => void connect()) }, label));
+  const open = async () => {
+    try {
+      if (!node) await readNode();
+      if (node) askReopen(node, () => void connect());
+    } catch (error) {
+      reason.textContent = why(error);
+    }
+  };
+  again.replaceWith(h("button", { class: "primary", onclick: () => void open() }, label));
 }
 
 function showOutcome(outcome: Outcome): void {
@@ -99,6 +107,7 @@ async function connect(): Promise<void> {
     await call("GET", place);
   } catch (error) {
     if (error instanceof ApiError && error.code === "upgrade_other_login") return showLocked(why(error), t("upgrade.password"));
+    if (error instanceof ApiError && error.code === "upgrade_lost") return showLocked(why(error), t("upgrade.reopen"));
     return show("disconnected", why(error));
   }
   const socket = new WebSocket(`wss://${location.host}/api${place}`);
@@ -106,6 +115,10 @@ async function connect(): Promise<void> {
   let failure: string | null = null;
   let outcome: Outcome | null = null;
   let kept = false;
+  // One that has ended closes before the code of the terminal is here.
+  if (upgrading) socket.addEventListener("message", ({ data }) => {
+    if (typeof data === "string") outcome = (JSON.parse(data) as { outcome?: Outcome }).outcome ?? outcome;
+  });
   socket.addEventListener("close", (event) => {
     view?.end();
     if (outcome) return showOutcome(outcome);
@@ -123,10 +136,10 @@ async function connect(): Promise<void> {
     try {
       if (hello.screen === "terminal") {
         const { openTerminal } = await import("./terminal.ts");
-        if (socket.readyState !== WebSocket.OPEN) return;
-        view = openTerminal(stage, channel, (text) => {
-          outcome = (JSON.parse(text) as { outcome: Outcome }).outcome;
-        });
+        const open = socket.readyState === WebSocket.OPEN;
+        if (!open && !outcome) return;
+        view = openTerminal(stage, channel);
+        if (!open) return view.end();
         show("connected");
         hint.hidden = upgrading;
         if (upgrading) {

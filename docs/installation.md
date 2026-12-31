@@ -165,7 +165,7 @@ Skip this for nodes that you never power on from Rookery.
 
 - **Check for updates** downloads the lists of packages and what changes in them. It installs nothing.
 - **Install** opens a terminal with the same program that Proxmox uses. It asks you before it installs, and Rookery never answers for you. The button is there only if the last check is not older than two days.
-- You can close the page of the terminal and open it again from **Updates**. Another login needs the password.
+- You can close the page of the terminal and open it again from **Updates**. Another login needs the password, and looking again never starts a new installation.
 - Until the end, Rookery does not shut down, reboot or remove that node. It never reboots by itself: when a new kernel waits, a button opens the usual question.
 - **History** shows what was installed, how it ended and the output.
 
@@ -182,7 +182,7 @@ Install `tmux` once on each node:
 apt install tmux
 ```
 
-With it, the installation runs inside the node and goes on when Rookery stops or the network drops. **Open it again** finds it. Rookery does not install `tmux` by itself.
+With it, the installation runs inside the node and goes on when Rookery stops or the network drops. After 12 hours without a page and without output, Rookery leaves the terminal and the node goes on. **Open it again** finds it. Rookery does not install `tmux` by itself.
 
 Without it, the terminal ends together with its connection, and an update can stop half way. On the node that hosts Rookery this is likely, because an update can restart the network. The terminal says at the start whether the node keeps the installation, so you can still answer no.
 
