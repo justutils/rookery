@@ -102,6 +102,15 @@ impl Found {
             Shape::AllResources => self.all_resources(ask, ours).await?,
             Shape::Resources => self.resources(ask, ours).await?,
             Shape::Nodes => self.cast(json!({ "data": self.each(ask).await? })),
+            Shape::Updates => Answer::data(match &self.node {
+                Some(node) => updates(ask, node),
+                None => {
+                    let seen = |node: &&Node| ask.may(Privilege::SysAudit, Target::Node(node.id));
+                    let nodes = self.nodes.iter().filter(seen);
+                    let all = nodes.map(|node| (node.name_in_api().to_owned(), updates(ask, node)));
+                    json!({ "remotes": all.collect::<Object<_, _>>() })
+                }
+            }),
             Shape::Same => self.cast(ask.one().await?),
             Shape::Untouched => Answer::body(ask.one().await?),
             Shape::History => self.cast(history(&ask.one().await?["data"])),
@@ -222,6 +231,35 @@ impl Found {
         }
         Value::Object(answer)
     }
+}
+
+/// How many updates wait on a node. Nothing is asked to it, as in PDM. The state of its
+/// repositories is left out, because Rookery does not read them.
+fn updates(ask: &Ask<'_>, node: &Node) -> Value {
+    if ask.is_off(node) {
+        return json!({
+            "remote-type": "pve", "status": "error", "status-message": OFF, "nodes": {},
+        });
+    }
+    let Some(known) = ask.updates(node) else {
+        return json!({ "remote-type": "pve", "status": "unknown", "nodes": {} });
+    };
+    // A list that only root can read is as old as the last time it was read so.
+    let read_at = if known.list_needs_root {
+        known.listed_at
+    } else {
+        Some(known.read_at)
+    };
+    let summary = match read_at {
+        Some(at) => json!({
+            "number-of-updates": known.packages.len(), "last-refresh": at, "status": "success",
+        }),
+        None => json!({
+            "number-of-updates": 0, "last-refresh": 0, "status": "error",
+            "status-message": "this node lists its updates only to root",
+        }),
+    };
+    json!({ "remote-type": "pve", "status": "success", "nodes": { &node.pve_node: summary } })
 }
 
 fn not_in_list(name: &str) -> Fault {

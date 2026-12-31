@@ -9,6 +9,7 @@ mod fault;
 pub use fault::{Fault, Where};
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use anyhow::anyhow;
 use axum::http::Method;
@@ -21,6 +22,7 @@ use crate::pve::{
     GuestId, GuestKind, PveClient, Raw, RawError, guest_path, into_config, is_snapshot_name,
 };
 use crate::state::View;
+use crate::updates::NodeUpdates;
 use calls::{Call, Need, Work};
 
 /// Among which the ones of a token are looked for.
@@ -159,6 +161,11 @@ impl<'a> Ask<'a> {
     pub fn reaches(&self, node: Option<&Node>) -> bool {
         let id = node.map(|node| node.id);
         self.token.reaches(id, &self.state.guests)
+    }
+
+    /// What Rookery last read of the updates of a node.
+    pub fn updates(&self, node: &Node) -> Option<Arc<NodeUpdates>> {
+        self.state.poller.updates_of(node.id)
     }
 
     /// Asks the node who has the ID now, when a permission is for that guest alone. Another

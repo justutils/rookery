@@ -26,6 +26,8 @@ pub(super) enum Shape {
     AllResources,
     Resources,
     Nodes,
+    /// What Rookery knows of the updates, of one remote or of all.
+    Updates,
     /// The answer of the node, with the fields and the types of the description.
     Same,
     /// The answer of the node as it is, because the description says nothing of it.
@@ -137,6 +139,44 @@ pub const ROUTES: &[Route] = &[
         &[],
         Shape::Same,
     ),
+    get(
+        "/pve/remotes/{remote}/nodes/{node}/apt/history",
+        "/nodes/{node}/apt/history",
+        &["limit", "package", "since", "until"],
+        Shape::Same,
+    ),
+    get(
+        "/pve/remotes/{remote}/nodes/{node}/apt/transaction-changelogs",
+        "/nodes/{node}/apt/transaction-changelogs",
+        &["start-index", "start-time"],
+        Shape::Same,
+    ),
+    get(
+        "/pve/remotes/{remote}/nodes/{node}/apt/installed-changelog",
+        "/nodes/{node}/apt/installed-changelog",
+        &["name", "since-version", "to-version"],
+        Shape::Same,
+    ),
+    get(
+        "/pve/remotes/{remote}/nodes/{node}/apt/termlog",
+        "/nodes/{node}/apt/termlog",
+        &["format", "start-index", "start-time"],
+        Shape::Same,
+    ),
+    get(
+        "/pve/remotes/{remote}/nodes/{node}/apt/repositories",
+        "/nodes/{node}/apt/repositories",
+        &[],
+        Shape::Same,
+    ),
+    // Who may see the updates may see how many they are.
+    get(
+        "/pve/remotes/{remote}/updates",
+        "/nodes/{node}/apt/update",
+        &[],
+        Shape::Updates,
+    ),
+    get("/remotes/updates/summary", "/nodes", &[], Shape::Updates),
     route(
         Method::POST,
         "/pve/remotes/{remote}/nodes/{node}/status",

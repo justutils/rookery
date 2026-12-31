@@ -245,6 +245,11 @@ async fn nodes_have_the_fields_of_pdm() {
         "/nodes/{node}/rrddata?timeframe=hour&cf=AVERAGE",
         "/nodes/{node}/storage?content=iso&content=vztmpl",
         "/nodes/{node}/apt/update",
+        "/nodes/{node}/apt/history?limit=5&package=bash&since=1&until=2",
+        "/nodes/{node}/apt/transaction-changelogs?start-time=1799000000&start-index=0",
+        "/nodes/{node}/apt/installed-changelog?name=bash&since-version=1&to-version=2",
+        "/nodes/{node}/apt/termlog?start-time=1799000000&format=plain",
+        "/nodes/{node}/apt/repositories",
         "/tasks",
     ] {
         let real = path.replace("{node}", "node-b");

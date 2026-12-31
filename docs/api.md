@@ -139,6 +139,11 @@ A node that is off stays in the lists as `offline`, and its guests as `unknown`.
 | `GET /nodes/{node}/rrddata` | `Sys.Audit` |
 | `GET /nodes/{node}/apt/update` | `Sys.Audit` |
 | `GET /nodes/{node}/apt/versions` | `Sys.Audit` |
+| `GET /nodes/{node}/apt/history` | `Sys.Audit`. This and the next three need Proxmox VE 9.2.31 |
+| `GET /nodes/{node}/apt/transaction-changelogs` | `Sys.Audit` |
+| `GET /nodes/{node}/apt/installed-changelog` | `Sys.Audit` |
+| `GET /nodes/{node}/apt/termlog` | `Sys.Syslog` |
+| `GET /nodes/{node}/apt/repositories` | `Sys.Audit` |
 | `GET /nodes/{node}/journal` | `Sys.Syslog` |
 | `GET /nodes/{node}/storage` | `Datastore.Audit` |
 | `GET /nodes/{node}/tasks` | `Sys.Audit`. Without it, only the tasks that the token started |
@@ -196,7 +201,9 @@ The answer is `pve:node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/pve:node-a!U
 - An error is a line of text. Almost all have status 400, as in PDM: 401 is for a wrong token, 403 for a missing permission, 404 for a remote or an address that does not exist.
 - When a node does not send a field that PDM always gives, the answer is an error that names the field.
 - `/access/permissions` names a privilege of PDM only if the token has all those of Proxmox VE that it stands for.
-- Of the parameters, `search`, `view` and `folder` of `/resources/list` are not served, and neither are `path` and `auth-id` of `/access/permissions`.
+- The summary of the updates is what Rookery last read, so it asks nothing to the nodes. It has no `repository-status`, and a node that lists its updates only to root is an `error` until somebody checks it from the page of the updates.
+- No call checks for updates or installs them. The node lets only root do it, and Rookery asks for that password on its pages.
+- Of the parameters, these are not served: `search`, `view` and `folder` of `/resources/list`, `view`, `folder` and `include-kernel` of `/remotes/updates/summary`, `path` and `auth-id` of `/access/permissions`.
 
 ## Calls in the format of PDM
 
@@ -222,6 +229,13 @@ The answer is `pve:node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/pve:node-a!U
 | `GET /pve/remotes/{remote}/nodes/{node}/rrddata` | `Sys.Audit` |
 | `GET /pve/remotes/{remote}/nodes/{node}/storage` | `Datastore.Audit` |
 | `GET /pve/remotes/{remote}/nodes/{node}/apt/update` | `Sys.Audit` |
+| `GET /pve/remotes/{remote}/nodes/{node}/apt/history` | `Sys.Audit`. This and the next three need Proxmox VE 9.2.31 |
+| `GET /pve/remotes/{remote}/nodes/{node}/apt/transaction-changelogs` | `Sys.Audit` |
+| `GET /pve/remotes/{remote}/nodes/{node}/apt/installed-changelog` | `Sys.Audit` |
+| `GET /pve/remotes/{remote}/nodes/{node}/apt/termlog` | `Sys.Syslog` |
+| `GET /pve/remotes/{remote}/nodes/{node}/apt/repositories` | `Sys.Audit` |
+| `GET /pve/remotes/{remote}/updates` | `Sys.Audit` |
+| `GET /remotes/updates/summary` | None. The list holds the nodes with `Sys.Audit` |
 | `GET /pve/remotes/{remote}/tasks` | `Sys.Audit`. Without it, only the tasks that the token started |
 | `GET /pve/remotes/{remote}/tasks/{upid}/status` | `Sys.Audit`, or the token started it |
 | `GET /pve/remotes/{remote}/tasks/{upid}/log` | `Sys.Audit`, or the token started it |
