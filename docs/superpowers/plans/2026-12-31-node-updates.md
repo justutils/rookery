@@ -37,6 +37,9 @@
 - `pveupgrade` stops at once if the lists are more than 3 days old, with `Your package database is out of date. Please update that first.`
 - Otherwise it runs `apt-get dist-upgrade`, which asks before it installs. Then it writes `Your System is up-to-date` or `System not fully up to date (found N new packages)`, then `starting shell`, and opens a shell of root.
 - `termproxy` ends when its connection closes. Its program loses its terminal, even during an installation. It also ends after a silence, so the pages of Proxmox send `2` every 30 seconds.
+- `cmd` accepts only `login`, `upgrade` and `ceph_install`, so nothing starts inside `tmux` by a parameter. `login`, for `root@pam`, opens a shell of root, where a line can be typed.
+- `pveupgrade` without `--shell` ends after its last sentence and opens no shell.
+- Tried here with `tmux` 3.4, not on a node: a program in `tmux` goes on after its terminal is closed, and `new-session -A` with the same name finds it again.
 - The terminal protocol is the one of the consoles of containers: `0:LENGTH:TEXT`, `1:COLUMNS:ROWS:`, `2`.
 
 ## Review Focus
@@ -118,9 +121,29 @@
 - [ ] After the end, the updates of the node are read again.
 - [ ] Commit `feat: the terminal of an upgrade stays on the server`.
 
-### Task 4: Install
+### Task 4: `tmux`, when the node has it
 
-**Interfaces, consumed:** Tasks 2 and 3. **Produced:**
+With `tmux` the installation belongs to the node: it survives a stop of Rookery, a lost network and the loss of the container of Rookery. A reboot of the node still ends it. Rookery never installs `tmux`: the guide gives the command.
+
+**Interfaces, produced:**
+- `PveClient::open_login(node) -> Console`, with `cmd=login`
+- `upgrade::line(mark: &str) -> String`, the only text that Rookery types in a shell. It is fixed, apart from `mark`, 16 random hexadecimal characters. Nothing from a user or a node enters it
+- `UpgradeState.kept: bool`, true with `tmux`. `Outcome` gains `Interrupted`: the connection is lost, but the node goes on
+
+- [ ] The line, in order: without `tmux` it writes the mark with `none` and exits. Otherwise it runs `tmux -L rookery new-session -A -s upgrade /usr/bin/pveupgrade`. After it, if the session no longer exists, it writes the mark with `end`, and exits in every case. The mark is typed in two pieces, so the echo of the line is never taken for it.
+- [ ] Tests, first and failing. Those of the line run it in a real `bash` with a small program in place of `pveupgrade`, and are skipped with a message where `tmux` is missing. CI installs it.
+  - `line_survives_a_hangup`: the terminal closes, the program ends its work, a second terminal finds the same session.
+  - `line_tells_the_end`, and leaving with the keys of `tmux` is not an end.
+  - `without_tmux_it_falls_back`: `none` closes the shell, and Rookery opens `cmd=upgrade` as in Task 3, with `kept` false. If neither `none` nor `tmux` comes within 10 seconds, the connection closes, nothing else is typed, and the answer is 502 `upgrade_not_started`.
+  - `typed_text_waits`: keys from a page reach the node only when `tmux` has started, never the shell.
+  - `returns_after_a_restart`: a new Rookery, with the password of root again, finds the installation in progress. The check of the age of the lists is not asked for a return.
+  - `end_comes_from_the_node`: after `end` the updates are read again, and the outcome is `UpToDate` or `Remaining` from that list.
+- [ ] Rookery stores for each node only that an upgrade with `tmux` was started and has not been seen to end, so after a restart the page can offer to return. The mark is dropped on `end`, or when a new start finds no session.
+- [ ] Commit `feat: an upgrade survives in tmux`.
+
+### Task 5: Install
+
+**Interfaces, consumed:** Tasks 2, 3 and 4. **Produced:**
 - `POST /api/nodes/{id}/upgrade` with `{proof}` → 201 when it starts, 200 when it was running and this login is now allowed
 - `GET /api/nodes/{id}/upgrade/terminal`, WebSocket, with the same checks as the console of a guest. 403 `upgrade_other_login` for a login that did not give the password
 - `PowerError::Updating`, code `node_updating`
@@ -135,12 +158,14 @@
 - [ ] Code. A check and an installation exclude each other.
 - [ ] Commit `feat: install the updates of a node`.
 
-### Task 5: The pages
+### Task 6: The pages
 
 - [ ] Browser tests in `web/e2e/updates.spec.ts`, first and failing, desktop and phone:
   - Check: the password, the waiting, then the changes under each package, grouped by source. A changelog with `<img onerror>` is text.
-  - Install: the dialog shows how many packages, whether there is a new kernel, the guests that run, and that they stay on. It says that `apt` asks before it installs. For the node that hosts Rookery, it says that the page can lose the connection and that the update can end with outcome unknown.
+  - Install: the dialog shows how many packages, whether there is a new kernel, the guests that run, and that they stay on. It says that `apt` asks before it installs. For the node that hosts Rookery, it says that without `tmux` a lost connection can stop the update half way.
   - The terminal opens in its page, `console.html?node=1&upgrade`. Closing it and opening it again from the page of the updates shows the same output. At the end it says the outcome, with a link to the updates.
+  - The terminal says whether the installation is kept by the node. Without `tmux` it says so before `apt` asks for its confirmation, so the user can still answer no.
+  - After a lost connection with `tmux`: "The node goes on. Open it again", with the password.
   - With a new kernel waiting, a button opens the present dialog for the reboot.
   - History: the transactions with outcome, their packages, changes and output. An interrupted one is not shown as done.
   - A node older than 9.2.31 says what is missing and why. A node that is off keeps its list in grey, without buttons.
@@ -148,7 +173,7 @@
 - [ ] Code. The dashboard and the widget of a node show "updating" while it lasts. The dialog of the installation asks for the password with `askRoot`, whose texts about containers become parameters.
 - [ ] Commit `feat: check, install and history on the page of the updates`.
 
-### Task 6: The API
+### Task 7: The API
 
 | PDM, after `/pve/remotes/{remote}/nodes/{node}` | Proxmox VE, after `/nodes/{node}` | Privilege |
 |---|---|---|
@@ -166,9 +191,9 @@ Not served, 501: `POST apt/update`, `GET apt/changelog`, `GET apt/update-changel
 - [ ] Code: rows in `CALLS` and `ROUTES`, one new shape.
 - [ ] `docs/api.md`. Commit `feat: history and summary of the updates in the API`.
 
-### Task 7: Guide and version
+### Task 8: Guide and version
 
-- [ ] `docs/installation.md`: what needs the password of root, what an older node lacks, what happens if Rookery or the node stops during an installation and how to finish it with `dpkg --configure -a`. For the node that hosts Rookery: its containers stay on during an update, but if the update stops the network or the container, the terminal ends with it. Who wants no such risk updates that node from its own screen or over SSH with `tmux`.
+- [ ] `docs/installation.md`: what needs the password of root, what an older node lacks, what happens if Rookery or the node stops during an installation and how to finish it with `dpkg --configure -a`. `tmux`: why, and `apt install tmux`, once for each node. Without it on the node that hosts Rookery, an update that stops the network or the container ends the terminal too.
 - [ ] `README.md`, `CHANGELOG.md`, version 0.6.0, screenshot of the page in `docs/images`.
 - [ ] All tests, clippy, notices, `scripts/check-api.py` against the simulated node.
 - [ ] Fresh review of the whole branch, with the Review Focus. Important findings are fixed with a test that failed first.
