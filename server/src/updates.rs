@@ -14,6 +14,12 @@ pub struct NodeUpdates {
     pub read_at: i64,
     /// When the node last downloaded the lists. Without it, an empty list means little.
     pub checked_at: Option<i64>,
+    /// The node lists its updates only to root.
+    #[serde(default)]
+    pub list_needs_root: bool,
+    /// When root last read such a list. Without it, what waits is unknown.
+    #[serde(default)]
+    pub listed_at: Option<i64>,
     pub packages: Vec<Package>,
     /// The kernel that a reboot would start.
     pub waiting_kernel: Option<String>,
@@ -25,6 +31,8 @@ pub struct Summary {
     node_id: i64,
     read_at: i64,
     checked_at: Option<i64>,
+    list_needs_root: bool,
+    listed_at: Option<i64>,
     count: usize,
     waiting_kernel: Option<String>,
 }
@@ -37,7 +45,13 @@ impl NodeUpdates {
         now: i64,
     ) -> Result<NodeUpdates, PveError> {
         let (packages, checked_at, waiting_kernel) = tokio::try_join!(
-            client.pending_updates(name),
+            async {
+                match client.pending_updates(name).await {
+                    // Before 9.2.31 it takes a permission that the token must not have.
+                    Err(PveError::Forbidden(_)) => Ok(None),
+                    answer => answer.map(Some),
+                }
+            },
             client.last_update_check(name),
             client.waiting_kernel(name),
         )?;
@@ -45,7 +59,9 @@ impl NodeUpdates {
             node_id,
             read_at: now,
             checked_at,
-            packages,
+            list_needs_root: packages.is_none(),
+            listed_at: None,
+            packages: packages.unwrap_or_default(),
             waiting_kernel,
         })
     }
@@ -55,6 +71,8 @@ impl NodeUpdates {
             node_id: self.node_id,
             read_at: self.read_at,
             checked_at: self.checked_at,
+            list_needs_root: self.list_needs_root,
+            listed_at: self.listed_at,
             count: self.packages.len(),
             waiting_kernel: self.waiting_kernel.clone(),
         }

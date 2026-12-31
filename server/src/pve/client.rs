@@ -725,7 +725,7 @@ impl PveClient {
         self.get_within(path, TIMEOUT).await
     }
 
-    async fn get_slow<T: DeserializeOwned>(&self, path: &str) -> Result<T, PveError> {
+    pub(super) async fn get_slow<T: DeserializeOwned>(&self, path: &str) -> Result<T, PveError> {
         self.get_within(path, SLOW_TIMEOUT).await
     }
 
@@ -767,11 +767,17 @@ impl PveClient {
     }
 }
 
-async fn read_data<T: DeserializeOwned>(path: &str, response: Response) -> Result<T, PveError> {
-    let text = response
-        .bytes()
-        .await
-        .map_err(|error| PveError::Unreachable(describe(&error)))?;
+async fn read_data<T: DeserializeOwned>(path: &str, mut response: Response) -> Result<T, PveError> {
+    let lost = |error: reqwest::Error| PveError::Unreachable(describe(&error));
+    let mut text = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(lost)? {
+        text.extend_from_slice(&chunk);
+        if text.len() > LARGEST_ANSWER {
+            return Err(PveError::Invalid(format!(
+                "{path}: the answer is too large"
+            )));
+        }
+    }
     let envelope: Envelope<T> = serde_json::from_slice(&text)
         .map_err(|error| PveError::Invalid(format!("{path}: {error}")))?;
     Ok(envelope.data)

@@ -451,7 +451,16 @@ impl Poller {
         if let Some(new) = &mut updates {
             // A node forgets its old tasks, but what it said once is still true.
             let old = lock(&self.shared.updates).get(&id).cloned();
-            new.checked_at = new.checked_at.or(old.and_then(|old| old.checked_at));
+            new.checked_at = new
+                .checked_at
+                .or(old.as_ref().and_then(|old| old.checked_at));
+            if new.list_needs_root
+                && new.listed_at.is_none()
+                && let Some(old) = old
+            {
+                new.listed_at = old.listed_at;
+                new.packages = old.packages.clone();
+            }
         }
         if let Err(error) = self.shared.store.save_updates(id, updates.as_ref()).await {
             tracing::error!("server {id}: cannot save its updates: {error:#}");
