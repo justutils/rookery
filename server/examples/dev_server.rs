@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use rookery::AppState;
 use serde_json::{Value, json};
+use support::fake_console::Tmux;
 use support::fake_pve::{FakePve, SECRET};
 
 /// The samples end at a fixed moment. The page shows them better when it is now.
@@ -99,7 +100,11 @@ async fn main() {
                 let status = &mut statuses[index.parse::<usize>().unwrap()];
                 match command {
                     "cpu" => status["cpu"] = json!(value.parse::<f64>().unwrap()),
-                    _ => status["pveversion"] = json!(format!("pve-manager/{value}/x")),
+                    _ => {
+                        status["pveversion"] = json!(format!("pve-manager/{value}/x"));
+                        let version = json!({ "version": value, "release": "9", "repoid": "x" });
+                        fake.respond("GET", "/version", 200, version);
+                    }
                 }
                 fake.respond("GET", "/nodes/node-a/status", 200, status.clone());
             }
@@ -117,6 +122,24 @@ async fn main() {
             }
             // `root 0 password`, or `root 0 password {"totp":true} code`.
             "root" => fake.set_root(value, data.split_once(' ')),
+            // What only root gets: `as_root 0 /apt/update []`, `root_post 0 /apt/update UPID:...`.
+            "as_root" => {
+                let data = serde_json::from_str(data).expect("JSON after the path");
+                fake.respond("root GET", &path, 200, data);
+            }
+            "root_post" => fake.respond("root POST", &path, 200, json!(data)),
+            "tmux" => fake.consoles().set_tmux(match value {
+                "missing" => Tmux::Missing,
+                "empty" => Tmux::Empty,
+                "busy" => Tmux::Busy,
+                _ => Tmux::Broken,
+            }),
+            // The installation writes: `write 0 - "text\r\n"`.
+            "write" => {
+                let text: String = serde_json::from_str(data).expect("a text of JSON");
+                fake.consoles().write(text.as_bytes());
+            }
+            "leave_tmux" => fake.consoles().leave_tmux(value),
             "close_consoles" => fake.consoles().close_all(),
             "refuse_put" => fake.respond("PUT", &path, 500, json!(data)),
             "answer" => {

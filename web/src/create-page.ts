@@ -120,7 +120,13 @@ export function createPage(store: Store, query: string): Page {
             await send();
           } catch (error) {
             if (!(error instanceof ApiError) || error.code !== "root_password_needed") throw error;
-            askRoot(t("root.title", { name: name.value.trim() }), made.special?.() ?? [], node.node.name, send);
+            askRoot(
+              t("root.title", { name: name.value.trim() }),
+              made.special?.() ?? [],
+              node.node.name,
+              { risk: t("root.risk"), submit: t("root.submit") },
+              send,
+            );
           }
         } catch (error) {
           const control = error instanceof ApiError ? controls[fieldOf(error.code) ?? ""] : undefined;

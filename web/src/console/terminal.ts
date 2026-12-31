@@ -9,7 +9,8 @@ import { raw, typed } from "./input.ts";
 /** Proxmox closes a terminal that says nothing for long. */
 const ALIVE = 30_000;
 
-export function openTerminal(target: HTMLElement, channel: Channel): View {
+/** `said` gets what Rookery itself says, which is text. The terminal sends bytes. */
+export function openTerminal(target: HTMLElement, channel: Channel, said = (_text: string) => {}): View {
   const terminal = new Terminal({
     cursorBlink: true,
     fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
@@ -36,7 +37,10 @@ export function openTerminal(target: HTMLElement, channel: Channel): View {
   fit.fit();
   size();
   const alive = setInterval(() => channel.send("2"), ALIVE);
-  channel.onmessage = ({ data }) => terminal.write(new Uint8Array(data as ArrayBuffer));
+  channel.onmessage = ({ data }) => {
+    if (typeof data === "string") said(data);
+    else terminal.write(new Uint8Array(data as ArrayBuffer));
+  };
 
   return {
     focus: () => terminal.focus(),

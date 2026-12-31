@@ -312,8 +312,53 @@ export interface UpdateSummary {
   node_id: number;
   read_at: number;
   checked_at: number | null;
+  /** The node lists its updates only to root. */
+  list_needs_root: boolean;
+  /** When root last read such a list. Without it, what waits is unknown. */
+  listed_at: number | null;
   count: number;
   waiting_kernel: string | null;
+  check: { state: "running" } | { state: "failed"; message: string } | null;
+  upgrade: Upgrade | null;
+}
+
+export interface Upgrade {
+  started: number;
+  /** The node keeps it without Rookery. */
+  kept: boolean;
+  /** Null while it runs. */
+  outcome: Outcome | null;
+}
+
+export type Outcome =
+  | { result: "up_to_date" | "lists_too_old" | "finished" | "interrupted" | "unknown" }
+  | { result: "remaining"; count: number };
+
+/** What the changelog of a source says about some packages. */
+export interface Changes {
+  source: string | null;
+  packages: Changed[];
+  entries: { version: string; date: string | null; urgency: string | null; text: string }[];
+  error: string | null;
+  cut: boolean;
+}
+
+export interface Changed {
+  name: string;
+  action: string;
+  old: string | null;
+  new: string | null;
+}
+
+/** One run of apt on a node. */
+export interface Transaction {
+  start: number;
+  index: number;
+  end: number | null;
+  running: boolean;
+  error: string | null;
+  command: string | null;
+  packages: Changed[];
 }
 
 export interface Package {
@@ -325,7 +370,7 @@ export interface Package {
   origin: string;
 }
 
-export interface NodeUpdates extends Omit<UpdateSummary, "count"> {
+export interface NodeUpdates extends Omit<UpdateSummary, "count" | "check" | "upgrade"> {
   packages: Package[];
 }
 

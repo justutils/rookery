@@ -1,7 +1,7 @@
 import { call, messageOf } from "./api.ts";
 import { type Child, h, icon } from "./dom.ts";
 import { cancelButton, openDialog, restoreFocus, taskForm } from "./form.ts";
-import { counted, duration, moment, t } from "./i18n.ts";
+import { duration, moment, t } from "./i18n.ts";
 import { ICONS } from "./icons.ts";
 import { menuButton } from "./menu.ts";
 import { addressOf, editNode, panelAddress } from "./node-form.ts";
@@ -10,6 +10,7 @@ import { type Action, actions, describe, needsNewCertificate } from "./status.ts
 import { privilegeHint } from "./privilege.ts";
 import type { Store } from "./store.ts";
 import type { NodeView } from "./types.ts";
+import { countText, isUnknown, workText } from "./updates.ts";
 
 interface Card {
   element: HTMLElement;
@@ -108,15 +109,16 @@ export function certificateButton(view: NodeView): HTMLElement | null {
 
 interface Known {
   guests: { on: number; all: number } | null;
-  updates: number | null;
+  updates: { text: string; link: boolean } | null;
 }
 
 function knownOf({ node }: NodeView, store: Store): Known {
   const guests = store.guests.get(node.id);
+  const updates = store.updates.find(({ node_id }) => node_id === node.id);
   const own = guests?.guests.filter(({ status }) => !status.template) ?? [];
   return {
     guests: guests && guests.at !== null ? { on: own.filter(({ state }) => state === "running").length, all: own.length } : null,
-    updates: store.updates.find(({ node_id }) => node_id === node.id)?.count ?? null,
+    updates: updates ? { text: workText(updates) ?? countText(updates), link: updates.count > 0 || workText(updates) !== null || isUnknown(updates) } : null,
   };
 }
 
@@ -131,7 +133,7 @@ function card(view: NodeView, startedAt: number | null, { guests, updates }: Kno
     [t("nodes.address"), addressOf(node)],
     [t("server.version"), view.pve_version && t("nodes.version", { version: view.pve_version })],
     [t("kind.guests"), guests && h("a", { href: `#/guests?node=${node.id}` }, online ? t("nodes.guests", guests) : String(guests.all))],
-    [t("nav.updates"), updates !== null && (updates > 0 ? h("a", { class: "attention", href: "#/updates" }, counted("package", updates)) : t("updates.none"))],
+    [t("nav.updates"), updates && (updates.link ? h("a", { class: "attention", href: "#/updates" }, updates.text) : updates.text)],
     [t("nodes.when_off"), t(`nodes.mode_${node.mode}`)],
   ];
   const menu = menuButton(t("app.actions_of", { name: node.name }), `${node.id}-more`, () => [
