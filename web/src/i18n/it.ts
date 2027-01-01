@@ -782,6 +782,7 @@ export const it: Record<Key, string> = {
   "error.upgrade_not_started": "La shell del nodo non ha risposto, quindi non è stato installato niente.",
   "error.upgrade_gone": "Non c'è nessuna installazione da aprire. È finita, o il nodo si è riavviato.",
   "error.upgrade_lost": "Il collegamento con il terminale è caduto. Il nodo continua. Riaprilo per vedere come finisce.",
+  "error.upgrade_unknown": "Il collegamento con il terminale è caduto, e Rookery non sa come è finita l'installazione. Se si è fermata a metà, esegui \"dpkg --configure -a\" sul nodo.",
   "error.upgrade_other_login": "Questa installazione è di un altro accesso. Dai la password di root@pam per vederla.",
   "error.node_updating": "Questo nodo sta installando aggiornamenti. Aspetta la fine.",
   "error.csrf": "La pagina non è aggiornata. Ricaricala.",

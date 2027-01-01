@@ -1,11 +1,11 @@
 import { call, messageOf } from "./api.ts";
 import { changeText, sourceOf, versionText } from "./changes.ts";
 import { h } from "./dom.ts";
-import { restoreFocus } from "./form.ts";
 import { openHistory } from "./history-dialog.ts";
 import { counted, moment, t } from "./i18n.ts";
 import { askRoot } from "./password-dialog.ts";
 import { confirmPower } from "./power-dialog.ts";
+import { drawer } from "./section.ts";
 import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
 import type { Changes, NodeUpdates, NodeView, Package, UpdateSummary } from "./types.ts";
@@ -96,19 +96,22 @@ export function updatesPage(store: Store): Page {
     return h("div", { class: "buttons update-actions" }, ...parts);
   };
 
-  let shown = "";
+  /** Each node has its own parts, so what changes in one leaves the rest alone. */
+  const sections = new Map<number, ReturnType<typeof newSection>>();
   const show = () => {
     if (updates === null || store.nodes === null) return;
-    const parts = store.nodes.map((view) => {
+    const elements = store.nodes.map((view) => {
       const id = view.node.id;
       const on = isOn(view);
       const found = updates!.find(({ node_id }) => node_id === id);
       const now = store.updates.find(({ node_id }) => node_id === id);
       const stale = on ? null : staleText(view, found?.read_at);
       const known = found && { ...found, count: found.packages.length };
-      return h(
-        "section",
-        { class: on ? null : "off", "aria-label": view.node.name },
+      const section = sections.get(id) ?? newSection(id, opened);
+      sections.set(id, section);
+      section.element.className = on ? "" : "off";
+      section.element.setAttribute("aria-label", view.node.name);
+      section.drawState(
         groupHead(view, stale, "h2"),
         h("p", {}, known ? countText(known) : t("metric.none")),
         ...(known ? updateFacts(known) : []),
@@ -116,16 +119,12 @@ export function updatesPage(store: Store): Page {
         on && known && isUnknown(known) && h("p", { class: "hint" }, t("updates.needs_root")),
         on && now && actions(view, now, found?.packages ?? []),
         on && view.pve_version !== null && !hasHistory(view.pve_version) && h("p", { class: "hint" }, t("updates.needs_new")),
-        found && found.packages.length > 0 && packageList(id, found.packages, changes.get(id) ?? [], opened),
       );
+      section.drawPackages(found?.packages ?? NONE, changes.get(id) ?? NONE);
+      return section.element;
     });
-    const now = parts.map((part) => part.outerHTML).join("");
-    if (now === shown) return;
-    shown = now;
-    const focused = list.contains(document.activeElement) && document.activeElement?.getAttribute("data-focus");
-    list.replaceChildren(...parts);
-    for (const part of list.querySelectorAll<HTMLDetailsElement>("details")) part.open = opened.has(part.dataset.key!);
-    if (focused) restoreFocus(focused, list);
+    const same = elements.length === list.children.length && elements.every((one, at) => one === list.children[at]);
+    if (!same) list.replaceChildren(...elements);
   };
   const update = () => {
     // The event has only counts. When one changes, so did the list.
@@ -143,6 +142,25 @@ export function updatesPage(store: Store): Page {
     close: () => {
       closed = true;
       stop();
+    },
+  };
+}
+
+const NONE: never[] = [];
+
+function newSection(id: number, opened: Set<string>) {
+  const [state, packages] = [h("div", {}), h("div", {})];
+  const draw = drawer(packages);
+  let shown: unknown[] = [];
+  return {
+    element: h("section", {}, state, packages),
+    drawState: drawer(state),
+    /** The changelogs can be long, so they are compared only after they were read again. */
+    drawPackages: (own: Package[], changes: Changes[]) => {
+      if (shown[0] === own && shown[1] === changes) return;
+      shown = [own, changes];
+      draw(own.length > 0 && packageList(id, own, changes, opened));
+      for (const part of packages.querySelectorAll("details")) part.open = opened.has(part.dataset.key!);
     },
   };
 }
@@ -187,8 +205,11 @@ function packageList(id: number, packages: Package[], changes: Changes[], opened
       if ((event.target as HTMLDetailsElement).open) opened.add(key);
       else opened.delete(key);
     };
-    const title = h("summary", {}, t("updates.changes_of", { name: sourceOf(group) }));
-    items.push(...own.map(row), h("li", { class: "changes" }, h("details", { "data-key": key, ontoggle }, title, changeText(group))));
+    const title = h("summary", { "data-focus": key }, t("updates.changes_of", { name: sourceOf(group) }));
+    const text = changeText(group);
+    // Who reads a text that goes away finds its title.
+    for (const part of text.querySelectorAll("pre")) part.dataset.focus = key;
+    items.push(...own.map(row), h("li", { class: "changes" }, h("details", { "data-key": key, ontoggle }, title, text)));
   }
   return h("ul", { class: "packages" }, ...items, ...[...left.values()].map(row));
 }

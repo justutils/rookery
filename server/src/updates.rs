@@ -1,6 +1,6 @@
 //! The packages that each node can update, and the checks that a user asks.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Result;
@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::AppState;
 use crate::nodes::NodeStore;
-use crate::pve::{Changes, HISTORY, Outcome, Package, PveClient, PveError, TaskState, Version};
+use crate::pve::{
+    Changes, HISTORY, Outcome, Package, PveClient, PveError, TaskState, Version, shorten,
+};
 use crate::upgrade::UpgradeState;
 
 const TABLE: &str = "updates";
@@ -115,7 +117,17 @@ pub enum CheckState {
 pub struct Checks {
     states: Arc<Mutex<HashMap<i64, CheckState>>>,
     changes: Arc<Mutex<HashMap<i64, Found>>>,
-    turns: Arc<Mutex<HashSet<i64>>>,
+    turns: Turns,
+}
+
+/// Who works on the packages of each node.
+type Turns = Arc<Mutex<HashMap<i64, Work>>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Work {
+    Check,
+    /// From the login on, before there is a terminal.
+    Install,
 }
 
 /// What the pending packages change.
@@ -128,7 +140,7 @@ pub struct Found {
 
 /// The right to work on the packages of a node. It ends when this is dropped.
 pub struct Turn {
-    turns: Arc<Mutex<HashSet<i64>>>,
+    turns: Turns,
     node_id: i64,
 }
 
@@ -140,12 +152,20 @@ impl Drop for Turn {
 
 impl Checks {
     /// Only one check or installation at a time, on each node.
-    pub fn enter(&self, node_id: i64) -> Option<Turn> {
-        let new = lock(&self.turns).insert(node_id);
-        new.then(|| Turn {
+    pub fn enter(&self, node_id: i64, work: Work) -> Option<Turn> {
+        let mut turns = lock(&self.turns);
+        if turns.contains_key(&node_id) {
+            return None;
+        }
+        turns.insert(node_id, work);
+        Some(Turn {
             turns: self.turns.clone(),
             node_id,
         })
+    }
+
+    pub fn is_installing(&self, node_id: i64) -> bool {
+        lock(&self.turns).get(&node_id) == Some(&Work::Install)
     }
 
     pub fn state(&self, node_id: i64) -> Option<CheckState> {
@@ -174,7 +194,8 @@ impl Checks {
             let mut states = lock(&state.checks.states);
             match result {
                 Ok(()) => states.remove(&id),
-                Err(message) => {
+                Err(mut message) => {
+                    shorten(&mut message);
                     tracing::info!("server {id}: the check for updates failed: {message}");
                     states.insert(id, CheckState::Failed { message })
                 }

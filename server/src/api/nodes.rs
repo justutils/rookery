@@ -183,7 +183,7 @@ pub async fn remove(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    if state.upgrades.is_running(id) {
+    if state.upgrades.is_running(id) || state.checks.is_installing(id) {
         return Err((&PowerError::Updating).into());
     }
     if !state.nodes.delete(id).await? {

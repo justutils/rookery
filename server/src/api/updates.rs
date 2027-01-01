@@ -13,6 +13,7 @@ use super::{Admin, ApiError, Body};
 use crate::AppState;
 use crate::pve::{Changes, FRAME, HISTORY, Output, PveClient, Transaction, Version};
 use crate::root::{Proof, RootError};
+use crate::updates::Work;
 use crate::upgrade::{self, Outcome, UpgradeError, Way};
 
 const TRANSACTIONS: u32 = 50;
@@ -40,7 +41,7 @@ pub async fn check(
 ) -> Result<StatusCode, ApiError> {
     let (_, node) = online(&state, id).await?;
     let proof = proof.ok_or(&RootError::PasswordNeeded)?;
-    let turn = state.checks.enter(id).ok_or_else(busy)?;
+    let turn = state.checks.enter(id, Work::Check).ok_or_else(busy)?;
     // A login that nobody waits for would leave its attempt counted as failed.
     let started = tokio::spawn(async move {
         let root = state.roots.enter(&state, id, proof).await?;
@@ -125,7 +126,7 @@ pub async fn upgrade(
         }
     }
     let proof = proof.ok_or(&RootError::PasswordNeeded)?;
-    let turn = state.checks.enter(id).ok_or_else(busy)?;
+    let turn = state.checks.enter(id, Work::Install).ok_or_else(busy)?;
     // An installation that started must be followed, even if nobody waits for this answer.
     let started = tokio::spawn(async move {
         let root = state.roots.enter(&state, id, proof).await?;
@@ -163,11 +164,18 @@ pub async fn terminal(
     let page = state.upgrades.attach(id, &session.token_hash);
     let page = page.ok_or_else(|| {
         let last = state.upgrade_of(id).and_then(|last| last.outcome);
-        if last == Some(Outcome::Interrupted) {
-            let text = "The connection to the terminal is lost, and the node goes on";
-            return ApiError::new(StatusCode::NOT_FOUND, "upgrade_lost", text);
-        }
-        ApiError::from(&UpgradeError::Gone)
+        let (code, text) = match last {
+            Some(Outcome::Interrupted) => (
+                "upgrade_lost",
+                "The connection to the terminal is lost, and the node goes on",
+            ),
+            Some(Outcome::Unknown) => (
+                "upgrade_unknown",
+                "The connection to the terminal is lost, and the installation may have stopped",
+            ),
+            _ => return ApiError::from(&UpgradeError::Gone),
+        };
+        ApiError::new(StatusCode::NOT_FOUND, code, text)
     })?;
     let page = page.map_err(|()| {
         ApiError::new(

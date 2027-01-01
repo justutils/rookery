@@ -6,10 +6,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use super::reads::{invalid, online, refusal, shorten};
+use super::reads::{invalid, online, refusal};
 use super::{Admin, ApiError};
 use crate::AppState;
-use crate::pve::{LOG_LEVELS, Level, LogPage, LogQuery, Task, TaskState, Version};
+use crate::pve::{LOG_LEVELS, Level, LogPage, LogQuery, Task, TaskState, Version, shorten};
 
 const TASKS: u32 = 50;
 const LINES: u32 = 500;

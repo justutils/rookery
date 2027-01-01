@@ -780,6 +780,7 @@ export const en = {
   "error.upgrade_not_started": "The shell of the node did not answer, so nothing was installed.",
   "error.upgrade_gone": "There is no installation to open. It has ended, or the node has restarted.",
   "error.upgrade_lost": "The connection to the terminal is lost. The node goes on. Open it again to see how it ends.",
+  "error.upgrade_unknown": "The connection to the terminal is lost, and Rookery does not know how the installation ended. If it stopped half way, run \"dpkg --configure -a\" on the node.",
   "error.upgrade_other_login": "Another login opened this installation. Give the password of root@pam to see it.",
   "error.node_updating": "This node is installing updates. Wait for the end.",
   "error.csrf": "The page is out of date. Reload it.",

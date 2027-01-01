@@ -4,6 +4,17 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.1] - 2027-01-01
+
+### Fixed
+
+- A node cannot be shut down, rebooted or removed from the moment when its installation of updates opens. Before, there were a few seconds in which it could.
+- Long names, versions and errors that a node sends about its packages are cut.
+- On the page of the updates, the keyboard and the place in an open changelog stay where they are when something else changes.
+- After a restart without `tmux`, the page of the terminal says how to look at an installation that stopped half way.
+- An installation that ended with a reboot of the node does not come back as interrupted when Rookery starts again.
+- In the format of PDM, the repositories of a node are read even if one has no components.
+
 ## [0.6.0] - 2026-12-31
 
 ### Added

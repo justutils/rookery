@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::types::{integer, perl_bool};
+use super::types::{Package, integer, perl_bool};
 use super::{PveClient, PveError};
 
 /// The first version that has the history, and that lists its updates to a token.
@@ -10,7 +10,51 @@ pub const HISTORY: &[u32] = &[9, 2, 31];
 
 const MOST_ENTRIES: usize = 200;
 const LONGEST_CHANGES: usize = 64 * 1024;
+/// All the changelogs of one answer.
+const LONGEST_LIST: usize = 4 * 1024 * 1024;
 const LONGEST_LOG: usize = 1024 * 1024;
+/// More than a whole Proxmox VE has, whatever the node sends.
+const MOST_PACKAGES: usize = 5000;
+/// Names, versions, errors and lines of the log, in characters.
+const LONGEST_TEXT: usize = 2000;
+
+/// Cuts one of the short texts of a node.
+pub fn shorten(text: &mut String) {
+    if let Some((end, _)) = text.char_indices().nth(LONGEST_TEXT) {
+        text.truncate(end);
+        text.push('…');
+    }
+}
+
+fn shorten_all<'a>(texts: impl IntoIterator<Item = Option<&'a mut String>>) {
+    texts.into_iter().flatten().for_each(shorten);
+}
+
+/// Cuts the list of the pending packages.
+pub fn shorten_packages(packages: &mut Vec<Package>) {
+    packages.truncate(MOST_PACKAGES);
+    for one in packages {
+        shorten_all([
+            Some(&mut one.name),
+            Some(&mut one.title),
+            one.old.as_mut(),
+            Some(&mut one.new),
+            Some(&mut one.origin),
+        ]);
+    }
+}
+
+fn shorten_changed(packages: &mut Vec<Changed>) {
+    packages.truncate(MOST_PACKAGES);
+    for one in packages {
+        shorten_all([
+            Some(&mut one.name),
+            Some(&mut one.action),
+            one.old.as_mut(),
+            one.new.as_mut(),
+        ]);
+    }
+}
 
 /// One run of apt.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,11 +118,21 @@ pub struct Output {
 }
 
 impl Changes {
-    fn shorten(&mut self) {
-        let mut left = LONGEST_CHANGES;
+    /// `all` is what the whole list can still take.
+    fn shorten(&mut self, all: &mut usize) {
+        shorten_changed(&mut self.packages);
+        shorten_all([self.source.as_mut(), self.error.as_mut()]);
+        let most = LONGEST_CHANGES.min(*all);
+        let mut left = most;
         let mut kept = 0;
         while kept < self.entries.len() && kept < MOST_ENTRIES && left > 0 {
-            let text = &mut self.entries[kept].text;
+            let entry = &mut self.entries[kept];
+            shorten_all([
+                Some(&mut entry.version),
+                entry.date.as_mut(),
+                entry.urgency.as_mut(),
+            ]);
+            let text = &mut entry.text;
             if text.len() > left {
                 text.truncate(text.floor_char_boundary(left));
                 self.cut = true;
@@ -92,6 +146,7 @@ impl Changes {
             self.entries.truncate(kept);
             self.cut = true;
         }
+        *all -= most - left;
     }
 }
 
@@ -112,7 +167,13 @@ impl PveClient {
     /// The newest first.
     pub async fn apt_history(&self, node: &str, limit: u32) -> Result<Vec<Transaction>, PveError> {
         let path = format!("/nodes/{node}/apt/history?limit={limit}");
-        self.get_slow(&path).await
+        let mut list: Vec<Transaction> = self.get_slow(&path).await?;
+        list.truncate(limit as usize);
+        for run in &mut list {
+            shorten_changed(&mut run.packages);
+            shorten_all([run.error.as_mut(), run.command.as_mut()]);
+        }
+        Ok(list)
     }
 
     pub async fn transaction_changes(
@@ -153,7 +214,9 @@ impl PveClient {
 
     async fn changes(&self, path: &str) -> Result<Vec<Changes>, PveError> {
         let mut list: Vec<Changes> = self.get_slow(path).await?;
-        list.iter_mut().for_each(Changes::shorten);
+        list.truncate(MOST_PACKAGES);
+        let mut left = LONGEST_LIST;
+        list.iter_mut().for_each(|one| one.shorten(&mut left));
         Ok(list)
     }
 }

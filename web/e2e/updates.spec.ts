@@ -84,6 +84,42 @@ test("a check with the password of root brings what changes", async ({ page }) =
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/updates.png`, fullPage: true });
 });
 
+test("the keyboard stays in a changelog when something else changes", async ({ page }) => {
+  await ready(page);
+  const node = updates(page);
+  const long = [{ ...CHANGES[0], entries: [{ ...CHANGES[0].entries[0], changes: "a line\n".repeat(200) }] }];
+  await command(`as_root 0 /apt/update-changelogs ${JSON.stringify(long)}`);
+  await command(`answer 0 /apt/update ${JSON.stringify(LIST)}`);
+  const check = async () => {
+    await node.getByRole("button", { name: "Check for updates" }).click();
+    await page.getByLabel("Password of root@pam").fill(ROOT);
+    await page.getByRole("dialog").getByRole("button", { name: "Check", exact: true }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+  };
+  await check();
+  await node.getByText("Changes of example").click();
+  const text = node.locator(".changelog pre");
+  // The next check fails while someone reads.
+  await command(`as_root 0 /tasks/${UPID}/status {"status":"running"}`);
+  await check();
+  await text.focus();
+  await text.evaluate((element) => element.scrollTo(0, 500));
+  await command(`as_root 0 /tasks/${UPID}/status {"status":"stopped","exitstatus":"no network"}`);
+  await expect(node.getByRole("alert")).toContainText("no network");
+  await expect(text).toBeFocused();
+  expect(await text.evaluate((element) => element.scrollTop)).toBe(500);
+
+  // Another list has another changelog, and the keyboard stays near.
+  const shorter = [{ ...CHANGES[0], entries: [{ ...CHANGES[0].entries[0], changes: "another" }] }];
+  await command(`as_root 0 /apt/update-changelogs ${JSON.stringify(shorter)}`);
+  await command(`as_root 0 /tasks/${UPID}/status {"status":"running"}`);
+  await check();
+  await text.focus();
+  await command(`as_root 0 /tasks/${UPID}/status {"status":"stopped","exitstatus":"OK"}`);
+  await expect(text).toHaveText("another");
+  await expect(node.locator("summary")).toBeFocused();
+});
+
 test("a check that fails says why", async ({ page }) => {
   await ready(page);
   await command(`as_root 0 /tasks/${UPID}/status {"status":"stopped","exitstatus":"no network ${HTML}"}`);

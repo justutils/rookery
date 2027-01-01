@@ -448,13 +448,25 @@ impl Upgrades {
     }
 
     /// `booted` is when the node started: `tmux` does not survive that.
-    pub fn state(&self, node_id: i64, booted: Option<i64>) -> Option<UpgradeState> {
+    pub fn state(
+        &self,
+        store: &NodeStore,
+        node_id: i64,
+        booted: Option<i64>,
+    ) -> Option<UpgradeState> {
         let mut slots = lock(&self.0);
         let slot = slots.get_mut(&node_id)?;
         let lost = slot.state.outcome == Some(Outcome::Interrupted)
             && booted.is_some_and(|booted| booted > slot.state.started);
         if lost {
             slot.state.outcome = Some(Outcome::Unknown);
+            // Another start of Rookery must not find it again.
+            let store = store.clone();
+            tokio::spawn(async move {
+                if let Err(error) = store.save_last::<Saved>(TABLE, node_id, None).await {
+                    tracing::error!("server {node_id}: cannot forget its upgrade: {error:#}");
+                }
+            });
         }
         Some(slot.state.clone())
     }

@@ -145,6 +145,10 @@ fn object(old: Object<String, Value>, fields: &[Field]) -> Result<Object<String,
             new.insert(name, value);
         }
     }
+    // Proxmox VE has none for a repository with an absolute path, and PDM needs the list.
+    if fields.iter().any(|field| field.name == "Components") {
+        new.entry("Components").or_insert_with(|| json!([]));
+    }
     let mut needed = fields.iter().filter(|field| !field.optional);
     match needed.find(|field| !new.contains_key(&field.name)) {
         Some(field) => Err(format!("the node did not send '{}'", field.name)),
@@ -237,6 +241,22 @@ mod tests {
         assert_eq!(cast(sent, kind), Ok(wanted));
         assert_eq!(cast(json!("anything"), json!("0")), Ok(Value::Null));
         assert_eq!(cast(json!({ "x": 1 }), json!("?")), Ok(json!({ "x": 1 })));
+    }
+
+    /// A line such as `deb http://192.0.2.10/debs ./` has no components.
+    #[test]
+    fn flat_repository_has_no_components() {
+        let path = "/nodes/{node}/apt/repositories";
+        let kind = &described(&Method::GET, path).unwrap().returns;
+        let repository = json!({ "Enabled": 1, "FileType": "list", "Suites": ["./"],
+            "Types": ["deb"], "URIs": ["http://192.0.2.10/debs"] });
+        let mut answer = json!({ "digest": "x", "errors": [], "infos": [], "standard-repos": [],
+            "files": [{ "file-type": "list", "repositories": [repository] }] });
+        super::cast(&mut answer, kind).unwrap();
+        assert_eq!(
+            answer["files"][0]["repositories"][0]["Components"],
+            json!([])
+        );
     }
 
     #[test]
