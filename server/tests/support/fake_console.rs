@@ -33,6 +33,8 @@ struct Inner {
     /// What the program on the node writes. Each piece is one message.
     written: Mutex<Option<broadcast::Sender<Vec<u8>>>>,
     mark: Mutex<String>,
+    /// How long the shell of root loses what is typed.
+    deaf: Mutex<std::time::Duration>,
 }
 
 /// What a proxy opened.
@@ -84,6 +86,10 @@ impl Consoles {
 
     pub fn set_tmux(&self, tmux: Tmux) {
         *self.inner.tmux.lock().unwrap() = Some(tmux);
+    }
+
+    pub fn set_deaf(&self, time: std::time::Duration) {
+        *self.inner.deaf.lock().unwrap() = time;
     }
 
     /// The program on the node writes something.
@@ -162,8 +168,25 @@ impl Consoles {
             .await?;
         } else {
             send(&mut socket, b"OKroot@node-a:~# ").await?;
+            let opened = std::time::Instant::now();
             loop {
                 let data = self.receive(&mut socket).await?;
+                if opened.elapsed() < *self.inner.deaf.lock().unwrap() {
+                    continue;
+                }
+                let tmux = self.inner.tmux.lock().unwrap().unwrap_or(Tmux::Missing);
+                if tmux == Tmux::Broken {
+                    send(&mut socket, b"\x1b[1mChoose 1 or 2\x1b[0m\r\n").await?;
+                    continue;
+                }
+                if data.ends_with(b"-ready\n") {
+                    send(&mut socket, &data).await?;
+                    let line = String::from_utf8(data).unwrap();
+                    let (_, word) = line.split_once(" echo ").unwrap();
+                    let answer = word.replace("\"\"", "").replace('\n', "\r\n");
+                    send(&mut socket, answer.as_bytes()).await?;
+                    continue;
+                }
                 if data.starts_with(b"0:") {
                     let line = String::from_utf8(data).unwrap();
                     let start = line.find("M=").unwrap() + 2;
@@ -173,10 +196,8 @@ impl Consoles {
                     *self.inner.mark.lock().unwrap() = mark.clone();
                     send(&mut socket, line.as_bytes()).await?;
                     let returns = line.contains("-gone");
-                    let tmux = self.inner.tmux.lock().unwrap().unwrap_or(Tmux::Missing);
                     let word = match tmux {
-                        Tmux::Broken => continue,
-                        Tmux::Missing => "none",
+                        Tmux::Missing | Tmux::Broken => "none",
                         Tmux::Empty if returns => "gone",
                         Tmux::Empty | Tmux::Busy => "tmux",
                     };

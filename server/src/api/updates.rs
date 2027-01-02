@@ -131,7 +131,7 @@ pub async fn upgrade(
     let started = tokio::spawn(async move {
         let root = state.roots.enter(&state, id, proof).await?;
         tracing::info!("server {id}: root@pam opens the installation of updates");
-        let opened = upgrade::open(&root, &node.pve_node, way).await;
+        let opened = upgrade::open(&root, &node.pve_node, way, state.config.timing.shell).await;
         drop(root);
         if let Err(error) = &opened
             && let Some(UpgradeError::Gone) = error.downcast_ref()
@@ -199,7 +199,7 @@ pub async fn terminal(
 impl From<&UpgradeError> for ApiError {
     fn from(error: &UpgradeError) -> ApiError {
         let (status, code) = match error {
-            UpgradeError::NotStarted => (StatusCode::BAD_GATEWAY, "upgrade_not_started"),
+            UpgradeError::NotStarted(_) => (StatusCode::BAD_GATEWAY, "upgrade_not_started"),
             UpgradeError::Gone => (StatusCode::NOT_FOUND, "upgrade_gone"),
         };
         ApiError::new(status, code, error.to_string())

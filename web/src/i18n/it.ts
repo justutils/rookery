@@ -820,7 +820,7 @@ export const it: Record<Key, string> = {
   "error.agent_wait": "Rookery non conosce ancora con certezza questo guest. Riprova tra un momento.",
   "error.agent_not_supported": "L'agente funziona su Debian e Ubuntu.",
   "error.no_agent": "L'agente di questo guest non ha ancora risposto.",
-  "error.upgrade_not_started": "La shell del nodo non ha risposto, quindi non è stato installato niente.",
+  "error.upgrade_not_started": "La shell del nodo non ha risposto, quindi non è stato installato niente. Ha scritto: {message}",
   "error.upgrade_gone": "Non c'è nessuna installazione da aprire. È finita, o il nodo si è riavviato.",
   "error.upgrade_lost": "Il collegamento con il terminale è caduto. Il nodo continua. Riaprilo per vedere come finisce.",
   "error.upgrade_unknown": "Il collegamento con il terminale è caduto, e Rookery non sa come è finita l'installazione. Se si è fermata a metà, esegui \"dpkg --configure -a\" sul nodo.",

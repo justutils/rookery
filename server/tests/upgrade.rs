@@ -350,13 +350,14 @@ async fn tmux_keeps_the_installation() {
     assert_eq!(page.shown, "in tmux");
     page.types("0:1:y").await;
     wait_for_typed(&fake, "0:1:y").await;
-    // Nothing but the size and the line was typed before.
+    // Nothing but the size, a question and the line was typed before.
     let all: Vec<_> = typed(&fake)
         .into_iter()
         .filter(|text| text != "2")
         .collect();
-    assert_eq!(all.len(), 3, "{all:?}");
-    assert!(all[0] == "1:80:24:" && all[1].contains(" exec /bin/sh -c '"));
+    assert_eq!(all.len(), 4, "{all:?}");
+    assert!(all[0] == "1:80:24:" && all[1].contains(" echo "));
+    assert!(all[2].contains(" exec /bin/sh -c '"));
     // One terminal for the program: the first one of Proxmox was never asked.
     let asked = fake.requests();
     let asks: Vec<_> = asked
@@ -450,16 +451,39 @@ async fn return_starts_nothing() {
 }
 
 #[tokio::test]
+async fn slow_shell_is_waited_for() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake, 60).await;
+    fake.consoles().set_tmux(Tmux::Empty);
+    fake.consoles().set_deaf(Duration::from_millis(1500));
+    assert_eq!(upgrade(&admin, id).await, (201, json!(true)));
+    // The line that starts the program is never typed twice.
+    let all = typed(&fake);
+    assert_eq!(all.iter().filter(|text| text.contains(" exec ")).count(), 1);
+}
+
+#[tokio::test]
 async fn silent_shell_is_an_error() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let admin = server.set_up().await;
     let id = add(&admin, &fake, 60).await;
     fake.consoles().set_tmux(Tmux::Broken);
+    let path = format!("/api/nodes/{id}/upgrade");
+    let body = json!({ "proof": { "password": ROOT } });
+    let (status, body) = admin.send(Method::POST, &path, body).await;
+    let error = &body["error"];
     assert_eq!(
-        upgrade(&admin, id).await,
-        (502, json!("upgrade_not_started"))
+        (status, &error["code"]),
+        (502, &json!("upgrade_not_started"))
+    );
+    let said = error["message"].as_str().unwrap();
+    assert!(
+        said.starts_with("root@node-a") && said.ends_with("Choose 1 or 2"),
+        "{said}"
     );
     fake.consoles().wait_for_open(0).await;
+    assert!(!typed(&fake).iter().any(|text| text.contains(" exec ")));
     assert_eq!(server.state.upgrade_of(id), None);
     let asked = fake.requests();
     assert!(!asked.iter().any(|one| one.body == "cmd=upgrade"));

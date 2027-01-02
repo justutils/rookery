@@ -19,6 +19,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout};
 use tokio_tungstenite::tungstenite::{Bytes, Message as NodeMessage};
 
 use crate::AppState;
+use crate::agents::protocol::clean_output;
 use crate::console::{self, frame, text};
 use crate::nodes::NodeStore;
 use crate::pve::{Console, FRAME, NodeSocket, PveClient, PveError};
@@ -32,11 +33,13 @@ const PART: usize = 64 * 1024;
 /// How long a terminal stays without pages and without output, in seconds. Only when the node
 /// keeps the installation: otherwise it would stop half way.
 const IDLE: i64 = 12 * 3600;
-/// How long the shell of root has to say that it is ready, and then to start the program.
-const GREETING: Duration = Duration::from_secs(3);
+/// The shell of root is asked whether it is ready once it is quiet, and then again each time.
+const GREETING: Duration = Duration::from_secs(1);
 const QUIET: Duration = Duration::from_millis(300);
-const START: Duration = Duration::from_secs(10);
+/// How much of what the shell wrote is shown when it does not answer.
+const SHOWN: usize = 300;
 const CLOSING: Duration = Duration::from_secs(2);
+const READY: &str = "ready";
 const PROGRAM: &str = "/usr/bin/pveupgrade";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -72,8 +75,9 @@ struct Saved {
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpgradeError {
-    #[error("The shell of the node did not start the upgrade")]
-    NotStarted,
+    /// With the last things that the shell wrote.
+    #[error("{0}")]
+    NotStarted(String),
     #[error("The upgrade is no longer there")]
     Gone,
 }
@@ -281,30 +285,61 @@ impl Ends {
 }
 
 /// Starts the program on the node, or finds it again. `root` is needed only until this ends.
-pub async fn open(root: &PveClient, node: &str, way: Way) -> anyhow::Result<Opened> {
+/// `limit` is for the shell, which on a small node can be slow.
+pub async fn open(
+    root: &PveClient,
+    node: &str,
+    way: Way,
+    limit: Duration,
+) -> anyhow::Result<Opened> {
     let mark = hex::encode(crate::secrets::random::<8>()?);
     let Console {
         first, mut socket, ..
     } = root.open_login(node).await?;
-    let started = timeout(START, async {
-        greeting(&mut socket, first.is_empty()).await?;
+    let mut wrote = first.to_vec();
+    let started = timeout(limit, async {
         // Without a size, programs draw for a terminal of no columns.
         send(&mut socket, "1:80:24:").await?;
+        let mut finder = MarkFinder::new(&mark);
+        let mut quiet = if first.is_empty() { GREETING } else { QUIET };
+        // What is typed before the shell is ready can be lost. So first comes a question that
+        // does nothing, as many times as needed, and the line that starts the program once.
+        let ready = format!(" echo {}\"\"{}-{READY}\n", &mark[..8], &mark[8..]);
+        let mut data = loop {
+            match timeout(quiet, receive(&mut socket)).await {
+                Ok(data) => {
+                    let data = data?;
+                    wrote.extend_from_slice(&data);
+                    if let (_, Some((_, after))) = finder.push(&data) {
+                        break after;
+                    }
+                    quiet = quiet.max(QUIET);
+                }
+                Err(_) => {
+                    send(&mut socket, &format!("0:{}:{ready}", ready.len())).await?;
+                    quiet = GREETING;
+                }
+            }
+        };
         let line = line(&mark, way);
         send(&mut socket, &format!("0:{}:{line}", line.len())).await?;
-        let mut finder = MarkFinder::new(&mark);
         loop {
-            let data = receive(&mut socket).await?;
-            if let (_, Some(found)) = finder.push(&data) {
-                return Some(found);
+            while let (_, Some((word, after))) = finder.push(&data) {
+                // The other questions are answered too.
+                if word != READY {
+                    return Some((word, after));
+                }
+                data = after;
             }
+            data = receive(&mut socket).await?.to_vec();
+            wrote.extend_from_slice(&data);
         }
     });
     let (word, first) = match started.await {
         Ok(Some(found)) => found,
         _ => {
             close(&mut socket).await;
-            return Err(UpgradeError::NotStarted.into());
+            return Err(UpgradeError::NotStarted(last_words(&wrote)).into());
         }
     };
     if word == "tmux" {
@@ -326,20 +361,12 @@ pub async fn open(root: &PveClient, node: &str, way: Way) -> anyhow::Result<Open
     })
 }
 
-/// Waits until the shell has written its prompt: what is typed earlier can be lost.
-async fn greeting(socket: &mut NodeSocket, mut silent: bool) -> Option<()> {
-    let end = Instant::now() + GREETING;
-    loop {
-        let left = end.saturating_duration_since(Instant::now());
-        let wait = if silent { left } else { left.min(QUIET) };
-        match timeout(wait, receive(socket)).await {
-            Ok(data) => {
-                data?;
-                silent = false;
-            }
-            Err(_) => return Some(()),
-        }
-    }
+/// The end of what a shell wrote, for whoever has to understand why it did not answer.
+fn last_words(wrote: &[u8]) -> String {
+    let text = clean_output(&String::from_utf8_lossy(wrote));
+    let text = text.trim();
+    let skip = text.chars().count().saturating_sub(SHOWN);
+    text.chars().skip(skip).collect()
 }
 
 async fn send(socket: &mut NodeSocket, data: &str) -> Option<()> {

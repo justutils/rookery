@@ -51,6 +51,7 @@ pub fn config(data_dir: &Path) -> Config {
             follow: Duration::from_millis(10),
             keep_alive: Duration::from_millis(100),
             wrong_token: Duration::from_millis(200),
+            shell: Duration::from_secs(4),
         },
     }
 }

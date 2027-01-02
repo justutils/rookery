@@ -818,7 +818,7 @@ export const en = {
   "error.agent_wait": "Rookery does not know this guest for sure yet. Try again in a moment.",
   "error.agent_not_supported": "The agent works on Debian and Ubuntu.",
   "error.no_agent": "The agent of this guest has not reported yet.",
-  "error.upgrade_not_started": "The shell of the node did not answer, so nothing was installed.",
+  "error.upgrade_not_started": "The shell of the node did not answer, so nothing was installed. It wrote: {message}",
   "error.upgrade_gone": "There is no installation to open. It has ended, or the node has restarted.",
   "error.upgrade_lost": "The connection to the terminal is lost. The node goes on. Open it again to see how it ends.",
   "error.upgrade_unknown": "The connection to the terminal is lost, and Rookery does not know how the installation ended. If it stopped half way, run \"dpkg --configure -a\" on the node.",
