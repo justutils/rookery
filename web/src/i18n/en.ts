@@ -92,6 +92,11 @@ export const en = {
   "widget.apply": "Apply",
 
   "kind.guests": "VMs and containers",
+  "kind.busiest": "Busiest VMs and containers",
+  "metric.cpu": "CPU",
+  "metric.memory": "RAM",
+  "widget.metric": "Order by",
+  "busiest.none": "Nothing is on now.",
   "kind.server": "Node",
   "kind.servers": "Nodes",
   "kind.links": "Web pages",

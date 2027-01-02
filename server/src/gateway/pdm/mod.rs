@@ -4,6 +4,7 @@
 mod routes;
 mod search;
 mod shapes;
+mod top;
 mod types;
 
 pub use routes::{ROUTES, Route};
@@ -203,8 +204,10 @@ impl Found {
             seen.push(name.clone());
             let name = name.as_str();
             let list = LISTS.iter().find(|(list, _)| *list == name);
-            if self.route.shape == Shape::AllTasks {
-                let old = read.ours.remove(name).filter(|_| name == "statusfilter");
+            if matches!(self.route.shape, Shape::AllTasks | Shape::Top) {
+                // These can be there more than once.
+                let list = ["statusfilter", "leaderboard-type"].contains(&name);
+                let old = read.ours.remove(name).filter(|_| list);
                 let value = old.map_or(value.clone(), |old| format!("{old},{value}"));
                 read.ours.insert(name.to_owned(), value);
             } else if name == "node" {

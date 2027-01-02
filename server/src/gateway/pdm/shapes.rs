@@ -120,6 +120,7 @@ impl Found {
             }
             Shape::AllResources => self.all_resources(ask, ours).await?,
             Shape::AllTasks => self.all_tasks(ask, ours).await?,
+            Shape::Top => self.top(ask, ours).await?,
             Shape::Resources => self.resources(ask, ours).await?,
             Shape::Nodes => self.cast(json!({ "data": self.each(ask).await? })),
             Shape::Updates => Answer::data(match &self.node {
@@ -418,7 +419,7 @@ fn task_filter(ours: &HashMap<String, String>) -> Result<(TaskFilter, usize, usi
     Ok((filter, start, limit))
 }
 
-fn not_in_list(name: &str) -> Fault {
+pub(super) fn not_in_list(name: &str) -> Fault {
     Fault::wrong(name, "value is not defined in the enumeration.")
 }
 
@@ -459,7 +460,7 @@ fn history(points: &Value) -> Value {
     json!({ "data": points.collect::<Vec<_>>() })
 }
 
-fn resources(ask: &Ask<'_>, node: &Node, entries: Vec<Value>) -> Vec<Value> {
+pub(super) fn resources(ask: &Ask<'_>, node: &Node, entries: Vec<Value>) -> Vec<Value> {
     let entries = entries.into_iter();
     // Without the privilege its numbers are missing, and PDM has no place to say so.
     let seen = |entry: &Value| {

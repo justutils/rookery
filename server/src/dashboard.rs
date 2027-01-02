@@ -39,6 +39,9 @@ pub struct Widget {
     /// How the values of a server are drawn.
     #[serde(default)]
     pub style: Style,
+    /// What the widget of the busiest compares.
+    #[serde(default)]
+    pub metric: Metric,
     /// What the widget of a server leaves out.
     #[serde(default)]
     pub hidden: Vec<Part>,
@@ -54,6 +57,8 @@ pub enum Kind {
     /// Everything about a server: state, CPU, RAM, network, disks.
     Server,
     Guests,
+    /// The guests that use the most now.
+    Busiest,
     Links,
     Updates,
     Tasks,
@@ -80,6 +85,14 @@ pub enum Part {
     Guests,
     Updates,
     Version,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Metric {
+    #[default]
+    Cpu,
+    Memory,
 }
 
 /// Finds what is wrong in a layout.

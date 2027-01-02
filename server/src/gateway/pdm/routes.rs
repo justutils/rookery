@@ -30,6 +30,8 @@ pub(super) enum Shape {
     Nodes,
     /// What Rookery knows of the updates, of one remote or of all.
     Updates,
+    /// The busiest of every remote.
+    Top,
     /// The tasks of every remote.
     AllTasks,
     /// The answer of the node, with the fields and the types of the description.
@@ -99,6 +101,12 @@ pub const ROUTES: &[Route] = &[
         "/cluster/resources",
         &["folder", "max-age", "resource-type", "search"],
         Shape::AllResources,
+    ),
+    get(
+        "/resources/top-entities",
+        "/cluster/resources",
+        &["leaderboard-type", "timeframe"],
+        Shape::Top,
     ),
     get(
         "/remotes/tasks/list",

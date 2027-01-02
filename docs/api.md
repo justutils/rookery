@@ -244,6 +244,7 @@ The answer is `pve:node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/pve:node-a!U
 | `GET /pve/remotes/{remote}/nodes/{node}/apt/repositories` | `Sys.Audit` |
 | `GET /pve/remotes/{remote}/updates` | `Sys.Audit` |
 | `GET /remotes/updates/summary` | None. The list holds the nodes with `Sys.Audit` |
+| `GET /resources/top-entities` | None. The lists hold what the token can read. Only those of CPU and memory |
 | `GET /remotes/tasks/list` | `Sys.Audit` on each node. Without it, only the tasks that the token started there |
 | `GET /pve/remotes/{remote}/tasks` | `Sys.Audit`. Without it, only the tasks that the token started |
 | `GET /pve/remotes/{remote}/tasks/{upid}/status` | `Sys.Audit`, or the token started it |

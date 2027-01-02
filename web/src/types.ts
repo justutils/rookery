@@ -457,7 +457,8 @@ export interface Log {
   entries: LogEntry[];
 }
 
-export type Kind = "server" | "guests" | "links" | "updates" | "tasks" | "log";
+export type Metric = "cpu" | "memory";
+export type Kind = "server" | "guests" | "busiest" | "links" | "updates" | "tasks" | "log";
 /** How a server is drawn. With `auto` the width decides. */
 export type Style = "auto" | "lines" | "rings";
 export type Part = "cpu" | "memory" | "network" | "disks" | "guests" | "updates" | "version";
@@ -478,6 +479,8 @@ export interface Widget {
   range: Range;
   level: Level;
   style: Style;
+  /** What the widget of the busiest compares. */
+  metric: Metric;
   /** What the widget of a server leaves out. */
   hidden: Part[];
   x: number;

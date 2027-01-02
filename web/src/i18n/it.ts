@@ -94,6 +94,11 @@ export const it: Record<Key, string> = {
   "widget.apply": "Applica",
 
   "kind.guests": "VM e container",
+  "kind.busiest": "VM e container più carichi",
+  "metric.cpu": "CPU",
+  "metric.memory": "RAM",
+  "widget.metric": "Ordina per",
+  "busiest.none": "Niente è acceso ora.",
   "kind.server": "Nodo",
   "kind.servers": "Nodi",
   "kind.links": "Pagine web",

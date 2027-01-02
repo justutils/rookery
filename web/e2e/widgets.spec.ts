@@ -33,6 +33,31 @@ test("guests are listed as text", async ({ page }) => {
   await expect(widget(page, "VMs and containers").locator("img")).toHaveCount(0);
 });
 
+test("the busiest guests are bars with their value, and open their page", async ({ page }) => {
+  await setUp(page);
+  const guest = (vmid: number, cpu: number, mem: number, status = "running") => ({ vmid, name: `guest-${vmid}`, status, cpu, mem, maxmem: 100, maxcpu: 2 });
+  await command(`answer 0 /lxc ${JSON.stringify([guest(102, 0.2, 90), guest(103, 0.75, 10), guest(104, 0, 0, "stopped")])}`);
+  await command("answer 0 /qemu []");
+  await command(`answer 1 /lxc ${JSON.stringify([guest(102, 0.5, 50)])}`);
+  await command("answer 1 /qemu []");
+  await add(page, 0, "node-a");
+  await add(page, 1, "node-b");
+  await layout(page, [{ kind: "busiest" }]);
+  await page.getByRole("link", { name: "Dashboard" }).click();
+  const card = widget(page, "Busiest VMs and containers");
+  const rows = card.getByRole("listitem");
+  await expect(rows).toHaveText([/guest-103node-a75\s?%/, /guest-102node-b50\s?%/, /guest-102node-a20\s?%/]);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("button", { name: /^Settings of/ }).click();
+  await page.getByLabel("Order by").selectOption("RAM");
+  await page.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(rows).toHaveText([/guest-102node-a90\s?%/, /guest-102node-b50\s?%/, /guest-103node-a10\s?%/]);
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  await rows.first().getByRole("link").click();
+  await expect(page.getByRole("heading", { name: "guest-102" })).toBeVisible();
+});
+
 test("a hidden page asks for nothing", async ({ page }) => {
   await page.clock.install();
   await openWith(page, 1, [A]);

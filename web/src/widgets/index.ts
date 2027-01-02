@@ -1,6 +1,7 @@
 import { t } from "../i18n.ts";
 import type { Store } from "../store.ts";
 import type { Widget } from "../types.ts";
+import { busiestWidget } from "./busiest.ts";
 import { guestsWidget } from "./guests.ts";
 import { linksWidget } from "./links.ts";
 import { logWidget } from "./log.ts";
@@ -17,6 +18,8 @@ export function createWidget(widget: Widget, store: Store): WidgetView {
       return serverWidget(widget, store);
     case "guests":
       return guestsWidget(widget, store);
+    case "busiest":
+      return busiestWidget(widget, store);
     case "links":
       return linksWidget(widget, store);
     case "updates":

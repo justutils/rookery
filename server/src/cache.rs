@@ -7,12 +7,14 @@ use std::time::{Duration, Instant};
 use axum::body::Bytes;
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::pve::{Level, Range};
+use crate::pve::{GuestId, Level, Range};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum What {
     History(Range),
     Tasks,
+    /// The values of a guest, or of the node, for a period of Proxmox VE.
+    Busy(Option<GuestId>, &'static str),
     /// `None` on nodes whose log has no levels.
     Log(Option<Level>),
 }

@@ -336,6 +336,11 @@ dialog .guests .guest { overflow-wrap: anywhere; }
 .beside { flex: 1; min-width: 0; display: flex; justify-content: end; align-items: baseline; }
 .beside:has(.host-head), .host-place, .host-head { display: contents; }
 .beside:empty, .editing .beside { display: none; }
+.busiest { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
+.busiest li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.7rem; }
+.busiest a { color: inherit; font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.busiest .value { margin-left: auto; font-variant-numeric: tabular-nums; }
+.busiest .meter { flex: 1 0 100%; }
 .see-all { font-weight: 600; font-size: 0.9375rem; white-space: nowrap; }
 .content { flex: 1; min-height: 0; overflow: auto; }
 .tools { display: flex; margin-left: auto; }

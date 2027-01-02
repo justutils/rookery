@@ -5,9 +5,11 @@ mod actions;
 pub(super) mod calls;
 mod cluster;
 mod fault;
+mod top;
 
 pub use cluster::user_of;
 pub use fault::{Fault, Where};
+pub use top::Point;
 
 use std::collections::HashSet;
 use std::sync::Arc;
