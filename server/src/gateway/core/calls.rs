@@ -168,6 +168,8 @@ pub const CALLS: &[Call] = &[
         Work::ClusterStatus,
     ),
     get("/nodes/{node}/status", SEE_NODE, &[], Work::Pass),
+    // With the notes. To change them takes the password of root, so their PUT is not here.
+    get("/nodes/{node}/config", SEE_NODE, &["property"], Work::Pass),
     get(
         "/nodes/{node}/rrddata",
         SEE_NODE,

@@ -136,6 +136,7 @@ A node that is off stays in the lists as `offline`, and its guests as `unknown`.
 | `GET /cluster/resources` | None. The list holds what the token can read |
 | `GET /cluster/status` | `Sys.Audit` on every node |
 | `GET /nodes/{node}/status` | `Sys.Audit` |
+| `GET /nodes/{node}/config` | `Sys.Audit`. The notes of the node are its `description` |
 | `GET /nodes/{node}/rrddata` | `Sys.Audit` |
 | `GET /nodes/{node}/apt/update` | `Sys.Audit` |
 | `GET /nodes/{node}/apt/versions` | `Sys.Audit` |
@@ -234,6 +235,7 @@ The answer is `pve:node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/pve:node-a!U
 | `GET /pve/remotes/{remote}/cluster-status` | `Sys.Audit` |
 | `GET /pve/remotes/{remote}/nodes` | None |
 | `GET /pve/remotes/{remote}/nodes/{node}/status` | `Sys.Audit` |
+| `GET /pve/remotes/{remote}/nodes/{node}/config` | `Sys.Audit`. The notes of the node are its `description` |
 | `GET /pve/remotes/{remote}/nodes/{node}/rrddata` | `Sys.Audit` |
 | `GET /pve/remotes/{remote}/nodes/{node}/storage` | `Datastore.Audit` |
 | `GET /pve/remotes/{remote}/nodes/{node}/apt/update` | `Sys.Audit` |

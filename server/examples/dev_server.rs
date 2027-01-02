@@ -127,6 +127,7 @@ async fn main() {
                 let data = serde_json::from_str(data).expect("JSON after the path");
                 fake.respond("root GET", &path, 200, data);
             }
+            "root_put" => fake.respond("root PUT", &path, 200, serde_json::Value::Null),
             "root_post" => fake.respond("root POST", &path, 200, json!(data)),
             "tmux" => fake.consoles().set_tmux(match value {
                 "missing" => Tmux::Missing,

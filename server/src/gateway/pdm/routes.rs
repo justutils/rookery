@@ -155,6 +155,12 @@ pub const ROUTES: &[Route] = &[
         Shape::Same,
     ),
     get(
+        "/pve/remotes/{remote}/nodes/{node}/config",
+        "/nodes/{node}/config",
+        &[],
+        Shape::Same,
+    ),
+    get(
         "/pve/remotes/{remote}/nodes/{node}/rrddata",
         "/nodes/{node}/rrddata",
         PERIOD,

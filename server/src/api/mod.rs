@@ -15,6 +15,7 @@ mod guests;
 mod jobs;
 mod logs;
 mod nodes;
+mod notes;
 mod power;
 mod reads;
 mod snapshots;
@@ -130,6 +131,13 @@ pub fn router(state: AppState) -> Router {
         .route("/jobs/{id}", delete(jobs::dismiss))
         .route("/jobs/{id}/output", get(jobs::output))
         .route("/tasks", get(logs::all_tasks))
+        .route(
+            "/nodes/{id}/notes",
+            // The longest notes, with every character written the long way.
+            get(notes::read)
+                .put(notes::save)
+                .layer(DefaultBodyLimit::max(512 * 1024)),
+        )
         .route("/nodes/{id}/task-list", get(logs::tasks))
         .route("/nodes/{id}/task-log", get(logs::task_text))
         .route("/nodes/{id}/journal", get(logs::journal))

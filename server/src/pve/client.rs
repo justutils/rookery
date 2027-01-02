@@ -21,8 +21,8 @@ use super::types::{
 };
 use super::{
     Bridge, Endpoint, Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Holds, Interface, Level,
-    LogEntry, Login, NodeStatus, Official, Package, Permissions, PveError, Range, Sample, Snapshot,
-    Storage, Task, TaskState, Token, Version, Volume,
+    LogEntry, Login, NodeNotes, NodeStatus, Official, Package, Permissions, PveError, Range,
+    Sample, Snapshot, Storage, Task, TaskState, Token, Version, Volume,
 };
 use crate::secrets::Secret;
 use crate::tasks::TaskFilter;
@@ -358,6 +358,27 @@ impl PveClient {
             GuestKind::Container => (Method::PUT, DISK_TIMEOUT),
         };
         self.change_within(method, &path, &form, limit).await
+    }
+
+    pub async fn notes(&self, node: &str) -> Result<NodeNotes, PveError> {
+        self.get_slow(&format!("/nodes/{node}/config")).await
+    }
+
+    /// Only root can. Without a digest the node had no configuration.
+    pub async fn save_notes(
+        &self,
+        node: &str,
+        text: &str,
+        digest: Option<&str>,
+    ) -> Result<(), PveError> {
+        let mut form = vec![match text {
+            "" => ("delete", "description"),
+            text => ("description", text),
+        }];
+        form.extend(digest.map(|digest| ("digest", digest)));
+        let path = format!("/nodes/{node}/config");
+        self.change::<Value>(Method::PUT, &path, &form).await?;
+        Ok(())
     }
 
     pub async fn history(&self, node: &str, range: Range) -> Result<Vec<Sample>, PveError> {

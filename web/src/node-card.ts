@@ -5,6 +5,7 @@ import { duration, moment, t } from "./i18n.ts";
 import { ICONS } from "./icons.ts";
 import { menuButton } from "./menu.ts";
 import { addressOf, editNode, panelAddress } from "./node-form.ts";
+import { openNotes } from "./node-notes.ts";
 import { groupsOf } from "./node-scope.ts";
 import { confirmPower } from "./power-dialog.ts";
 import { type Action, actions, describe, needsNewCertificate } from "./status.ts";
@@ -148,6 +149,7 @@ function card(view: NodeView, startedAt: number | null, { guests, updates }: Kno
   ];
   const menu = menuButton(t("app.actions_of", { name: node.name }), `${node.id}-more`, () => [
     { label: t("nodes.edit"), icon: "edit", run: () => editNode(store, node, false) },
+    { label: t("notes.menu"), icon: "note", run: () => openNotes(node), refused: online ? null : t("notes.off") },
     { label: t("nodes.remove"), icon: "remove", tone: "danger", run: () => confirmRemoval(view) },
   ]);
   return h(

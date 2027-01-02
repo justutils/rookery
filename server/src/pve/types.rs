@@ -306,6 +306,14 @@ impl Outcome {
     }
 }
 
+/// What someone wrote about a node. All of it can be missing.
+#[derive(Debug, Deserialize)]
+pub struct NodeNotes {
+    #[serde(default)]
+    pub description: String,
+    pub digest: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Task {
     pub upid: String,

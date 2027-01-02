@@ -20,8 +20,8 @@ pub use packages::{ChangeEntry, Changed, Changes, HISTORY, Output, Transaction, 
 pub(crate) use types::into_config;
 pub use types::{
     Bridge, Factors, Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Holds, Interface, Level,
-    LogEntry, Login, NodeStatus, Official, Outcome, Package, Permissions, Range, Sample, Snapshot,
-    Storage, Task, TaskState, Version, Volume,
+    LogEntry, Login, NodeNotes, NodeStatus, Official, Outcome, Package, Permissions, Range, Sample,
+    Snapshot, Storage, Task, TaskState, Version, Volume,
 };
 
 /// The first version whose journal has levels.
