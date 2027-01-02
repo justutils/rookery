@@ -195,6 +195,7 @@ pub async fn remove(
     }
     state.poller.remove(id).await;
     state.jobs.remove_node(id);
+    state.agents.remove_node(id);
     state.tokens.remove_node(id);
     state.roots.remove_node(id);
     state.checks.remove_node(id);

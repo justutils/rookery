@@ -1,3 +1,4 @@
+pub mod agents;
 pub mod api;
 pub mod auth;
 pub mod authority;
@@ -40,6 +41,7 @@ use anyhow::{Context, Result, bail};
 use axum_server::tls_rustls::RustlsConfig;
 use rustls::ServerConfig;
 
+use crate::agents::Agents;
 use crate::auth::Auth;
 use crate::cache::Cache;
 use crate::clock::{Clock, SystemClock};
@@ -57,6 +59,12 @@ use crate::secrets::SecretBox;
 use crate::settings::SettingsStore;
 use crate::updates::Checks;
 use crate::upgrade::{Outcome, UpgradeState, Upgrades};
+
+pub struct Served {
+    pub port: u16,
+    /// The SHA-256 of the public key of the certificate, in Base64.
+    pub pin: String,
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -80,6 +88,9 @@ pub struct AppState {
     pub record: Record,
     /// Where the API answers alone, once it does.
     pub api_port: Arc<OnceLock<u16>>,
+    pub agents: Agents,
+    /// How the agents find the pages, once they are served.
+    pub served: Arc<OnceLock<Served>>,
 }
 
 impl AppState {
@@ -130,6 +141,7 @@ impl AppState {
         let nodes = NodeStore::new(db.clone(), secrets.clone());
         let upgrades = Upgrades::load(&nodes).await?;
         let guests = Guests::new(db.clone());
+        let agents = Agents::load(db.clone(), guests.clone()).await?;
         let timing = config.timing.clone();
         let poller = Poller::new(nodes.clone(), guests.clone(), clock.clone(), timing);
         Ok(AppState {
@@ -147,6 +159,8 @@ impl AppState {
             upgrades,
             record: Record::new(db.clone()),
             api_port: Arc::default(),
+            agents,
+            served: Arc::default(),
             tokens: Tokens::load(db.clone()).await?,
             clock,
             cache: Cache::default(),
@@ -200,7 +214,9 @@ pub fn listen_for_api(address: SocketAddr) -> Option<TcpListener> {
 /// answers on `api`.
 pub async fn serve(state: AppState, listener: TcpListener, api: Option<TcpListener>) -> Result<()> {
     listener.set_nonblocking(true)?;
-    let config = tls::server_config(&state).await?;
+    let (config, pin) = tls::server_config(&state).await?;
+    let port = listener.local_addr()?.port();
+    let _ = state.served.set(Served { port, pin });
     let _stop = StopAll(state.poller.clone(), state.jobs.clone());
     state.poller.start().await?;
     state.jobs.resume(&state).await?;

@@ -1101,6 +1101,7 @@ async fn finish(state: &AppState, id: i64, mut end: End) -> Result<()> {
     }
     if good && job.action == Action::Delete {
         state.guests.mark_deleted(job.node_id, job.vmid).await;
+        state.agents.remove((job.node_id, job.vmid)).await?;
     }
     let limit = Duration::from_secs(10);
     let _ = tokio::time::timeout(limit, state.poller.read_guests(job.node_id)).await;

@@ -1,5 +1,6 @@
 //! HTTP routes.
 
+mod agent;
 mod assets;
 mod auth;
 mod authority;
@@ -59,6 +60,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/nodes/{id}/guests/{vmid}",
             get(guests::get).put(guests::choose).delete(guests::delete),
+        )
+        .route(
+            "/nodes/{id}/guests/{vmid}/agent",
+            post(agent::invite).delete(agent::remove),
         )
         .route("/nodes/{id}/guests/{vmid}/start", post(jobs::start))
         .route("/nodes/{id}/guests/{vmid}/shutdown", post(jobs::shutdown))
@@ -137,8 +142,14 @@ pub fn router(state: AppState) -> Router {
         .route("/nodes/{id}/dismiss", post(power::dismiss))
         .fallback(unknown)
         .layer(DefaultBodyLimit::max(64 * 1024));
+    let agent = Router::new()
+        .route("/v1/join", post(agent::join))
+        .route("/v1/ask", post(agent::ask))
+        .fallback(unknown)
+        .layer(DefaultBodyLimit::max(512 * 1024));
     Router::new()
         .nest("/api", api)
+        .nest("/agent", agent)
         .fallback(assets::serve)
         .layer(middleware::from_fn(security_headers))
         .merge(gateway())
