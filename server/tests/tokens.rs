@@ -379,7 +379,7 @@ async fn permission_ends_when_only_the_cards_or_the_birth_differ() {
         let token = check(&server, &header).await.unwrap();
         let allowed = || may(&server, &token, "VM.PowerMgmt", Target::Guest(id, 102));
         assert!(allowed());
-        let choice = json!({ "mode": "always", "labels": [] });
+        let choice = json!({ "mode": "always", "chosen": {} });
         let (status, _) = admin.send(Method::PUT, &page, choice).await;
         assert_eq!(status, 200);
         fake.respond("GET", &path, 200, after.clone());

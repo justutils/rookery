@@ -124,6 +124,26 @@ test("the agent and its updates fit on a phone", async ({ page }) => {
   await page.goto(`${info.url}/#/guests`);
 });
 
+test("the agent finds the DNS, and the choice of the user wins", async ({ page }) => {
+  await openGuest(page);
+  const key = await install(page, `${REPORT}\nservice\tdns`);
+  await tab(page, "Options");
+  const dns = page.getByRole("switch", { name: /DNS/ });
+  const follow = page.getByRole("button", { name: /^Follow the agent: .*DNS/ });
+  await expect(dns).toBeChecked();
+  await expect(page.getByText("The agent found this service.")).toBeVisible();
+  await dns.uncheck();
+  await expect(follow).toBeVisible();
+  await send(page, "report", `${REPORT}\nservice\tdns`, key);
+  await page.reload();
+  await expect(dns).not.toBeChecked();
+  await follow.click();
+  await expect(dns).toBeChecked();
+  await expect(follow).toHaveCount(0);
+  await page.getByRole("button", { name: "Shut down" }).first().click();
+  await expect(page.getByRole("dialog")).toContainText("It provides DNS to the network");
+});
+
 test("a guest with an unknown system cannot have an agent", async ({ page }) => {
   const net = "name=eth0,bridge=vmbr0,hwaddr=02:00:00:00:01:02,ip=dhcp";
   await command(`answer 0 /lxc/102/config ${JSON.stringify({ digest: "x", hostname: "guest-102", ostype: "alpine", net0: net })}`);

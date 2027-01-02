@@ -101,7 +101,9 @@ async fn check_is_given_once() {
     assert_eq!(told(&server, &key).await, "nothing");
 
     fake.stop();
-    admin.wait_for(id, |node| node["view"]["state"] != "online").await;
+    admin
+        .wait_for(id, |node| node["view"]["state"] != "online")
+        .await;
     let (status, _) = admin.send(Method::POST, &check, Value::Null).await;
     assert_eq!(status, 409);
 }
@@ -177,4 +179,83 @@ async fn system_without_agent() {
         (status, &body["error"]["code"]),
         (409, &json!("agent_not_supported"))
     );
+}
+
+async fn view(server: &TestServer, id: i64) -> Value {
+    for _ in 0..500 {
+        // After a restart they are read from the database.
+        if let Ok(guest) = server.state.guests.get(id, 102) {
+            return json!(guest);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("no guest");
+}
+
+async fn labels(server: &TestServer, id: i64) -> Value {
+    view(server, id).await["labels"].clone()
+}
+
+async fn choose(admin: &Admin<'_>, id: i64, chosen: Value) {
+    let path = format!("/api/nodes/{id}/guests/102");
+    let body = json!({ "mode": "on_demand", "chosen": chosen });
+    let (status, view) = admin.send(Method::PUT, &path, body).await;
+    assert_eq!((status, &view["chosen"]), (200, &chosen));
+}
+
+const WITH_DNS: &str = "agent\t1\nsystem\tdebian 13\nservice\tdns\n";
+
+#[tokio::test]
+async fn found_labels_warn() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let (id, key) = with_agent(&server, &admin, &fake).await;
+    report(&server, &key, WITH_DNS).await;
+    assert_eq!(labels(&server, id).await, json!(["dns"]));
+    let (_, shown) = admin
+        .get(&format!("/api/nodes/{id}/shutdown-preview"))
+        .await;
+    assert_eq!(shown["running"][1]["labels"], json!(["dns"]), "{shown}");
+    // A guest that is off is still the DNS of the network, also after a restart.
+    fake.stop();
+    let server = server.restart().await;
+    assert_eq!(labels(&server, id).await, json!(["dns"]));
+}
+
+#[tokio::test]
+async fn chosen_labels_win() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let (id, key) = with_agent(&server, &admin, &fake).await;
+    choose(&admin, id, json!({ "dns": false, "dhcp": true })).await;
+    report(&server, &key, WITH_DNS).await;
+    assert_eq!(labels(&server, id).await, json!(["dhcp"]));
+    choose(&admin, id, json!({})).await;
+    assert_eq!(labels(&server, id).await, json!(["dns"]));
+    report(&server, &key, REPORT).await;
+    assert_eq!(labels(&server, id).await, json!([]));
+    report(&server, &key, WITH_DNS).await;
+    let agent = format!("/api/nodes/{id}/guests/102/agent");
+    assert_eq!(admin.send(Method::DELETE, &agent, Value::Null).await.0, 204);
+    assert_eq!(labels(&server, id).await, json!([]));
+}
+
+#[tokio::test]
+async fn old_labels_stay_chosen() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let (id, _) = with_agent(&server, &admin, &fake).await;
+    choose(&admin, id, json!({ "dns": true })).await;
+    fake.stop();
+    // As version 0.6 wrote them.
+    let connection = rusqlite::Connection::open(server.dir.path().join("rookery.db")).unwrap();
+    let old = connection.execute(
+        "UPDATE guests SET labels = '[\"dns\"]' WHERE vmid = 102",
+        [],
+    );
+    assert_eq!(old.unwrap(), 1);
+    drop(connection);
+    let server = server.restart().await;
+    assert_eq!(labels(&server, id).await, json!(["dns"]));
+    assert_eq!(view(&server, id).await["chosen"], json!({ "dns": true }));
 }

@@ -1,5 +1,7 @@
 //! VMs and containers.
 
+use std::collections::BTreeMap;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -27,7 +29,8 @@ pub async fn get(
 #[derive(Deserialize)]
 pub struct Choices {
     mode: GuestMode,
-    labels: Vec<Label>,
+    /// What is missing follows the agent.
+    chosen: BTreeMap<Label, bool>,
 }
 
 pub async fn choose(
@@ -38,7 +41,7 @@ pub async fn choose(
 ) -> Result<Json<GuestView>, ApiError> {
     let guests = &state.guests;
     let view = guests
-        .choose(id, vmid, choices.mode, choices.labels)
+        .choose(id, vmid, choices.mode, choices.chosen)
         .await?;
     Ok(Json(view))
 }

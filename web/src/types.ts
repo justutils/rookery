@@ -133,7 +133,10 @@ export interface GuestView {
   identity: string;
   state: GuestState;
   mode: Mode;
+  /** What counts: what the user chose, and what the agent found for the rest. */
   labels: Label[];
+  chosen: Partial<Record<Label, boolean>>;
+  found: Label[];
   /** Its system is, or can be, one that the agent knows. */
   can_have_agent: boolean;
   links: Link[];

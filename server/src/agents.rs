@@ -242,6 +242,8 @@ impl Agents {
     }
 
     pub async fn set_report(&self, place: Place, report: Report, now: i64) -> Result<()> {
+        self.guests
+            .set_found(place.0, place.1, report.services.clone());
         let report = (now, report);
         let text = serde_json::to_string(&report)?;
         let update = self.db.call(move |connection| {
@@ -371,6 +373,7 @@ impl Agents {
     pub async fn remove(&self, place: Place) -> Result<()> {
         lock(&self.codes).remove(&place);
         lock(&self.agents).remove(&place);
+        self.guests.set_found(place.0, place.1, Vec::new());
         let delete = self.db.call(move |connection| {
             let sql = "DELETE FROM agents WHERE node_id = ?1 AND vmid = ?2";
             connection.execute(sql, params![place.0, place.1])?;

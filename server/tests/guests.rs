@@ -51,7 +51,11 @@ fn container(vmid: u32, name: &str, status: &str) -> Value {
 
 async fn choose(admin: &Admin<'_>, id: i64, vmid: u32, mode: &str, labels: Value) {
     let path = format!("/api/nodes/{id}/guests/{vmid}");
-    let body = json!({ "mode": mode, "labels": labels });
+    let labels = labels.as_array().unwrap().iter();
+    let chosen: serde_json::Map<_, _> = labels
+        .map(|label| (label.as_str().unwrap().to_owned(), json!(true)))
+        .collect();
+    let body = json!({ "mode": mode, "chosen": chosen });
     let (status, body) = admin.send(Method::PUT, &path, body).await;
     assert_eq!(status, 200, "{body}");
 }
@@ -375,7 +379,7 @@ async fn unknown_guest_is_not_found() {
             (status, &body["error"]["code"]),
             (404, &json!("guest_not_found"))
         );
-        let body = json!({ "mode": "always", "labels": [] });
+        let body = json!({ "mode": "always", "chosen": {} });
         assert_eq!(admin.send(Method::PUT, &path, body).await.0, 404);
     }
 }

@@ -1,5 +1,6 @@
 //! What Rookery says about a VM or a container. No network and no database here.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
@@ -29,7 +30,7 @@ pub enum GuestState {
 }
 
 /// A service that the network needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Label {
     Dns,
@@ -82,7 +83,10 @@ pub struct GuestView {
     pub can_have_agent: bool,
     pub state: GuestState,
     pub mode: GuestMode,
+    /// What counts: what the user chose, and what the agent found for the rest.
     pub labels: Vec<Label>,
+    pub chosen: BTreeMap<Label, bool>,
+    pub found: Vec<Label>,
     pub links: Vec<Link>,
     pub networks: Vec<Network>,
     pub address_problem: Option<AddressProblem>,

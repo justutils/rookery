@@ -20,7 +20,7 @@ async function always(page: Page, vmid: number): Promise<void> {
     const response = await fetch(`/api/nodes/1/guests/${vmid}`, {
       method: "PUT",
       headers: { "content-type": "application/json", "x-csrf-token": csrf },
-      body: JSON.stringify({ mode: "always", labels: [] }),
+      body: JSON.stringify({ mode: "always", chosen: {} }),
     });
     return response.status;
   }, vmid);
