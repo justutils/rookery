@@ -116,6 +116,34 @@ test("a node shows its values together and greys them when it stops", async ({ p
   await expect(charts(page, "node-b").first()).toBeVisible();
 });
 
+test("a narrow widget keeps everything in its place", async ({ page }) => {
+  const disks = Array.from({ length: 8 }, (_, i) => ({ storage: `storage-with-a-long-name-${i}`, type: "dir", content: "iso", active: 1, enabled: 1, used: i * 1e12, avail: 9e12, total: 2e13 }));
+  await command(`answer 0 /storage ${JSON.stringify(disks)}`);
+  await openWith(page, 1, [
+    ...["lines", "rings"].flatMap((style, i) => [3, 4, 5].map((w, j) => ({ ...A, style, w, h: 4, x: [0, 3, 7][j], y: 4 * i, title: `${style} ${w}` }))),
+  ]);
+  await expect(page.locator(".plot svg")).toHaveCount(12);
+  for (const width of [1500, 1100, 900, 821, 760, 700, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    const wrong = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".widget")].flatMap((widget) => {
+      const name = widget.querySelector("h2")!.textContent;
+      const box = (selector: string) => [...widget.querySelectorAll(selector)].map((element) => element.getBoundingClientRect());
+      const content = widget.querySelector(".content")!;
+      const disks = box(".disks")[0]!;
+      const foot = box(".host-foot")[0]!;
+      const places = box(".tile, .numbers, .host-main");
+      return [
+        content.scrollWidth > content.clientWidth && `${name}: ${content.scrollWidth} in ${content.clientWidth}`,
+        places.some((place) => place.bottom > foot.top + 1) && `${name}: the foot is over the values`,
+        disks.height < 60 && `${name}: the disks are ${disks.height} tall`,
+        box(".host-main .hint, .host-main .value").some((text) => text.right > content.getBoundingClientRect().right + 1) && `${name}: a text goes out`,
+      ].filter(Boolean);
+    }));
+    expect(wrong, String(width)).toEqual([]);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/narrow-${width}.png`, fullPage: true });
+  }
+});
+
 test("a node is drawn as tiles, unless the options ask for rings", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 1100 });
   await openWith(page, 1, [
