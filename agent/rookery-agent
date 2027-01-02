@@ -167,7 +167,9 @@ pihole_verify() {
 }
 
 # Whoever can write a source becomes root with it.
-is_safe() { [ -O "$1" ] && [ -z "$(find "$1" -prune \( -perm /022 -o -type l \))" ]; }
+is_safe() {
+  [ -n "$(find "$1" -prune -user "$(id -u)" ! -perm /022 ! -type l 2> /dev/null)" ]
+}
 
 # source_do NAME FUNCTION. What an update makes is not private, unlike the files of the agent.
 source_do() (
