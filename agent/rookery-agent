@@ -167,8 +167,10 @@ pihole_verify() {
 }
 
 # Whoever can write a source becomes root with it.
+# $WORK belongs to whoever runs this, so the same owner is the right one.
 is_safe() {
-  [ -n "$(find "$1" -prune -user "$(id -u)" ! -perm /022 ! -type l 2> /dev/null)" ]
+  [ "$(stat -c %u "$1" 2> /dev/null)" = "$(stat -c %u "$WORK")" ] &&
+    [ -z "$(find "$1" -prune \( -perm /022 -o -type l \))" ]
 }
 
 # source_do NAME FUNCTION. What an update makes is not private, unlike the files of the agent.
