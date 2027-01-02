@@ -2,7 +2,7 @@ import { installAgent, removeAgent } from "./agent-dialog.ts";
 import { call, messageOf } from "./api.ts";
 import { versionText } from "./changes.ts";
 import { h } from "./dom.ts";
-import { endText, lastJob, stepText } from "./guest-actions.ts";
+import { endText, stepText } from "./guest-actions.ts";
 import { counted, moment, t } from "./i18n.ts";
 import { menuButton } from "./menu.ts";
 import type { Row } from "./guest-state.ts";
@@ -154,9 +154,10 @@ export function guestUpdatesSection(store: Store, path: string): Section {
     // Two checks can end in the same second.
     const reason = JSON.stringify([now.checked_at, now.sources]);
     if (now.checked_at !== null && reason !== read) void load(reason);
-    const last = lastJob(store, node.node.id, vmid);
-    const busy = last !== undefined && last.step !== "done";
-    const job = last?.action === "update" ? last : undefined;
+    const jobs = store.jobs.filter((job) => job.node_id === node.node.id && job.vmid === vmid);
+    const busy = jobs.some(({ step }) => step !== "done");
+    // A forced stop does not hide the update that it ended. Going back does.
+    const job = jobs.slice(jobs.findLastIndex(({ action }) => action === "snapshot_rollback") + 1).findLast(({ action }) => action === "update");
     if (job && job.update!.given_at !== null) void listen(job);
     const sources = now.checked_at === null ? [] : report?.sources ?? [];
     const ready = (source: GuestReport["sources"][number]) => source.can_update && parts(source).ready > 0;

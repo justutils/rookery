@@ -21,7 +21,7 @@ To change the address or the switch, install the agent again with a new command.
 - It calls Rookery every minute and opens no port.
 - Rookery can ask it for two things only: to check, or to update one of the sources that it found. It cannot send a command, and the agent runs no text that it receives.
 - The switch is in the guest. Without it the guest itself refuses an installation, whatever Rookery asks.
-- It trusts only the key of your Rookery, and has a key of its own that works for that guest only. A copy of the guest is refused: install the agent again in the copy.
+- It trusts only the key of your Rookery, and has a key of its own that works for that guest only. A copy of the guest is refused: install the agent again in the copy. Rookery tells a copy by its MAC addresses: when you restore a backup next to the original, ask Proxmox for new ones with **Unique**.
 
 It also tells Rookery whether the guest provides DNS or DHCP, for the warnings before a shutdown. A choice that you make by hand in **Options** wins.
 
@@ -33,7 +33,9 @@ It also tells Rookery whether the guest provides DNS or DHCP, for the warnings b
 - Packages that an update would have to remove something for are marked **by hand**. Rookery does not install them: use the console and `apt full-upgrade`.
 - Your configuration files stay as they are. If a package brings a new one, its name appears at the end.
 - Rookery never restarts the guest. It says when the guest asks for it.
-- While it runs, neither the guest nor its node can be shut down from Rookery.
+- Services that were already running keep the old libraries until they restart. Rookery does not restart them.
+- If the agent does not come within 5 minutes, the request is taken back. The same happens if Rookery restarts before the agent took it. After 30 minutes of silence during the update, Rookery stops waiting.
+- While it runs, neither the guest nor its node can be shut down from Rookery. Only **Force stop** stays, for a guest that hangs.
 
 At the end the agent checks that the packages are really installed, and that DNS and DHCP are back.
 
@@ -50,7 +52,7 @@ The agent finds Pi-hole by itself. Rookery updates it with `pihole -up`, when al
 
 ## Your own sources
 
-A program that does not come from a package can have its own source: an executable file in `/etc/rookery/sources.d`, in the guest. Its name has only lower case letters, digits and `-`. The file and the folder must belong to root, and only root may write them, because the agent runs the file as root.
+A program that does not come from a package can have its own source: an executable file in `/etc/rookery/sources.d`, in the guest. Its name has only lower case letters, digits and `-`, 32 at most. The file and the folder must belong to root, and only root may write them, because the agent runs the file as root.
 
 The agent calls it with one word:
 

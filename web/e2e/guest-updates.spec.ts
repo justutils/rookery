@@ -261,3 +261,24 @@ test("an agent without the switch says how to allow updates", async ({ page }) =
   await part.getByRole("button", { name: "Allow updates…" }).click();
   await expect(page.getByRole("dialog").getByLabel("Let Rookery install updates")).toBeChecked();
 });
+
+test("a guest that hangs in an update can be forced to stop", async ({ page }) => {
+  const stop = SNAPSHOT.replace("vzsnapshot", "vzstop");
+  for (const [path, upid] of [["snapshot", SNAPSHOT], ["status/stop", stop]]) {
+    await command(`accept 0 /lxc/102/${path} ${upid}`);
+    await command(`answer 0 /tasks/${upid}/status {"status":"stopped","exitstatus":"OK"}`);
+  }
+  await openGuest(page);
+  const key = await install(page);
+  await ask(page, true);
+  await expect(page.getByRole("button", { name: "Force stop" })).toHaveCount(0);
+  await take(page, key);
+  await page.getByRole("button", { name: "Force stop" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("It is installing updates");
+  await dialog.getByRole("button", { name: "Force stop" }).click();
+  await command('answer 0 /lxc [{"vmid":102,"name":"guest-102","status":"stopped"}]');
+  const part = updates(page);
+  await expect(part).toContainText("The guest stopped during the update", { timeout: 15_000 });
+  await expect(part.getByRole("button", { name: "Roll back to the snapshot…" })).toBeVisible();
+});

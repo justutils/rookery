@@ -165,8 +165,16 @@ async fn silence_is_unknown() {
     assert_eq!(how(&job(&server, number)), ("ok", ""));
 }
 
+async fn known(server: &TestServer, id: i64) {
+    while server.state.guests.identity(id, 102).is_none() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A rollback of the guest that hosts Rookery brings back its database, with the update that
+/// the user has just undone. It must not start again by itself.
 #[tokio::test]
-async fn restart_goes_on() {
+async fn restart_takes_back_what_did_not_begin() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let admin = server.set_up().await;
     let cookie = admin.cookie.clone();
@@ -174,28 +182,66 @@ async fn restart_goes_on() {
     snapshot_task(&fake, json!({ "status": "running" }));
     let number = install(&admin, id, true).await;
     wait(&server, number, "running").await;
-    let server = server.restart().await;
     snapshot_task(&fake, ended("OK"));
+    let server = server.restart().await;
+    let done = wait(&server, number, "done").await;
+    assert_eq!(how(&done), ("failed", "withdrawn"));
+    known(&server, id).await;
+    assert_eq!(told(&server, &key).await, "nothing");
+
+    let admin = server.with_cookie(cookie).await;
+    let number = install(&admin, id, false).await;
     wait(&server, number, "waiting_for_agent").await;
     let server = server.restart().await;
-    let admin = server.with_cookie(cookie.clone()).await;
-    wait(&server, number, "waiting_for_agent").await;
-    admin
-        .wait_for(id, |node| node["view"]["state"] == "online")
-        .await;
-    while server.state.guests.identity(id, 102).is_none() {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    let done = wait(&server, number, "done").await;
+    assert_eq!(how(&done), ("failed", "withdrawn"));
+    known(&server, id).await;
+    assert_eq!(told(&server, &key).await, "nothing");
+}
+
+#[tokio::test]
+async fn restart_goes_on() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let (id, key) = ready(&server, &admin, &fake).await;
+    let number = install(&admin, id, false).await;
     assert_eq!(told(&server, &key).await, format!("update {number} apt"));
     let server = server.restart().await;
     wait(&server, number, "running").await;
-    while server.state.guests.identity(id, 102).is_none() {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    known(&server, id).await;
     assert_eq!(told(&server, &key).await, "nothing");
     assert_eq!(result(&server, &key, number, GOOD).await, 204);
     assert_eq!(how(&wait(&server, number, "done").await), ("ok", ""));
-    assert_eq!(snapshots(&fake).len(), 1);
+}
+
+/// A guest that hangs in the middle would be out of reach until the agent is given up.
+#[tokio::test]
+async fn hung_guest_can_be_stopped() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let (id, key) = ready(&server, &admin, &fake).await;
+    let number = install(&admin, id, false).await;
+    assert_eq!(told(&server, &key).await, format!("update {number} apt"));
+    let upid = UPID.replace("vzsnapshot", "vzstop");
+    fake.respond("POST", &format!("{LXC}/102/status/stop"), 200, json!(upid));
+    let path = format!("/nodes/node-a/tasks/{upid}/status");
+    fake.respond("GET", &path, 200, ended("OK"));
+    let path = format!("/api/nodes/{id}/guests/102/stop");
+    let (status, body) = admin.send(Method::POST, &path, json!({})).await;
+    assert_eq!(status, 202, "{body}");
+    let off = json!([{ "vmid": 102, "name": "guest-102", "status": "stopped", "uptime": 0 }]);
+    fake.respond("GET", LXC, 200, off);
+    let done = wait(&server, number, "done").await;
+    assert_eq!(how(&done), ("unknown", "guest_stopped"));
+    // It is on again, and its agent says how it went.
+    assert_eq!(
+        result(&server, &key, number, "outcome\tinterrupted\n\n").await,
+        204
+    );
+    assert_eq!(
+        how(&job(&server, number)),
+        ("unknown", "update_interrupted")
+    );
 }
 
 #[tokio::test]
@@ -210,6 +256,9 @@ async fn guest_is_busy() {
         assert_eq!((status, code(&body).as_str()), (409, "guest_busy"));
         let guest = format!("/api/nodes/{id}/guests/102");
         for action in ["reboot", "stop", "snapshots/x1/rollback"] {
+            if given && action == "stop" {
+                continue;
+            }
             let path = format!("{guest}/{action}");
             let (status, body) = admin.send(Method::POST, &path, json!({})).await;
             assert_eq!((status, code(&body).as_str()), (409, "guest_busy"));

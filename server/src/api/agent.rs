@@ -100,10 +100,11 @@ pub async fn join(
     let code = code.ok_or_else(refused)?;
     let now = state.clock.now();
     let place = state.agents.invited(code, now).ok_or_else(refused)?;
-    state.auth.attempt_succeeded(client.ip());
     check_cards(&state, place, &headers).await?;
     state.agents.invited(code, now).ok_or_else(refused)?;
     let key = state.agents.join(code, now).await?.ok_or_else(refused)?;
+    // Not before: a code is good for many tries in the wrong machine.
+    state.auth.attempt_succeeded(client.ip());
     tracing::info!(
         "the agent of guest {} of server {} joined",
         place.1,

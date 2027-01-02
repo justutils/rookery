@@ -160,6 +160,10 @@ pub enum Reason {
     AgentSilent,
     /// The agent took the update and was not heard any more.
     AgentLost,
+    /// Rookery started again before the agent took the update.
+    Withdrawn,
+    /// The guest was turned off after the agent took the update.
+    GuestStopped,
     /// The guest or its agent stopped in the middle.
     UpdateInterrupted,
     NotVerified,
@@ -195,6 +199,19 @@ pub struct Job {
     pub doing: Option<Left>,
     #[serde(default)]
     pub update: Option<Update>,
+}
+
+impl Job {
+    /// Whether an agent took this update.
+    fn is_given(&self) -> bool {
+        let update = self.update.as_ref();
+        update.is_some_and(|update| update.given_at.is_some())
+    }
+
+    /// A forced stop ends a shutdown that waits, and a guest that hangs in an update.
+    fn gives_way_to_stop(&self) -> bool {
+        self.action == Action::Shutdown || self.is_given()
+    }
 }
 
 /// How a job ends.
@@ -360,14 +377,18 @@ impl Jobs {
         *lock(&self.jobs) = saved.iter().map(|job| (job.id, job.clone())).collect();
         self.forget_old().await?;
         for job in saved.into_iter().filter(|job| job.step != Step::Done) {
-            if job.step == Step::Sending {
+            if job.action == Action::Update && !job.is_given() {
+                // This can also be an old database, back with a rollback of the guest that hosts
+                // Rookery. Going on would install again what the user has just undone.
+                let end = End(JobOutcome::Failed, Some(Reason::Withdrawn), String::new());
+                self.end(job.id, end).await?;
+            } else if job.step == Step::Sending {
                 // Nobody knows if Proxmox got it. Sending it again could undo what came after.
-                // Before an update it was only the snapshot, and nothing was installed.
-                let outcome = match job.action {
-                    Action::Update => JobOutcome::Failed,
-                    _ => JobOutcome::Unknown,
-                };
-                let end = End(outcome, Some(Reason::Interrupted), String::new());
+                let end = End(
+                    JobOutcome::Unknown,
+                    Some(Reason::Interrupted),
+                    String::new(),
+                );
                 self.end(job.id, end).await?;
             } else {
                 self.spawn(state, job.id, None);
@@ -382,14 +403,14 @@ impl Jobs {
         &self,
         node_id: i64,
         asked: Asked<'_>,
-        may: impl Fn(Action) -> bool,
+        may: impl Fn(&Job) -> bool,
     ) -> Result<Job> {
         let _accepting = self.accepting.lock().await;
         self.forget_old().await?;
         let GuestId { kind, vmid } = asked.guest;
         let busy = lock(&self.jobs).values().find_map(|job| {
             let same = job.node_id == node_id && job.vmid == vmid;
-            (same && job.step != Step::Done && !may(job.action)).then_some(job.action)
+            (same && job.step != Step::Done && !may(job)).then_some(job.action)
         });
         if let Some(running) = busy {
             return Err(JobError::Busy(running).into());
@@ -752,8 +773,7 @@ pub async fn power(
 ) -> Result<Job> {
     let guest = state.guests.get(node_id, vmid)?;
     let jobs = &state.jobs;
-    // A forced stop ends a shutdown that is waiting.
-    let may = |running| command == GuestCommand::Stop && running == Action::Shutdown;
+    let may = |running: &Job| command == GuestCommand::Stop && running.gives_way_to_stop();
     if state.poller.online_node(node_id).is_none() {
         if command != GuestCommand::Start {
             return Err(JobError::NodeOff.into());
@@ -792,7 +812,7 @@ pub async fn pass(
     let guest = state.guests.get(node_id, vmid)?;
     let client = state.nodes.client(node_id).await?;
     let jobs = &state.jobs;
-    let may = |running| action == Action::Stop && running == Action::Shutdown;
+    let may = |running: &Job| action == Action::Stop && running.gives_way_to_stop();
     let mut asked = Asked::new(&guest, action);
     asked.detail = detail;
     let job = jobs.accept(node_id, asked, may);
@@ -1250,12 +1270,7 @@ async fn send(state: &AppState, job: &Job, request: Request) -> Result<Option<En
 /// outside.
 async fn follow_update(state: &AppState, job: Job, request: Option<Request>) -> Result<()> {
     let (jobs, id) = (&state.jobs, job.id);
-    let given = |job: &Job| {
-        job.update
-            .as_ref()
-            .is_some_and(|one| one.given_at.is_some())
-    };
-    if job.step != Step::WaitingForAgent && !given(&job) {
+    if job.step != Step::WaitingForAgent && !job.is_given() {
         let end = match request {
             Some(request) => send(state, &job, request).await?,
             None => None,
@@ -1282,6 +1297,11 @@ async fn follow_update(state: &AppState, job: Job, request: Option<Request>) -> 
     }
     loop {
         let now = state.clock.now();
+        let stopped = state.poller.online_node(job.node_id).is_some()
+            && state
+                .guests
+                .get(job.node_id, job.vmid)
+                .is_ok_and(|guest| !guest.status.running);
         let give_up = |job: &mut Job| {
             let Some(update) = &job.update else {
                 return false;
@@ -1290,6 +1310,11 @@ async fn follow_update(state: &AppState, job: Job, request: Option<Request>) -> 
                 (Step::WaitingForAgent, _) if now - update.asked_at.unwrap_or(0) > TAKE_LIMIT => {
                     End(JobOutcome::Failed, Some(Reason::AgentSilent), String::new())
                 }
+                (Step::Running, Some(_)) if stopped => End(
+                    JobOutcome::Unknown,
+                    Some(Reason::GuestStopped),
+                    String::new(),
+                ),
                 (Step::Running, Some(heard)) if now - heard > INSTALL_SILENCE => {
                     End(JobOutcome::Unknown, Some(Reason::AgentLost), String::new())
                 }

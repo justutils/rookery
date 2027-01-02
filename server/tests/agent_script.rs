@@ -709,6 +709,15 @@ async fn never_twice() {
     assert_eq!(all.machine.read("begun"), "begun\n");
 }
 
+/// The guest lost power before the number was on its disk.
+#[tokio::test]
+async fn empty_number_is_forgotten() {
+    let all = Installing::new(Machine::new()).await;
+    all.machine.write("etc/rookery/agent/update", "");
+    let (job, _) = all.update("apt").await;
+    assert_ne!(job["step"], "waiting_for_agent", "{job}");
+}
+
 #[tokio::test]
 async fn result_waits_for_rookery() {
     let all = Installing::new(Machine::new()).await;

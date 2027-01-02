@@ -50,6 +50,21 @@ async fn guest_joins_once() {
     assert_eq!(last, 429);
 }
 
+/// Whoever has a code must not use it to guess the password without waiting.
+#[tokio::test]
+async fn code_in_the_wrong_place_counts() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake).await;
+    let code = invite(&admin, id).await;
+    let mut last = 0;
+    for _ in 0..8 {
+        let answer = join(&server, &code, "02:00:00:00:99:99").await;
+        last = answer.status().as_u16();
+    }
+    assert_eq!(last, 429);
+}
+
 #[tokio::test]
 async fn copy_is_refused() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
@@ -92,6 +107,8 @@ async fn key_ends_with_its_guest() {
     let cookie = admin.cookie.clone();
     let id = add(&admin, &fake).await;
     let key = joined(&server, &invite(&admin, id).await).await;
+    // Another command also saves what was just read of the guest.
+    invite(&admin, id).await;
     // The node is off and Rookery starts again: the key stays.
     fake.stop();
     let server = server.restart().await;

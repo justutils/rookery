@@ -288,7 +288,11 @@ deliver() {
   # It began and it did not end. It is not tried again.
   [ -e "$HOME_DIR/result" ] || ended interrupted '' ''
   read -r number source < "$HOME_DIR/update"
-  call "result/$number" "$HOME_DIR/result" || return 1
+  # After a loss of power the number can be missing. Nothing had begun then.
+  case $number in
+    '' | *[!0-9]*) ;;
+    *) call "result/$number" "$HOME_DIR/result" || return 1 ;;
+  esac
   # In this order, or a stop here would look like an interruption.
   rm -f "$HOME_DIR/update"
   rm -f "$HOME_DIR/result" "$HOME_DIR/output"

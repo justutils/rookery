@@ -165,7 +165,7 @@ export interface Job {
   outcome: "ok" | "warning" | "failed" | "unknown" | null;
   /** Why it ended, when Proxmox did not say it. */
   reason: "node_timeout" | "interrupted" | "no_answer" | "task_forgotten" | "guest_gone" | "node_off" | "node_lost"
-    | "settings_left" | "disk_left" | "start_left" | "snapshot_failed" | "agent_silent" | "agent_lost" | "update_interrupted"
+    | "settings_left" | "disk_left" | "start_left" | "snapshot_failed" | "agent_silent" | "agent_lost" | "withdrawn" | "guest_stopped" | "update_interrupted"
     | "not_verified" | "service_missing" | "not_allowed" | "files_kept" | null;
   message: string;
   update: {
