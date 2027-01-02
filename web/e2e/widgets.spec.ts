@@ -44,14 +44,15 @@ test("the busiest guests are bars with their value, and open their page", async 
   await add(page, 1, "node-b");
   await layout(page, [{ kind: "busiest" }]);
   await page.getByRole("link", { name: "Dashboard" }).click();
-  const card = widget(page, "Busiest VMs and containers");
-  const rows = card.getByRole("listitem");
+  await expect(widget(page, "Busiest by CPU")).toBeVisible();
+  const rows = page.locator(".busiest").getByRole("listitem");
   await expect(rows).toHaveText([/guest-103node-a75\s?%/, /guest-102node-b50\s?%/, /guest-102node-a20\s?%/]);
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByRole("button", { name: /^Settings of/ }).click();
   await page.getByLabel("Order by").selectOption("RAM");
   await page.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
   await page.getByRole("button", { name: "Save" }).click();
+  await expect(widget(page, "Busiest by RAM")).toBeVisible();
   await expect(rows).toHaveText([/guest-102node-a90\s?%/, /guest-102node-b50\s?%/, /guest-103node-a10\s?%/]);
   expect(await overflow(page)).toBeLessThanOrEqual(0);
   await rows.first().getByRole("link").click();

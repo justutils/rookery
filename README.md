@@ -14,11 +14,11 @@ Rookery is for people who manage several Proxmox VE nodes that are not joined in
 - See which nodes are on, and since when.
 - Decide per node whether being off is an error.
 - Power nodes on with Wake-on-LAN, shut them down and reboot them. Before a shutdown you see which VMs and containers will stop.
-- Arrange a dashboard of widgets. Each node has one with its state, CPU, RAM, network, disks, guests and updates together, and you choose what it shows. Others list VMs and containers, updates, recent tasks and log. A node that is off stays there in grey, with its last values.
+- Arrange a dashboard of widgets. Each node has one with its state, CPU, RAM, network, disks, guests and updates together, and you choose what it shows. Others list VMs and containers, the busiest ones, updates, recent tasks and log. A node that is off stays there in grey, with its last values.
 - See which packages each node can update and what changes in them, check for new ones and install them in a terminal, with the password of `root@pam`. The history shows what was installed.
 - See the updates of Debian and Ubuntu guests, of Pi-hole and of your own programs, and install them after a snapshot. A small agent in each guest does it, only if you allow it there.
 - See every VM and container with its MAC and IP addresses, and decide for each one whether being off is an error.
-- Start, shut down, reboot and stop guests. Starting one on a node that is off can power on the node first.
+- Start, shut down, reboot, reset and stop guests, pause and hibernate VMs, and start, shut down or hibernate many guests at once. Starting one on a node that is off can power on the node first.
 - Make, delete and roll back snapshots.
 - Create containers and VMs from the templates and ISO images of a node, and delete guests.
 - Change name, notes, tags, cores, RAM and start at boot, grow and add disks, change network cards.
@@ -26,7 +26,9 @@ Rookery is for people who manage several Proxmox VE nodes that are not joined in
 - Show how a container can trust your private certificate authority.
 - Open the console of a guest: a terminal or its screen.
 - Save the links to the web pages of the guests.
-- Read all the tasks and the system log of a node, filtered by level, service and time.
+- Read the tasks of all the nodes in one list, and the system log of each one, filtered by level, service and time.
+- Put the nodes in groups, save the filters of a page with a name, and find a node or a guest from every page.
+- Read the notes of a node, and change them with the password of `root@pam`.
 - Create API tokens with the privileges of Proxmox, and call Rookery in the format of PDM, or in the one of Proxmox VE as if all your nodes were one cluster.
 - English and Italian, light and dark, desktop and phone.
 
@@ -34,7 +36,6 @@ The [installation guide](docs/installation.md) covers the server and the permiss
 
 ## Planned
 
-- Search, saved views and actions on many guests at once.
 - Move guests from one node to another.
 - Shell of a node, network and firewall.
 

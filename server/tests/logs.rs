@@ -293,6 +293,20 @@ async fn tasks_of_all_the_nodes_are_one_list() {
 }
 
 #[tokio::test]
+async fn task_without_a_state_runs() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    online(&admin, &fake).await;
+    let mut task = ended("node-a", 1, "");
+    for name in ["endtime", "status"] {
+        task.as_object_mut().unwrap().remove(name);
+    }
+    fake.respond("GET", TASKS, 200, json!([task]));
+    let (_, body) = admin.get("/api/tasks").await;
+    assert_eq!(body["tasks"][0]["outcome"], "running");
+}
+
+#[tokio::test]
 async fn one_node_is_off() {
     let server = TestServer::start().await;
     let admin = server.set_up().await;

@@ -97,6 +97,8 @@ export const en = {
   "metric.memory": "RAM",
   "widget.metric": "Order by",
   "busiest.none": "Nothing is on now.",
+  "busiest.cpu": "Busiest by CPU",
+  "busiest.memory": "Busiest by RAM",
   "kind.server": "Node",
   "kind.servers": "Nodes",
   "kind.links": "Web pages",

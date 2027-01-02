@@ -686,7 +686,11 @@ impl From<TaskEntry> for Task {
             user: entry.user,
             started: entry.starttime,
             ended: entry.endtime,
-            outcome: Outcome::of(&message),
+            // A node can leave the state of a running task out.
+            outcome: match entry.endtime {
+                None if message.is_empty() => Outcome::Running,
+                _ => Outcome::of(&message),
+            },
             message,
         }
     }

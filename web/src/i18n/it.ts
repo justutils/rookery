@@ -99,6 +99,8 @@ export const it: Record<Key, string> = {
   "metric.memory": "RAM",
   "widget.metric": "Ordina per",
   "busiest.none": "Niente è acceso ora.",
+  "busiest.cpu": "Più carichi per CPU",
+  "busiest.memory": "Più carichi per RAM",
   "kind.server": "Nodo",
   "kind.servers": "Nodi",
   "kind.links": "Pagine web",
