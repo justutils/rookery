@@ -22,6 +22,7 @@ use super::{Named, Params, Token};
 use crate::AppState;
 use crate::nodes::Node;
 use crate::pve::NOT_CONNECTED;
+use routes::Shape;
 use types::Described;
 
 /// Some parameters are lists here, and one text in Proxmox VE.
@@ -202,7 +203,11 @@ impl Found {
             seen.push(name.clone());
             let name = name.as_str();
             let list = LISTS.iter().find(|(list, _)| *list == name);
-            if name == "node" {
+            if self.route.shape == Shape::AllTasks {
+                let old = read.ours.remove(name).filter(|_| name == "statusfilter");
+                let value = old.map_or(value.clone(), |old| format!("{old},{value}"));
+                read.ours.insert(name.to_owned(), value);
+            } else if name == "node" {
                 self.check_node(&value, &mut read.wrong);
             } else if name == "state" {
                 match value.as_str() {

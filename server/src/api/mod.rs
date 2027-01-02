@@ -129,6 +129,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/jobs/{id}", delete(jobs::dismiss))
         .route("/jobs/{id}/output", get(jobs::output))
+        .route("/tasks", get(logs::all_tasks))
         .route("/nodes/{id}/task-list", get(logs::tasks))
         .route("/nodes/{id}/task-log", get(logs::task_text))
         .route("/nodes/{id}/journal", get(logs::journal))

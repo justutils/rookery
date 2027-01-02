@@ -4,12 +4,14 @@ use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 
 use super::reads::{invalid, online, refusal};
 use super::{Admin, ApiError};
 use crate::AppState;
 use crate::pve::{LOG_LEVELS, Level, LogPage, LogQuery, Task, TaskState, Version, shorten};
+use crate::tasks::{self, TaskFilter, When};
 
 const TASKS: u32 = 50;
 const LINES: u32 = 500;
@@ -33,6 +35,99 @@ pub async fn tasks(
     let (client, node) = online(&state, id).await?;
     let tasks = client.task_list(&node.pve_node, vmid, start, TASKS).await;
     Ok(Json(tasks.map_err(refusal)?))
+}
+
+#[derive(Deserialize)]
+pub struct ManyQuery {
+    node: Option<i64>,
+    group: Option<String>,
+    vmid: Option<u32>,
+    #[serde(default)]
+    errors: bool,
+    #[serde(default)]
+    running: bool,
+    #[serde(default)]
+    start: usize,
+}
+
+#[derive(Serialize)]
+pub struct NodeTask {
+    node_id: i64,
+    #[serde(flatten)]
+    task: Task,
+}
+
+#[derive(Serialize)]
+pub struct Tasks {
+    tasks: Vec<NodeTask>,
+    /// The nodes that did not answer.
+    missing: Vec<i64>,
+    /// There are older ones.
+    more: bool,
+}
+
+/// The tasks of one node, of a group or of all of them, from the newest.
+pub async fn all_tasks(
+    _: Admin,
+    State(state): State<AppState>,
+    query: Result<Query<ManyQuery>, QueryRejection>,
+) -> Result<Json<Tasks>, ApiError> {
+    let query = query.map_err(invalid)?.0;
+    let filter = TaskFilter {
+        vmid: query.vmid,
+        errors: query.errors,
+        running: query.running,
+        ..TaskFilter::default()
+    };
+    let limit = TASKS as usize;
+    let deepest = query.node.map_or(tasks::DEEPEST, |_| tasks::MOST);
+    let end = query.start.saturating_add(limit);
+    if end > deepest {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "deep_page",
+            "Choose one node to see older tasks",
+        ));
+    }
+    let read = async |id: i64| -> Result<Vec<Task>, ApiError> {
+        let (client, node) = online(&state, id).await?;
+        // One more says whether there are older ones.
+        let tasks = client.tasks_with(&node.pve_node, &filter, end + 1).await;
+        tasks.map_err(refusal)
+    };
+    let mut missing = Vec::new();
+    let mut lists = Vec::new();
+    if let Some(id) = query.node {
+        lists.push((id, read(id).await?));
+    } else {
+        let nodes = state.nodes.list().await?.into_iter();
+        let nodes = nodes.filter(|node| query.group.is_none() || node.group == query.group);
+        let asked = nodes.map(async |node| {
+            let tasks = tokio::time::timeout(tasks::PATIENCE, read(node.id)).await;
+            (node.id, tasks.ok().and_then(Result::ok))
+        });
+        for (id, tasks) in join_all(asked).await {
+            match tasks {
+                Some(tasks) => lists.push((id, tasks)),
+                None => missing.push(id),
+            }
+        }
+    }
+    let when = |task: &Task| When {
+        started: task.started,
+        ended: task.ended,
+    };
+    let mut page = tasks::join(lists, when, query.start, limit + 1);
+    let more = page.len() > limit;
+    page.truncate(limit);
+    let page = page.into_iter();
+    Ok(Json(Tasks {
+        tasks: page
+            .map(|(node_id, task)| NodeTask { node_id, task })
+            .collect(),
+        missing,
+        more,
+    }))
 }
 
 #[derive(Deserialize)]

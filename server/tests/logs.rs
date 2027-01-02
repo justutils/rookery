@@ -1,5 +1,7 @@
 mod support;
 
+use std::time::Duration;
+
 use reqwest::Method;
 use serde_json::{Value, json};
 use support::fake_pve::FakePve;
@@ -9,9 +11,13 @@ const JOURNAL: &str = "/nodes/node-a/journal";
 const TASKS: &str = "/nodes/node-a/tasks";
 
 async fn online(admin: &Admin<'_>, fake: &FakePve) -> i64 {
-    let (status, body) = admin
-        .send(Method::POST, "/api/nodes", node_input(fake))
-        .await;
+    online_as(admin, fake, "Cellar").await
+}
+
+async fn online_as(admin: &Admin<'_>, fake: &FakePve, name: &str) -> i64 {
+    let mut input = node_input(fake);
+    input["name"] = json!(name);
+    let (status, body) = admin.send(Method::POST, "/api/nodes", input).await;
     assert_eq!(status, 201, "{body}");
     let id = body["node"]["id"].as_i64().unwrap();
     admin
@@ -33,9 +39,13 @@ fn new_node(fake: &FakePve) {
 
 /// The last list that a page asked for. Rookery reads the tasks also for itself.
 fn list_query(fake: &FakePve) -> String {
+    list_query_of(fake, "start=")
+}
+
+fn list_query_of(fake: &FakePve, part: &str) -> String {
     let requests = fake.requests().into_iter().rev();
     let mut lists = requests.filter(|request| request.path == "/nodes/node-a/tasks");
-    let asked = lists.find(|request| request.query.contains("start="));
+    let asked = lists.find(|request| request.query.contains(part));
     asked.unwrap().query
 }
 
@@ -200,5 +210,121 @@ async fn foreign_upid_is_refused() {
     assert_eq!(
         (status, body["error"]["code"].clone()),
         (409, Value::from("node_off"))
+    );
+}
+
+fn ended(node: &str, n: i64, status: &str) -> Value {
+    let (start, end) = (1_800_000_000 - n * 60, 1_800_000_010 - n * 60);
+    let upid = format!("UPID:{node}:{n:08X}:00000001:{start:08X}:vzstart:102:user@pve:");
+    json!({ "upid": upid, "type": "vzstart", "id": "102", "user": "user@pve", "node": node,
+            "pid": n, "pstart": 1, "starttime": start, "endtime": end, "status": status })
+}
+
+async fn two(admin: &Admin<'_>) -> [(FakePve, i64); 2] {
+    let (a, b) = tokio::join!(FakePve::start(), FakePve::named("node-b"));
+    let list = |node, from: i64| {
+        json!(
+            (from..from + 80)
+                .step_by(2)
+                .map(|n| ended(node, n, "OK"))
+                .collect::<Vec<_>>()
+        )
+    };
+    a.respond("GET", TASKS, 200, list("node-a", 1));
+    b.respond("GET", "/nodes/node-b/tasks", 200, list("node-b", 2));
+    let ids = [online(admin, &a).await, online_as(admin, &b, "Attic").await];
+    [(a, ids[0]), (b, ids[1])]
+}
+
+fn places(body: &Value) -> Vec<(i64, i64)> {
+    let tasks = body["tasks"].as_array().unwrap().iter();
+    tasks
+        .map(|task| {
+            (
+                task["node_id"].as_i64().unwrap(),
+                task["started"].as_i64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn tasks_of_all_the_nodes_are_one_list() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let [(a, one), (_b, two)] = two(&admin).await;
+    let (status, first) = admin.get("/api/tasks").await;
+    assert_eq!(
+        (status, &first["more"], &first["missing"]),
+        (200, &json!(true), &json!([]))
+    );
+    let (_, second) = admin.get("/api/tasks?start=50").await;
+    assert_eq!(second["more"], json!(false));
+    let all = [places(&first), places(&second)].concat();
+    assert_eq!((places(&first).len(), all.len()), (50, 80));
+    assert!(all.is_sorted_by(|a, b| a.1 > b.1));
+    assert_eq!((all[0].0, all[1].0), (one, two));
+
+    let (_, body) = admin.get(&format!("/api/tasks?node={two}")).await;
+    assert!(places(&body).iter().all(|(node, _)| *node == two));
+    let mut input = node_input(&a);
+    input["name"] = json!("Cellar");
+    input["group"] = json!("home");
+    assert_eq!(
+        admin
+            .send(Method::PUT, &format!("/api/nodes/{one}"), input)
+            .await
+            .0,
+        200
+    );
+    let (_, body) = admin
+        .get("/api/tasks?group=home&vmid=102&errors=true")
+        .await;
+    assert!(places(&body).iter().all(|(node, _)| *node == one));
+    let query = list_query_of(&a, "statusfilter=warning");
+    assert!(
+        query.contains("vmid=102") && query.contains("statusfilter=warning"),
+        "{query}"
+    );
+    assert_eq!(
+        admin.get("/api/tasks?group=nothing").await.1["tasks"],
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn one_node_is_off() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let [(a, one), (b, two)] = two(&admin).await;
+    let late = Duration::from_secs(30);
+    a.respond_after(late, "GET", TASKS, 200, json!([]));
+    let (status, body) = admin.get("/api/tasks").await;
+    assert_eq!((status, &body["missing"]), (200, &json!([one])));
+    assert_eq!(places(&body).len(), 40);
+    b.stop();
+    admin
+        .wait_for(two, |node| node["view"]["state"] != "online")
+        .await;
+    let (status, body) = admin.get(&format!("/api/tasks?node={two}")).await;
+    assert_eq!((status, &body["error"]["code"]), (409, &json!("node_off")));
+    assert_eq!(admin.get("/api/tasks?node=99").await.0, 404);
+}
+
+#[tokio::test]
+async fn deep_page_is_refused() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let [(_a, one), _b] = two(&admin).await;
+    assert_eq!(admin.get("/api/tasks?start=950").await.0, 200);
+    let (status, body) = admin.get("/api/tasks?start=951").await;
+    assert_eq!((status, &body["error"]["code"]), (400, &json!("deep_page")));
+    // One node alone can go further back.
+    assert_eq!(
+        admin
+            .get(&format!("/api/tasks?start=951&node={one}"))
+            .await
+            .0,
+        200
     );
 }

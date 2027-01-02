@@ -1,6 +1,7 @@
 import { ApiError, call, messageOf } from "./api.ts";
 import { choice, field, h } from "./dom.ts";
 import { language, moment, t } from "./i18n.ts";
+import { isIn, scopeChoice, scopeOf, valueOf } from "./node-scope.ts";
 import { privilegeHint } from "./privilege.ts";
 import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
@@ -9,7 +10,12 @@ import { type Level, LEVELS, type LogEntry, type NodeView, type Task } from "./t
 import { viewBar } from "./views.ts";
 import { isOn } from "./widgets/scope.ts";
 
-const TASKS = 50;
+/** A page of the tasks of one or more nodes. */
+interface Tasks {
+  tasks: (Task & { node_id: number })[];
+  missing: number[];
+  more: boolean;
+}
 
 interface LogPage {
   levels: boolean;
@@ -18,7 +24,7 @@ interface LogPage {
   cut: boolean;
 }
 
-/** The whole log of one server: its tasks, or what the system wrote. */
+/** The tasks of the nodes, or the whole log of the system of one of them. */
 export function logsPage(store: Store, query: string): Page {
   const asked = new URLSearchParams(query);
   const system = asked.get("tab") === "system";
@@ -28,22 +34,27 @@ export function logsPage(store: Store, query: string): Page {
 
   const server = choice([], "");
   const guest = h("input", { type: "number", min: 100, step: 1, inputmode: "numeric", value: asked.get("vmid") });
+  const state = choice([["", t("guests.all")], ["errors", t("logs.errors")], ["running", t("logs.running")]], asked.get("state") ?? "");
   const level = choice([["", t("guests.all")], ...LEVELS.map((level): [string, string] => [level, t(`level.${level}`)])], asked.get("level") ?? "");
   const service = h("input", { maxlength: 128, autocomplete: "off", autocapitalize: "none", spellcheck: "false", value: asked.get("service") });
   const from = h("input", { type: "datetime-local", value: asked.get("from") });
   const to = h("input", { type: "datetime-local", value: asked.get("to") });
   const filters: [string, HTMLInputElement | HTMLSelectElement][] = system
-    ? [["node", server], ["level", level], ["service", service], ["from", from], ["to", to]]
-    : [["node", server], ["vmid", guest]];
+    ? [["level", level], ["service", service], ["from", from], ["to", to]]
+    : [["vmid", guest], ["state", state]];
+  /** The place, as an address has it. */
+  const place = (value: string) => {
+    const { node, group } = scopeOf(value);
+    return new URLSearchParams(group !== null ? { group } : node !== null ? { node: String(node) } : {});
+  };
 
   const tab = (name: "tasks" | "system") => {
     const current = (name === "system") === system;
-    const node = asked.get("node");
-    return h("a", { href: `#/logs?tab=${name}${node ? `&node=${node}` : ""}`, "aria-current": current ? "page" : null }, t(`logs.${name}`));
+    return h("a", { href: `#/logs?${new URLSearchParams([["tab", name], ...place(server.value)])}`, "aria-current": current ? "page" : null }, t(`logs.${name}`));
   };
   /** What is asked now, as the address of the page has it. */
   const present = () => {
-    const kept = new URLSearchParams({ tab: system ? "system" : "tasks" });
+    const kept = new URLSearchParams([["tab", system ? "system" : "tasks"], ...place(server.value)]);
     for (const [name, control] of filters) if (control.value) kept.set(name, control.value);
     return kept.toString();
   };
@@ -71,7 +82,7 @@ export function logsPage(store: Store, query: string): Page {
             field(t("logs.from"), from),
             field(t("logs.to"), to),
           ]
-        : [field(t("logs.guest"), guest)]),
+        : [field(t("logs.guest"), guest), field(t("logs.state"), state)]),
       h("button", { type: "submit" }, t("logs.read")),
     ),
     notes,
@@ -83,17 +94,27 @@ export function logsPage(store: Store, query: string): Page {
   /** Counts the questions, so a late answer to an old one is left out. */
   let turn = 0;
   let next: string | null = null;
-  const view = (): NodeView | undefined => store.nodes?.find(({ node }) => String(node.id) === server.value);
+  /** The nodes that are asked. */
+  const chosen = (): NodeView[] => (store.nodes ?? []).filter(({ node }) => isIn(node, scopeOf(server.value)));
 
   const say = (...parts: (HTMLElement | null)[]) => notes.replaceChildren(...parts.filter((part) => part !== null));
   const hint = (text: string) => h("p", { class: "hint" }, text);
 
-  const readTasks = async (node: NodeView, start: number): Promise<HTMLElement[]> => {
-    const own = guest.value === "" ? "" : `&vmid=${guest.valueAsNumber}`;
-    const tasks = await call<Task[]>("GET", `/nodes/${node.node.id}/task-list?start=${start}${own}`);
-    next = tasks.length < TASKS ? null : String(start + TASKS);
-    say();
-    return tasks.map((task) => taskRow(task, node, { open: true }));
+  const readTasks = async (start: number): Promise<HTMLElement[]> => {
+    const wanted = place(server.value);
+    wanted.set("start", String(start));
+    if (guest.value !== "") wanted.set("vmid", String(guest.valueAsNumber));
+    if (state.value) wanted.set(state.value, "true");
+    const { tasks, missing, more } = await call<Tasks>("GET", `/tasks?${wanted}`);
+    next = more ? String(start + tasks.length) : null;
+    const nodes = new Map((store.nodes ?? []).map((view) => [view.node.id, view]));
+    const names = missing.flatMap((id) => nodes.get(id)?.node.name ?? []);
+    say(names.length === 0 ? null : h("p", { class: "notice" }, t("logs.missing", { names: names.join(", ") })));
+    const named = scopeOf(server.value).node === null;
+    return tasks.flatMap((task) => {
+      const node = nodes.get(task.node_id);
+      return node === undefined ? [] : [taskRow(task, node, { named, open: true })];
+    });
   };
   const readSystem = async (node: NodeView, before: string | null): Promise<HTMLElement[]> => {
     const wanted = new URLSearchParams();
@@ -115,26 +136,26 @@ export function logsPage(store: Store, query: string): Page {
   };
 
   const read = async (older: boolean) => {
-    const node = view();
+    const nodes = chosen();
     const mine = ++turn;
     more.disabled = true;
     if (!older) {
       history.replaceState(null, "", `#/logs?${present()}`);
       views.update();
-      asked.set("node", server.value);
       element.querySelector(".tabs")!.replaceChildren(tab("tasks"), tab("system"));
     }
-    if (!node || !isOn(node)) {
+    const node = nodes.find(isOn);
+    if (!node) {
       list.replaceChildren();
       list.hidden = true;
       more.hidden = true;
-      if (store.nodes !== null) say(hint(t(node ? "logs.off" : "logs.no_server")));
+      if (store.nodes !== null) say(hint(t(nodes.length === 0 ? "logs.no_server" : scopeOf(server.value).node === null ? "logs.none_on" : "logs.off")));
       return;
     }
     if (!older) say(hint(t("app.working")));
     const start = older ? next : null;
     try {
-      const rows = await (system ? readSystem(node, start) : readTasks(node, Number(start ?? 0)));
+      const rows = await (system ? readSystem(node, start) : readTasks(Number(start ?? 0)));
       if (closed || mine !== turn) return;
       if (older) list.append(...rows);
       else list.replaceChildren(...rows);
@@ -142,6 +163,7 @@ export function logsPage(store: Store, query: string): Page {
     } catch (error) {
       if (closed || mine !== turn) return;
       if (!older) list.replaceChildren();
+      if (error instanceof ApiError && error.code === "deep_page") next = null;
       const lacking = error instanceof ApiError && error.code === "missing_privilege";
       say(lacking ? privilegeHint(node, "Sys.Syslog", true) : h("p", { class: "alert", role: "alert" }, messageOf(error)));
     }
@@ -149,23 +171,25 @@ export function logsPage(store: Store, query: string): Page {
     more.hidden = next === null;
     more.disabled = false;
   };
-  for (const [, control] of filters) control.addEventListener("change", () => void read(false));
+  for (const control of [server, ...filters.map(([, control]) => control)]) control.addEventListener("change", () => void read(false));
 
   let known = "";
   const update = () => {
     if (store.nodes === null) return;
-    const servers = store.nodes.map(({ node }): [number, string] => [node.id, node.name]);
-    const now = JSON.stringify(servers);
+    const now = JSON.stringify(store.nodes.map(({ node }) => [node.id, node.name, node.group]));
     if (now !== known) {
-      const first = store.nodes.find(isOn) ?? store.nodes[0];
-      const wanted = server.value || asked.get("node") || String(first?.node.id ?? "");
-      server.replaceChildren(...servers.map(([id, name]) => h("option", { value: id }, name)));
-      server.value = wanted;
-      if (server.selectedIndex < 0) server.selectedIndex = 0;
+      let wanted = known === "" ? scopeOf(valueOf({ node: Number(asked.get("node")) || null, group: asked.get("group") })) : scopeOf(server.value);
+      if (system && !store.nodes.some(({ node }) => node.id === wanted.node)) {
+        // The log of the system is of one node.
+        const inside = store.nodes.filter(({ node }) => isIn(node, { node: null, group: wanted.group }));
+        wanted = { node: ([...inside, ...store.nodes].find(isOn) ?? store.nodes[0])?.node.id ?? null, group: null };
+      }
+      const nodes = system ? store.nodes.map((view) => ({ ...view, node: { ...view.node, group: null } })) : store.nodes;
+      server.replaceChildren(...scopeChoice(nodes, wanted, system ? null : t("guests.all")).childNodes);
+      server.value = valueOf(wanted);
     }
-    const node = view();
     // It reads by itself when it opens, and when the server comes back.
-    const on = node !== undefined && isOn(node);
+    const on = chosen().some(isOn);
     if (now !== known || on !== wasOn) void read(false);
     known = now;
     wasOn = on;
@@ -173,8 +197,7 @@ export function logsPage(store: Store, query: string): Page {
   };
   let wasOn: boolean | null = null;
   server.addEventListener("change", () => {
-    const node = view();
-    wasOn = node !== undefined && isOn(node);
+    wasOn = chosen().some(isOn);
   });
   update();
   const stop = store.onChange(update);

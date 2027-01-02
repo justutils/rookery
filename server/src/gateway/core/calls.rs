@@ -48,6 +48,7 @@ pub(in crate::gateway) enum Work {
     Version,
     Nodes,
     Resources,
+    AllTasks,
     ClusterStatus,
     Permissions,
     /// The answer of the node has no name and no ID.
@@ -474,8 +475,11 @@ pub const CALLS: &[Call] = &[
 ];
 
 /// Calls that need one node where Proxmox VE speaks of its whole cluster. Its own format cannot
-/// say which node, so it does not serve them.
+/// say which node, so it does not serve them. The list of all the tasks is here
+/// because only PDM asks for it with filters.
 pub const ONE_NODE: &[Call] = &[
+    // What can be seen depends on each node.
+    get("/cluster/tasks", Need::Nothing, &[], Work::AllTasks),
     get("/version", SEE_NODE, &[], Work::Pass),
     get("/cluster/status", SEE_NODE, &[], Work::Pass),
     // The first free ID. It says something about the guests.

@@ -537,3 +537,137 @@ async fn permissions_are_translated() {
     });
     assert_eq!(reply.data()["/resource/node-b/guest/101"], guest);
 }
+
+/// A task of a list, whose user has a token apart as Proxmox VE writes it.
+fn listed(node: &str, n: i64, status: Option<&str>) -> Value {
+    let start = 1_800_000_000 - n * 60;
+    let upid = format!("UPID:{node}:{n:08X}:00000001:{start:08X}:vzstart:102:user@pve!panel:");
+    let mut task = json!({
+        "upid": upid, "type": "vzstart", "id": "102", "user": "user@pve", "tokenid": "panel",
+        "node": node, "pid": n, "pstart": 1, "starttime": start, "status": "RUNNING",
+    });
+    if let Some(status) = status {
+        task["endtime"] = json!(start + 10);
+        task["status"] = json!(status);
+    }
+    task
+}
+
+const ALL_TASKS: &str = "/remotes/tasks/list";
+
+/// The remote and the process of each, which has the number of the task.
+fn tasks(reply: &Reply) -> Vec<(String, i64)> {
+    let list = reply.data().as_array().unwrap().iter();
+    let one = |task: &Value| {
+        let (remote, _) = task["upid"].as_str().unwrap().split_once('!').unwrap();
+        let remote = remote.strip_prefix("pve:node-").unwrap();
+        (remote.to_owned(), task["pid"].as_i64().unwrap())
+    };
+    list.map(one).collect()
+}
+
+#[tokio::test]
+async fn tasks_of_every_remote() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let two = two(&server, &admin).await;
+    let of = |node, from: i64| {
+        let ended = (from..from + 40)
+            .step_by(2)
+            .map(|n| listed(node, n, Some("OK")));
+        json!(ended.collect::<Vec<_>>())
+    };
+    let mut first = of("node-a", 1);
+    first[0] = listed("node-a", 1, None);
+    two.a.respond("GET", "/nodes/node-a/tasks", 200, first);
+    two.b
+        .respond("GET", "/nodes/node-b/tasks", 200, of("node-b", 2));
+    let pdm = Client::full(&server, &admin).await.pdm();
+    let reply = pdm.get(&format!("{ALL_TASKS}?limit=3")).await;
+    check(&format!("GET {ALL_TASKS}"), reply.data());
+    let name = |name: &str, n| (name.to_owned(), n);
+    assert_eq!(tasks(&reply), [name("a", 1), name("b", 2), name("a", 3)]);
+    assert_eq!(reply.data()[0]["user"], "user@pve!panel");
+    assert!(reply.data()[0].get("status").is_none());
+    let reply = pdm.get(&format!("{ALL_TASKS}?start=3&limit=2")).await;
+    assert_eq!(tasks(&reply), [name("b", 4), name("a", 5)]);
+
+    let count = async |query: &str| {
+        let reply = pdm.get(&format!("{ALL_TASKS}?{query}")).await;
+        assert_eq!(reply.status, 200, "{query}");
+        tasks(&reply).len()
+    };
+    assert_eq!(count("limit=0").await, 40);
+    assert_eq!(count("running=1").await, 1);
+    assert_eq!(count("remote=node-b&vmid=102").await, 20);
+    assert_eq!(count("node=node-b").await, 20);
+    assert_eq!(count("remote=node-b&node=node-a").await, 0);
+    assert_eq!(count("userfilter=other").await, 0);
+    assert_eq!(count("typefilter=start&userfilter=!panel").await, 40);
+    count("statusfilter=error&statusfilter=warning&remote=node-b").await;
+    let asked = two.b.requests().into_iter().rev();
+    let mut asked = asked.filter(|one| one.query.contains("statusfilter"));
+    let query = asked.next().unwrap().query;
+    assert!(query.contains("warning") && query.contains("error") && !query.contains("ok"));
+
+    for (query, status) in [
+        ("vmid=102", 400),
+        ("start=999&limit=2", 400),
+        ("start=-1", 400),
+        ("statusfilter=bad", 400),
+        ("remote=other", 404),
+        ("folder=other", 404),
+    ] {
+        let reply = pdm.get(&format!("{ALL_TASKS}?{query}")).await;
+        assert_eq!(reply.status, status, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn own_tasks_only() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let two = two(&server, &admin).await;
+    let grants = json!([
+        { "node_id": two.ids[0], "privileges": ["VM.Audit", "VM.PowerMgmt"] },
+        { "node_id": two.ids[1], "privileges": ["Sys.Audit"] },
+    ]);
+    let client = Client::with(&server, &admin, "some", grants).await.pdm();
+    let own: Vec<_> = (0..3)
+        .map(|n| listed("node-a", 100 + n * 10, Some("OK")))
+        .collect();
+    for task in &own {
+        let start = "/nodes/node-a/lxc/102/status/start";
+        two.a.respond("POST", start, 200, task["upid"].clone());
+        let path = format!(
+            "/nodes/node-a/tasks/{}/status",
+            task["upid"].as_str().unwrap()
+        );
+        let ended = json!({ "status": "stopped", "exitstatus": "OK" });
+        two.a.respond("GET", &path, 200, ended);
+        let start = "/pve/remotes/node-a/lxc/102/start";
+        let reply = client.post(start, &[("node", "node-a")]).await;
+        assert_eq!(reply.status, 200, "{}", reply.text);
+        let busy = || json!(server.state.jobs.snapshot()).to_string();
+        support::client::until(|| !busy().contains("\"step\":\"running\"")).await;
+    }
+    let mut all: Vec<_> = (1..100).map(|n| listed("node-a", n, Some("OK"))).collect();
+    all.extend(own);
+    two.a.respond("GET", "/nodes/node-a/tasks", 200, json!(all));
+    let of_b: Vec<_> = (105..108)
+        .map(|n| listed("node-b", n, Some("OK")))
+        .collect();
+    two.b
+        .respond("GET", "/nodes/node-b/tasks", 200, json!(of_b));
+    let name = |name: &str, n| (name.to_owned(), n);
+    let reply = client.get(&format!("{ALL_TASKS}?limit=4")).await;
+    let first = [
+        name("a", 100),
+        name("b", 105),
+        name("b", 106),
+        name("b", 107),
+    ];
+    assert_eq!(tasks(&reply), first);
+    let reply = client.get(&format!("{ALL_TASKS}?start=4&limit=4")).await;
+    assert_eq!(tasks(&reply), [name("a", 110), name("a", 120)]);
+}

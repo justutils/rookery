@@ -25,6 +25,7 @@ use super::{
     Storage, Task, TaskState, Token, Version, Volume,
 };
 use crate::secrets::Secret;
+use crate::tasks::TaskFilter;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// A container gets its new disk before Proxmox answers.
@@ -372,6 +373,27 @@ impl PveClient {
         let path = format!("/nodes/{node}/tasks?source=all&limit={limit}");
         let entries: Vec<TaskEntry> = self.get(&path).await?;
         Ok(entries.into_iter().map(Task::from).collect())
+    }
+
+    /// At least the first `wanted` that the filter keeps, if there are.
+    pub async fn tasks_with(
+        &self,
+        node: &str,
+        filter: &TaskFilter,
+        wanted: usize,
+    ) -> Result<Vec<Task>, PveError> {
+        let Some(query) = filter.query(wanted) else {
+            return Ok(Vec::new());
+        };
+        // Only numbers and fixed words.
+        let query = query.iter().map(|(name, value)| format!("{name}={value}"));
+        let query = query.collect::<Vec<_>>().join("&");
+        let path = format!("/nodes/{node}/tasks?{query}");
+        let entries: Vec<TaskEntry> = self.get_slow(&path).await?;
+        let mut tasks: Vec<_> = entries.into_iter().map(Task::from).collect();
+        tasks.retain(|task| filter.keeps(task.ended.is_none(), &task.kind, &task.user));
+        tasks.truncate(wanted);
+        Ok(tasks)
     }
 
     /// A part of the whole list, from the newest.

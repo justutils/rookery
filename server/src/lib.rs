@@ -28,6 +28,7 @@ pub mod root;
 pub mod secrets;
 pub mod settings;
 pub mod state;
+pub mod tasks;
 mod tls;
 pub mod updates;
 pub mod upgrade;

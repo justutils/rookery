@@ -6,6 +6,7 @@ pub(super) mod calls;
 mod cluster;
 mod fault;
 
+pub use cluster::user_of;
 pub use fault::{Fault, Where};
 
 use std::collections::HashSet;
@@ -22,11 +23,10 @@ use crate::pve::{
     GuestId, GuestKind, PveClient, Raw, RawError, guest_path, into_config, is_snapshot_name,
 };
 use crate::state::View;
+use crate::tasks;
 use crate::updates::NodeUpdates;
 use calls::{Call, Need, Work};
 
-/// Among which the ones of a token are looked for.
-const MOST_TASKS: usize = 5000;
 const NOT_IN_SCHEMA: &str =
     "property is not defined in schema and the schema does not allow additional properties";
 
@@ -236,6 +236,7 @@ impl<'a> Ask<'a> {
             Work::Version
             | Work::Nodes
             | Work::Resources
+            | Work::AllTasks
             | Work::ClusterStatus
             | Work::Permissions => Err(internal("this call is about all the nodes")),
         }
@@ -264,7 +265,7 @@ impl<'a> Ask<'a> {
         let page = page("start", 0).zip(page("limit", 50));
         if page.is_some() {
             params.retain(|(name, _)| name != "start" && name != "limit");
-            params.push(("limit".into(), MOST_TASKS.to_string()));
+            params.push(("limit".into(), tasks::MOST.to_string()));
         }
         let mut body = self.pass(node, &params).await?;
         keep(&mut body, |entry| {

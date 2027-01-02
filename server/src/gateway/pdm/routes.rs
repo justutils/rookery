@@ -30,6 +30,8 @@ pub(super) enum Shape {
     Nodes,
     /// What Rookery knows of the updates, of one remote or of all.
     Updates,
+    /// The tasks of every remote.
+    AllTasks,
     /// The answer of the node, with the fields and the types of the description.
     Same,
     /// The answer of the node as it is, because the description says nothing of it.
@@ -97,6 +99,26 @@ pub const ROUTES: &[Route] = &[
         "/cluster/resources",
         &["folder", "max-age", "resource-type", "search"],
         Shape::AllResources,
+    ),
+    get(
+        "/remotes/tasks/list",
+        "/cluster/tasks",
+        &[
+            "errors",
+            "folder",
+            "limit",
+            "node",
+            "remote",
+            "running",
+            "since",
+            "start",
+            "statusfilter",
+            "typefilter",
+            "until",
+            "userfilter",
+            "vmid",
+        ],
+        Shape::AllTasks,
     ),
     get("/pve/remotes", "/nodes", &[], Shape::RemoteNames),
     get(
