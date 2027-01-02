@@ -2,6 +2,7 @@
 //! follows. Each guest has its own job, and its own outcome.
 
 use std::collections::{BTreeSet, HashSet};
+use std::time::Duration;
 
 use anyhow::Result;
 use serde::Serialize;
@@ -286,10 +287,9 @@ async fn run(state: &AppState, node_id: i64, ids: &[i64], upid: &str) -> Result<
         never = mark_those_that_stop(state, ids, &mut stopped) => match never {},
     };
     // The same for all of them: what they are now, after the task.
-    let reading = state.poller.read_guests(node_id);
-    let reading = tokio::time::timeout(READING_LIMIT, reading).await;
-    let is_fresh = reading.is_ok_and(|result| result.is_ok());
-    mark_stopped(state, ids, &mut stopped).await;
+    let is_fresh = read_after(state, node_id).await;
+    let all_good = end.0 == JobOutcome::Ok;
+    mark_stopped(state, ids, &mut stopped, all_good).await;
     for id in ids {
         let job = state.jobs.get(*id)?;
         let end = judge(state, &job, end.clone(), is_fresh);
@@ -298,6 +298,19 @@ async fn run(state: &AppState, node_id: i64, ids: &[i64], upid: &str) -> Result<
         state.jobs.end(*id, end).await?;
     }
     Ok(())
+}
+
+/// Reads the guests, and tries again if it fails: the outcome of each one depends on it.
+async fn read_after(state: &AppState, node_id: i64) -> bool {
+    for wait in [0, 1, 2] {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        let reading = state.poller.read_guests(node_id);
+        let reading = tokio::time::timeout(READING_LIMIT, reading).await;
+        if reading.is_ok_and(|result| result.is_ok()) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The task fails as a whole if one guest does, and its names are only in its text. So each
@@ -326,20 +339,21 @@ async fn mark_those_that_stop(
 ) -> std::convert::Infallible {
     let mut changes = state.guests.subscribe();
     loop {
-        mark_stopped(state, ids, stopped).await;
+        mark_stopped(state, ids, stopped, false).await;
         if changes.changed().await.is_err() {
             std::future::pending::<()>().await;
         }
     }
 }
 
-async fn mark_stopped(state: &AppState, ids: &[i64], stopped: &mut HashSet<u32>) {
+/// With `all` also those that were still on at the last reading.
+async fn mark_stopped(state: &AppState, ids: &[i64], stopped: &mut HashSet<u32>, all: bool) {
     for job in ids.iter().filter_map(|id| state.jobs.get(*id).ok()) {
         if job.action == Action::Start || stopped.contains(&job.vmid) {
             continue;
         }
         let guest = state.guests.get(job.node_id, job.vmid);
-        if guest.is_ok_and(|guest| !guest.status.running) {
+        if guest.is_ok_and(|guest| all || !guest.status.running) {
             state.guests.mark_stopped(job.node_id, job.vmid).await;
             stopped.insert(job.vmid);
         }

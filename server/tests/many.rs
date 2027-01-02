@@ -399,3 +399,51 @@ async fn stop_passes() {
     ended_all(&server).await;
     assert_eq!(jobs(&server), all(&[(102, "ok"), (103, "ok"), (103, "ok")]));
 }
+
+/// The list of the guests cannot be read, as when the node is busy.
+fn unreadable(fake: &FakePve) {
+    for kind in ["lxc", "qemu"] {
+        let path = format!("/nodes/node-a/{kind}");
+        fake.respond("GET", &path, 500, json!("busy"));
+    }
+}
+
+#[tokio::test]
+async fn good_end_without_a_last_reading() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let (fake, id) = node(&server, &admin).await;
+    always(&admin, id, &[102, 103]).await;
+    many((&server, &admin), id, "shutdown", &[102, 103]).await;
+    unreadable(&fake);
+    task(&fake, ended("OK"));
+    ended_all(&server).await;
+    assert_eq!(jobs(&server), all(&[(102, "ok"), (103, "ok")]));
+    guests(&fake, ["stopped", "stopped", "running", "running"]);
+    for _ in 0..4 {
+        server.state.poller.read_guests(id).await.unwrap();
+    }
+    assert_eq!(state(&server, id, 102), "stopped_by_user");
+    assert_eq!(state(&server, id, 103), "stopped_by_user");
+}
+
+#[tokio::test]
+async fn last_reading_is_tried_again() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let (fake, id) = node(&server, &admin).await;
+    always(&admin, id, &[102, 103]).await;
+    many((&server, &admin), id, "shutdown", &[102, 103]).await;
+    unreadable(&fake);
+    fake.forget_requests();
+    task(&fake, ended("Some guests failed to shutdown 103"));
+    until(|| {
+        fake.requests()
+            .iter()
+            .any(|one| one.path.ends_with("/lxc") || one.path.ends_with("/qemu"))
+    })
+    .await;
+    guests(&fake, ["stopped", "running", "running", "running"]);
+    ended_all(&server).await;
+    assert_eq!(jobs(&server), all(&[(102, "ok"), (103, "failed")]));
+}

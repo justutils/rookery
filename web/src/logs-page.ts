@@ -24,6 +24,13 @@ interface LogPage {
   cut: boolean;
 }
 
+/** What a reading gives to the page. */
+interface Answer {
+  rows: HTMLElement[];
+  next: string | null;
+  notes: (HTMLElement | null)[];
+}
+
 /** The tasks of the nodes, or the whole log of the system of one of them. */
 export function logsPage(store: Store, query: string): Page {
   const asked = new URLSearchParams(query);
@@ -100,23 +107,26 @@ export function logsPage(store: Store, query: string): Page {
   const say = (...parts: (HTMLElement | null)[]) => notes.replaceChildren(...parts.filter((part) => part !== null));
   const hint = (text: string) => h("p", { class: "hint" }, text);
 
-  const readTasks = async (start: number): Promise<HTMLElement[]> => {
+  const readTasks = async (start: number): Promise<Answer> => {
     const wanted = place(server.value);
     wanted.set("start", String(start));
     if (guest.value !== "") wanted.set("vmid", String(guest.valueAsNumber));
     if (state.value) wanted.set(state.value, "true");
     const { tasks, missing, more } = await call<Tasks>("GET", `/tasks?${wanted}`);
-    next = more ? String(start + tasks.length) : null;
     const nodes = new Map((store.nodes ?? []).map((view) => [view.node.id, view]));
     const names = missing.flatMap((id) => nodes.get(id)?.node.name ?? []);
-    say(names.length === 0 ? null : h("p", { class: "notice" }, t("logs.missing", { names: names.join(", ") })));
     const named = scopeOf(server.value).node === null;
-    return tasks.flatMap((task) => {
+    const rows = tasks.flatMap((task) => {
       const node = nodes.get(task.node_id);
       return node === undefined ? [] : [taskRow(task, node, { named, open: true })];
     });
+    return {
+      rows,
+      next: more ? String(start + tasks.length) : null,
+      notes: [names.length === 0 ? null : h("p", { class: "notice" }, t("logs.missing", { names: names.join(", ") }))],
+    };
   };
-  const readSystem = async (node: NodeView, before: string | null): Promise<HTMLElement[]> => {
+  const readSystem = async (node: NodeView, before: string | null): Promise<Answer> => {
     const wanted = new URLSearchParams();
     if (level.value) wanted.set("level", level.value);
     if (service.value.trim()) wanted.set("service", service.value.trim());
@@ -127,12 +137,14 @@ export function logsPage(store: Store, query: string): Page {
       wanted.set("until", String(until));
     } else if (before !== null) wanted.set("before", before);
     const page = await call<LogPage>("GET", `/nodes/${node.node.id}/journal?${wanted}`);
-    next = wanted.has("since") ? null : page.before;
-    say(
-      page.cut ? h("p", { class: "notice" }, t("logs.cut", { count: new Intl.NumberFormat(language).format(page.entries.length) })) : null,
-      page.levels ? null : hint(t("log.no_levels")),
-    );
-    return page.entries.reverse().map((entry) => logRow(entry));
+    return {
+      rows: page.entries.reverse().map((entry) => logRow(entry)),
+      next: wanted.has("since") ? null : page.before,
+      notes: [
+        page.cut ? h("p", { class: "notice" }, t("logs.cut", { count: new Intl.NumberFormat(language).format(page.entries.length) })) : null,
+        page.levels ? null : hint(t("log.no_levels")),
+      ],
+    };
   };
 
   const read = async (older: boolean) => {
@@ -155,11 +167,13 @@ export function logsPage(store: Store, query: string): Page {
     if (!older) say(hint(t("app.working")));
     const start = older ? next : null;
     try {
-      const rows = await (system ? readSystem(node, start) : readTasks(Number(start ?? 0)));
+      const answer = await (system ? readSystem(node, start) : readTasks(Number(start ?? 0)));
       if (closed || mine !== turn) return;
+      const { rows } = answer;
+      next = answer.next;
       if (older) list.append(...rows);
       else list.replaceChildren(...rows);
-      if (!older && rows.length === 0) say(...[...notes.children] as HTMLElement[], hint(t("feed.empty")));
+      say(...answer.notes, !older && rows.length === 0 ? hint(t("feed.empty")) : null);
     } catch (error) {
       if (closed || mine !== turn) return;
       if (!older) list.replaceChildren();

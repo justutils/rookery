@@ -91,6 +91,31 @@ test("the tasks of all the nodes are one list", async ({ page }) => {
   await expect(place.getByRole("option")).toHaveCount(2);
 });
 
+test("a late answer to an old question changes nothing", async ({ page }) => {
+  await setUp(page);
+  await command(`answer 0 /tasks ${JSON.stringify(Array.from({ length: 51 }, (_, i) => task(i, "OK")))}`);
+  await command(`answer 1 /tasks ${JSON.stringify([{ ...task(1, "OK"), upid: task(1).upid.replace("node-a", "node-b") }])}`);
+  await add(page, 0, "node-a");
+  await add(page, 1, "node-b");
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(/\/api\/tasks\?start=0$/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await held;
+    await route.fulfill({ response, json: { ...body, missing: [1], more: true } });
+  });
+  const late = page.waitForResponse(/\/api\/tasks\?start=0$/);
+  await logs(page);
+  await page.getByLabel("Node", { exact: true }).selectOption("node-b");
+  await expect(list(page).getByRole("listitem")).toHaveCount(1);
+  release();
+  await (await late).finished();
+  await page.waitForTimeout(200);
+  await expect(page.locator(".notes")).toHaveText("");
+  await expect(list(page).getByRole("listitem")).toHaveCount(1);
+});
+
 test("the system log has filters and older messages", async ({ page }) => {
   await setUp(page);
   await command("version 0 9.2.4");
