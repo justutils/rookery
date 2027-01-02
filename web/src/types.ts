@@ -91,6 +91,8 @@ export interface Storage {
 
 export interface GuestStatus extends Guest {
   running: boolean;
+  /** It is in the RAM and does nothing. Only a VM can be. */
+  paused: boolean;
   template: boolean;
   uptime: number;
   /** From 0 to 1, over its cores. */
@@ -145,7 +147,7 @@ export interface GuestView {
   address_problem: "no_agent" | "agent_silent" | "missing_privilege" | "never_seen" | null;
 }
 
-export type GuestAction = "start" | "shutdown" | "stop" | "reboot";
+export type GuestAction = "start" | "shutdown" | "stop" | "reboot" | "reset" | "pause" | "resume" | "hibernate";
 
 /** Something that Rookery asked Proxmox to do to a guest. */
 export interface Job {

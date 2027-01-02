@@ -195,7 +195,14 @@ async fn choices_survive_an_unknown_reading() {
         (&json!("always"), &json!(["dns"]))
     );
     // And they are saved again.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let connection = Connection::open(server.dir.path().join("rookery.db")).unwrap();
+    let saved = || {
+        let sql = "SELECT last FROM guests WHERE vmid = 102";
+        let last: String = connection.query_row(sql, [], |row| row.get(0)).unwrap();
+        last != "{\"new\":1}"
+    };
+    support::client::until(saved).await;
+    drop(connection);
     fake.stop();
     let server = server.restart().await;
     let found = wait(&server, id, 102, Value::is_object).await;

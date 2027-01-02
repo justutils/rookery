@@ -74,3 +74,12 @@ test("an address says when it is not the present one", () => {
   assert.match(addressNote(row().guest, seen(1000), 9000), /^variable, last seen /);
   assert.match(addressNote(row({ state: "unknown" }).guest, seen(1000), 1100), /^variable, last seen /);
 });
+
+test("a VM can be paused or hibernated", () => {
+  const label = (state: GuestView["state"], status: object) => describeGuest(row({ state }, { kind: "vm", ...status }).guest).label;
+  assert.equal(label("running", { paused: true }), "guest.paused");
+  for (const state of ["stopped", "stopped_by_user"] as const) assert.equal(label(state, { running: false, lock: "suspended" }), "guest.hibernated");
+  // An alarm says more.
+  assert.equal(label("alarm", { running: false, lock: "suspended" }), "guest.alarm");
+  assert.equal(label("stopped", { kind: "container", running: false, lock: "suspended" }), "guests.stopped");
+});

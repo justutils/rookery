@@ -42,6 +42,22 @@ pub async fn reboot(_: Admin, State(state): State<AppState>, guest: Guest) -> Ac
     power(state, guest, GuestCommand::Reboot, false).await
 }
 
+pub async fn reset(_: Admin, State(state): State<AppState>, guest: Guest) -> Accepted {
+    power(state, guest, GuestCommand::Reset, false).await
+}
+
+pub async fn pause(_: Admin, State(state): State<AppState>, guest: Guest) -> Accepted {
+    power(state, guest, GuestCommand::Pause, false).await
+}
+
+pub async fn resume(_: Admin, State(state): State<AppState>, guest: Guest) -> Accepted {
+    power(state, guest, GuestCommand::Resume, false).await
+}
+
+pub async fn hibernate(_: Admin, State(state): State<AppState>, guest: Guest) -> Accepted {
+    power(state, guest, GuestCommand::Hibernate, false).await
+}
+
 async fn power(
     state: AppState,
     Path((id, vmid)): Guest,
@@ -127,6 +143,10 @@ impl From<&JobError> for ApiError {
             JobError::Busy(_) => (StatusCode::CONFLICT, "guest_busy"),
             JobError::AlreadyRunning => (StatusCode::CONFLICT, "already_running"),
             JobError::NotRunning => (StatusCode::CONFLICT, "not_running"),
+            JobError::Paused => (StatusCode::CONFLICT, "guest_paused"),
+            JobError::NotPaused => (StatusCode::CONFLICT, "guest_not_paused"),
+            JobError::OnlyForVms => (StatusCode::UNPROCESSABLE_ENTITY, "only_for_vms"),
+            JobError::Lacks(_) => (StatusCode::FORBIDDEN, "missing_privilege"),
             JobError::UpdateNotAllowed => (StatusCode::CONFLICT, "update_not_allowed"),
             JobError::NodeOff => (StatusCode::CONFLICT, "node_off"),
             JobError::SnapshotName => (StatusCode::UNPROCESSABLE_ENTITY, "snapshot_name"),

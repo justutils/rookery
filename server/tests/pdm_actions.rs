@@ -32,6 +32,21 @@ const ACTIONS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
+/// Those that only a VM has.
+const ONLY_VM: &[(&str, &str, &str, &str)] = &[
+    ("POST", "reset", "status/reset", "reset"),
+    ("POST", "suspend", "status/suspend", "suspend"),
+    ("POST", "resume", "status/resume", "resume"),
+];
+
+fn of_kind(
+    kind: &str,
+) -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str, &'static str)> {
+    ACTIONS
+        .iter()
+        .chain(if kind == "qemu" { ONLY_VM } else { &[] })
+}
+
 fn upid(kind: &str, vmid: u32) -> String {
     format!("UPID:node-a:0000000A:00000001:6B49D200:{kind}:{vmid}:user@pve!panel:")
 }
@@ -42,7 +57,7 @@ async fn one(server: &TestServer, admin: &Admin<'_>, stays: bool) -> (FakePve, i
     complete(&fake, "node-a");
     for (kind, vmid, short) in [("lxc", 102, "vz"), ("qemu", 101, "qm")] {
         let real = format!("/nodes/node-a/{kind}/{vmid}");
-        for (method, _, path, task) in ACTIONS {
+        for (method, _, path, task) in of_kind(kind) {
             let upid = upid(&format!("{short}{task}"), vmid);
             fake.respond(method, &format!("{real}/{path}"), 200, json!(upid));
             let status = if stays {
@@ -84,7 +99,7 @@ async fn actions_give_the_task_of_the_remote() {
     let (fake, _) = one(&server, &admin, false).await;
     let pdm = Client::full(&server, &admin).await.pdm();
     for (kind, vmid, short) in [("lxc", 102, "vz"), ("qemu", 101, "qm")] {
-        for (method, form, real, task) in ACTIONS {
+        for (method, form, real, task) in of_kind(kind) {
             idle(&server).await;
             fake.forget_requests();
             let path = form.replace("{snapname}", "before");
@@ -192,7 +207,7 @@ async fn privileges_are_the_same() {
         }
         tried += 1;
     }
-    assert!(tried >= 16, "{tried}");
+    assert!(tried >= 19, "{tried}");
 }
 
 #[tokio::test]

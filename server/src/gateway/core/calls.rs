@@ -415,6 +415,22 @@ pub const CALLS: &[Call] = &[
         &["timeout"],
         GuestCommand::Reboot,
     ),
+    power(
+        "/nodes/{node}/qemu/{vmid}/status/reset",
+        &[],
+        GuestCommand::Reset,
+    ),
+    // With `todisk` it is a hibernation.
+    power(
+        "/nodes/{node}/qemu/{vmid}/status/suspend",
+        &["todisk"],
+        GuestCommand::Pause,
+    ),
+    power(
+        "/nodes/{node}/qemu/{vmid}/status/resume",
+        &[],
+        GuestCommand::Resume,
+    ),
     change(
         Method::POST,
         "/nodes/{node}/qemu/{vmid}/snapshot",

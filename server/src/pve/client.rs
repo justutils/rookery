@@ -61,6 +61,13 @@ pub enum GuestCommand {
     /// Turns it off at once.
     Stop,
     Reboot,
+    /// As the button of a computer. This and the next ones are only for VMs.
+    Reset,
+    /// It stays in the RAM.
+    Pause,
+    Resume,
+    /// Its RAM goes to the disk, and it turns off. A start takes it up again.
+    Hibernate,
 }
 
 /// An answer for a client that knows Proxmox.
@@ -190,7 +197,11 @@ impl PveClient {
     /// The VMs and containers, sorted by ID. The ones that the token cannot see are left out.
     pub async fn guests(&self, node: &str) -> Result<Vec<GuestStatus>, PveError> {
         let mut guests = Vec::new();
-        for (path, kind) in [("qemu", GuestKind::Vm), ("lxc", GuestKind::Container)] {
+        // Only the full list of the VMs says which ones are paused.
+        for (path, kind) in [
+            ("qemu?full=1", GuestKind::Vm),
+            ("lxc", GuestKind::Container),
+        ] {
             let entries: Vec<GuestEntry> = self.get_slow(&format!("/nodes/{node}/{path}")).await?;
             guests.extend(entries.into_iter().map(|entry| entry.into_status(kind)));
         }
@@ -452,6 +463,10 @@ impl PveClient {
             // Otherwise it waits for a shutdown that may never end.
             GuestCommand::Stop => ("stop", &[("overrule-shutdown", "1")]),
             GuestCommand::Reboot => ("reboot", &[]),
+            GuestCommand::Reset => ("reset", &[]),
+            GuestCommand::Pause => ("suspend", &[]),
+            GuestCommand::Resume => ("resume", &[]),
+            GuestCommand::Hibernate => ("suspend", &[("todisk", "1")]),
         };
         let path = format!("{}/status/{name}", guest_path(node, guest));
         self.change(Method::POST, &path, form).await

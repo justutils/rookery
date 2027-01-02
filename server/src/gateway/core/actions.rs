@@ -8,7 +8,7 @@ use super::{Ask, Fault, Privilege, Target, Where, internal, read};
 use crate::jobs::{self, Action, ApiRequest, JobError};
 use crate::nodes::Node;
 use crate::power::{self, PowerError};
-use crate::pve::{GuestId, GuestKind, NodeCommand, PveError, guest_path};
+use crate::pve::{GuestCommand, GuestId, GuestKind, NodeCommand, PveError, guest_path};
 
 impl Ask<'_> {
     /// Does what the call asks. Nothing is ever sent twice.
@@ -27,6 +27,10 @@ impl Ask<'_> {
                 // The name and the tags are in the lists too.
                 let _ = self.state.poller.read_guests(node.id).await;
                 return Ok(answer);
+            }
+            Work::Power(GuestCommand::Pause) if self.is_on("todisk") => {
+                self.check_hibernation(node, guest)?;
+                (Action::Hibernate, String::new())
             }
             Work::Power(command) => (command.into(), String::new()),
             Work::CreateSnapshot => {
@@ -78,6 +82,16 @@ impl Ask<'_> {
                 },
                 _ => error.into(),
             }),
+        }
+    }
+
+    /// The RAM of a VM goes to a storage. Proxmox asks for the privileges of a new disk too.
+    fn check_hibernation(&self, node: &Node, guest: GuestId) -> Result<(), Fault> {
+        let target = Target::Guest(node.id, guest.vmid);
+        let needed = [Privilege::VmConfigDisk, Privilege::DatastoreAllocateSpace];
+        match needed.into_iter().find(|one| !self.may(*one, target)) {
+            Some(privilege) => Err(missing(privilege)),
+            None => Ok(()),
         }
     }
 
@@ -185,6 +199,12 @@ impl Ask<'_> {
             Some(PveError::Unreachable(_)) => Fault::lost(596, "Connection reset by peer"),
             _ => error.into(),
         })
+    }
+
+    /// Whether Proxmox reads it as a yes, or does not know it and says so.
+    fn is_on(&self, wanted: &str) -> bool {
+        let value = self.param(wanted).map(str::to_ascii_lowercase);
+        value.is_some_and(|value| !matches!(value.as_str(), "0" | "off" | "no" | "false"))
     }
 
     fn param(&self, wanted: &str) -> Option<&str> {

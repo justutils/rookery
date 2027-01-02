@@ -51,6 +51,10 @@ pub enum Action {
     Shutdown,
     Stop,
     Reboot,
+    Reset,
+    Pause,
+    Resume,
+    Hibernate,
     SnapshotCreate,
     SnapshotRollback,
     SnapshotDelete,
@@ -111,6 +115,10 @@ impl From<GuestCommand> for Action {
             GuestCommand::Shutdown => Action::Shutdown,
             GuestCommand::Stop => Action::Stop,
             GuestCommand::Reboot => Action::Reboot,
+            GuestCommand::Reset => Action::Reset,
+            GuestCommand::Pause => Action::Pause,
+            GuestCommand::Resume => Action::Resume,
+            GuestCommand::Hibernate => Action::Hibernate,
         }
     }
 }
@@ -240,6 +248,14 @@ pub enum JobError {
     AlreadyRunning,
     #[error("This guest is not running")]
     NotRunning,
+    #[error("This VM is paused")]
+    Paused,
+    #[error("This VM is not paused")]
+    NotPaused,
+    #[error("Only a VM can do this")]
+    OnlyForVms,
+    #[error("The token of this server lacks {0}")]
+    Lacks(&'static str),
     #[error("The server is not on")]
     NodeOff,
     #[error("This snapshot name is not valid")]
@@ -763,6 +779,23 @@ pub enum DiskChange {
     Grow(Grow),
 }
 
+/// What Proxmox asks for, to keep the RAM of a VM on a storage.
+pub const TO_HIBERNATE: &[&str] = &["VM.PowerMgmt", "VM.Config.Disk", "Datastore.AllocateSpace"];
+
+fn is_for_vms(command: GuestCommand) -> bool {
+    use GuestCommand::*;
+    matches!(command, Reset | Pause | Resume | Hibernate)
+}
+
+/// The first of these privileges that the token of the node does not have.
+fn lacks(state: &AppState, node_id: i64, needed: &[&str]) -> Option<&'static str> {
+    let mut views = state.poller.snapshot().into_iter();
+    let view = views.find(|view| view.node.id == node_id)?;
+    let mut missing = view.missing_privileges.into_iter();
+    let found = missing.find(|missing| needed.contains(&missing.privilege));
+    found.map(|missing| missing.privilege)
+}
+
 /// Starts or stops a guest. `turn_on_node` is the user's yes to turning on its node too.
 pub async fn power(
     state: &AppState,
@@ -780,6 +813,14 @@ pub async fn power(
         }
         return start_with_node(state, node_id, &guest, turn_on_node).await;
     }
+    if guest.status.kind != GuestKind::Vm && is_for_vms(command) {
+        return Err(JobError::OnlyForVms.into());
+    }
+    if command == GuestCommand::Hibernate
+        && let Some(lacking) = lacks(state, node_id, TO_HIBERNATE)
+    {
+        return Err(JobError::Lacks(lacking).into());
+    }
     // Someone may have changed it a moment ago in Proxmox. If this fails, Proxmox decides.
     let _ = state.poller.read_guests(node_id).await;
     let guest = state.guests.get(node_id, vmid)?;
@@ -787,6 +828,10 @@ pub async fn power(
         GuestCommand::Start if guest.status.running => Err(JobError::AlreadyRunning)?,
         GuestCommand::Start => {}
         _ if !guest.status.running => Err(JobError::NotRunning)?,
+        GuestCommand::Resume if !guest.status.paused => Err(JobError::NotPaused)?,
+        GuestCommand::Pause | GuestCommand::Hibernate if guest.status.paused => {
+            Err(JobError::Paused)?
+        }
         _ => {}
     }
     let job = jobs.accept(node_id, Asked::new(&guest, command.into()), may);
@@ -1449,7 +1494,12 @@ async fn follow(state: &AppState, node_id: i64, upid: &str) -> Result<End> {
 async fn finish(state: &AppState, id: i64, mut end: End) -> Result<()> {
     let job = state.jobs.get(id)?;
     let good = matches!(end.0, JobOutcome::Ok | JobOutcome::Warning);
-    if good && matches!(job.action, Action::Shutdown | Action::Stop) {
+    if good
+        && matches!(
+            job.action,
+            Action::Shutdown | Action::Stop | Action::Hibernate
+        )
+    {
         state.guests.mark_stopped(job.node_id, job.vmid).await;
     }
     if good && job.action == Action::Delete {

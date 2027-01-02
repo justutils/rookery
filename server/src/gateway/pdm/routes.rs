@@ -351,6 +351,21 @@ pub const ROUTES: &[Route] = &[
         NODE,
     ),
     post(
+        "/pve/remotes/{remote}/qemu/{vmid}/reset",
+        "/nodes/{node}/qemu/{vmid}/status/reset",
+        NODE,
+    ),
+    post(
+        "/pve/remotes/{remote}/qemu/{vmid}/suspend",
+        "/nodes/{node}/qemu/{vmid}/status/suspend",
+        &["node", "todisk"],
+    ),
+    post(
+        "/pve/remotes/{remote}/qemu/{vmid}/resume",
+        "/nodes/{node}/qemu/{vmid}/status/resume",
+        NODE,
+    ),
+    post(
         "/pve/remotes/{remote}/qemu/{vmid}/snapshot",
         "/nodes/{node}/qemu/{vmid}/snapshot",
         &["description", "node", "snapname", "vmstate"],

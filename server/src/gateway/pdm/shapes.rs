@@ -45,7 +45,10 @@ const HISTORY: &[(&str, &str)] = &[
 const OF_GUEST: &[(&str, &[Privilege])] = &[
     ("Resource.Audit", &[Privilege::VmAudit]),
     ("Resource.PowerManagement", &[Privilege::VmPowerMgmt]),
-    ("Resource.Manage", &[Privilege::VmSnapshot]),
+    (
+        "Resource.Manage",
+        &[Privilege::VmSnapshot, Privilege::VmPowerMgmt],
+    ),
     (
         "Resource.Modify",
         &[

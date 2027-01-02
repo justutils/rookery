@@ -94,6 +94,9 @@ pub struct GuestStatus {
     pub name: String,
     pub kind: GuestKind,
     pub running: bool,
+    /// It is in the RAM and does nothing. Only a VM can be.
+    #[serde(default)]
+    pub paused: bool,
     #[serde(default)]
     pub template: bool,
     #[serde(default)]
@@ -444,6 +447,8 @@ pub(super) struct GuestEntry {
     #[serde(default)]
     pub name: Option<String>,
     pub status: String,
+    #[serde(default)]
+    qmpstatus: Option<String>,
     #[serde(default, deserialize_with = "perl_bool")]
     template: bool,
     #[serde(default)]
@@ -469,6 +474,10 @@ impl GuestEntry {
             name: self.name.unwrap_or_default(),
             kind,
             running: self.status == "running",
+            paused: matches!(
+                self.qmpstatus.as_deref(),
+                Some("paused" | "suspended" | "prelaunch")
+            ),
             template: self.template,
             uptime: self.uptime,
             cpu: self.cpu,

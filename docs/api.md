@@ -168,6 +168,9 @@ A node that is off stays in the lists as `offline`, and its guests as `unknown`.
 | `POST /nodes/{node}/TYPE/{vmid}/status/shutdown` | `VM.PowerMgmt` |
 | `POST /nodes/{node}/TYPE/{vmid}/status/stop` | `VM.PowerMgmt` |
 | `POST /nodes/{node}/TYPE/{vmid}/status/reboot` | `VM.PowerMgmt` |
+| `POST /nodes/{node}/qemu/{vmid}/status/reset` | `VM.PowerMgmt` |
+| `POST /nodes/{node}/qemu/{vmid}/status/suspend` | `VM.PowerMgmt`. With `todisk` also `VM.Config.Disk` and `Datastore.AllocateSpace` |
+| `POST /nodes/{node}/qemu/{vmid}/status/resume` | `VM.PowerMgmt` |
 | `POST /nodes/{node}/TYPE/{vmid}/snapshot` | `VM.Snapshot` |
 | `DELETE /nodes/{node}/TYPE/{vmid}/snapshot/{snapname}` | `VM.Snapshot` |
 | `POST /nodes/{node}/TYPE/{vmid}/snapshot/{snapname}/rollback` | `VM.Snapshot` or `VM.Snapshot.Rollback`. Also `VM.PowerMgmt` when it stops or starts the guest |
@@ -255,6 +258,9 @@ The answer is `pve:node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/pve:node-a!U
 | `POST /pve/remotes/{remote}/TYPE/{vmid}/shutdown` | `VM.PowerMgmt` |
 | `POST /pve/remotes/{remote}/TYPE/{vmid}/stop` | `VM.PowerMgmt` |
 | `POST /pve/remotes/{remote}/TYPE/{vmid}/reboot` | `VM.PowerMgmt` |
+| `POST /pve/remotes/{remote}/qemu/{vmid}/reset` | `VM.PowerMgmt` |
+| `POST /pve/remotes/{remote}/qemu/{vmid}/suspend` | `VM.PowerMgmt`. With `todisk` also `VM.Config.Disk` and `Datastore.AllocateSpace` |
+| `POST /pve/remotes/{remote}/qemu/{vmid}/resume` | `VM.PowerMgmt` |
 | `POST /pve/remotes/{remote}/TYPE/{vmid}/snapshot` | `VM.Snapshot` |
 | `DELETE /pve/remotes/{remote}/TYPE/{vmid}/snapshot/{snapname}` | `VM.Snapshot` |
 | `POST /pve/remotes/{remote}/TYPE/{vmid}/snapshot/{snapname}/rollback` | As in the other format |

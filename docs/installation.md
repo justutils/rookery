@@ -53,7 +53,7 @@ The fourth command shows the token's secret. Proxmox does not show it again.
 | `Sys.Syslog` | Reading the node's log |
 | `VM.Audit` | Listing the VMs and containers |
 | `Datastore.Audit` | Reading the used space of each storage |
-| `VM.PowerMgmt` | Starting and stopping guests |
+| `VM.PowerMgmt` | Starting, stopping and pausing guests |
 | `VM.Snapshot` | Creating, deleting and rolling back snapshots |
 | `VM.Console` | Opening the console of a guest |
 | `VM.GuestAgent.Audit` | Reading the IP addresses of VMs, through their guest agent |
@@ -62,9 +62,9 @@ The fourth command shows the token's secret. Proxmox does not show it again.
 | `VM.Config.Network` | Changing the name of a container, and the network cards of every guest |
 | `VM.Allocate` | Creating and deleting guests |
 | `VM.Clone` | Creating a VM from a template |
-| `VM.Config.Disk` | Adding and growing disks |
+| `VM.Config.Disk` | Adding and growing disks, and hibernating VMs |
 | `VM.Config.HWType`, `VM.Config.Cloudinit` | Creating VMs, and setting the user, SSH key and address of a clone |
-| `Datastore.AllocateSpace` | Making disks on the storages |
+| `Datastore.AllocateSpace` | Making disks on the storages, and hibernating VMs |
 | `Datastore.AllocateTemplate` | Downloading the official container templates |
 | `SDN.Use` | Connecting guests to the bridges |
 

@@ -80,6 +80,10 @@ pub fn router(state: AppState) -> Router {
         .route("/nodes/{id}/guests/{vmid}/shutdown", post(jobs::shutdown))
         .route("/nodes/{id}/guests/{vmid}/stop", post(jobs::stop))
         .route("/nodes/{id}/guests/{vmid}/reboot", post(jobs::reboot))
+        .route("/nodes/{id}/guests/{vmid}/reset", post(jobs::reset))
+        .route("/nodes/{id}/guests/{vmid}/pause", post(jobs::pause))
+        .route("/nodes/{id}/guests/{vmid}/resume", post(jobs::resume))
+        .route("/nodes/{id}/guests/{vmid}/hibernate", post(jobs::hibernate))
         .route(
             "/nodes/{id}/guests/{vmid}/snapshots",
             get(snapshots::list).post(snapshots::create),

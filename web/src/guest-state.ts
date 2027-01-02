@@ -1,7 +1,7 @@
 import type { Key } from "./i18n/en.ts";
 import { moment, t } from "./i18n.ts";
 import type { Tone } from "./status.ts";
-import type { Address, GuestState, GuestView, NodeView } from "./types.ts";
+import type { Address, GuestState, GuestStatus, GuestView, NodeView } from "./types.ts";
 
 export interface Row {
   node: NodeView;
@@ -83,8 +83,13 @@ export function grouped(rows: Row[]): Row[][] {
   return [...groups.values()];
 }
 
+/** Its RAM is on the disk, and a start takes it up again. */
+export const isHibernated = ({ kind, running, lock }: GuestStatus) => kind === "vm" && !running && lock === "suspended";
+
 export function describeGuest({ status, state }: GuestView): { label: Key; tone: Tone } {
   if (status.template) return { label: "guest.template", tone: "off" };
+  if (state === "running" && status.paused) return { label: "guest.paused", tone: "off" };
+  if (state.startsWith("stopped") && isHibernated(status)) return { label: "guest.hibernated", tone: "off" };
   switch (state) {
     case "running":
       return { label: "guests.running", tone: "ok" };

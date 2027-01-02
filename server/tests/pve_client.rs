@@ -410,6 +410,10 @@ async fn power_commands_give_the_task() {
         (GuestCommand::Shutdown, "shutdown", ""),
         (GuestCommand::Stop, "stop", "overrule-shutdown=1"),
         (GuestCommand::Reboot, "reboot", ""),
+        (GuestCommand::Reset, "reset", ""),
+        (GuestCommand::Pause, "suspend", ""),
+        (GuestCommand::Resume, "resume", ""),
+        (GuestCommand::Hibernate, "suspend", "todisk=1"),
     ] {
         let path = format!("/nodes/node-a/lxc/102/status/{name}");
         fake.respond("POST", &path, 200, json!("UPID:x"));

@@ -10,7 +10,7 @@ import { describeGuest, type Row } from "./guest-state.ts";
 import { copier, networkList, sayOnList } from "./guests-page.ts";
 import { bytes, duration, language, percent, t } from "./i18n.ts";
 import { ICONS } from "./icons.ts";
-import { itemButton, menuButton } from "./menu.ts";
+import { type Item, itemButton, menuButton } from "./menu.ts";
 import { privilegeHint } from "./privilege.ts";
 import { agentOf, guestUpdatesSection } from "./guest-updates.ts";
 import { linksCard } from "./links-card.ts";
@@ -158,8 +158,9 @@ function heading(row: Row, store: Store): HTMLElement {
   const key = guestKey(node.node.id, status.vmid);
   const { busy, power, console, notes } = guestWork(row, store);
   // What is dangerous is one step further, unless it is all there is.
-  const [apart, near] = power.length > 1 ? [power.filter((item) => item.tone === "danger"), power.filter((item) => item.tone !== "danger")] : [[], power];
-  const reasons = [...new Set([...power, ...(console ? [console] : [])].map(({ refused }) => refused).filter((one) => !!one))];
+  const isApart = ({ tone, apart }: Item) => tone === "danger" || apart === true;
+  const [apart, near] = power.length > 1 ? [power.filter(isApart), power.filter((item) => !isApart(item))] : [[], power];
+  const reasons = [...new Set([...near, ...(console ? [console] : [])].map(({ refused }) => refused).filter((one) => !!one))];
   return h(
     "div",
     { class: "who", "data-focus": `${key}-card`, tabindex: -1 },

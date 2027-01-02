@@ -24,16 +24,18 @@ fn privileges_are_those_of_proxmox() {
 }
 
 #[test]
-fn thirteen_are_open() {
+fn some_are_open() {
     let open = Privilege::ALL.iter().filter(|one| one.is_open());
     let open: BTreeSet<_> = open.map(|one| one.name()).collect();
     let expected = [
+        "Datastore.AllocateSpace",
         "Datastore.Audit",
         "Sys.Audit",
         "Sys.PowerMgmt",
         "Sys.Syslog",
         "VM.Audit",
         "VM.Config.CPU",
+        "VM.Config.Disk",
         "VM.Config.Memory",
         "VM.Config.Network",
         "VM.Config.Options",
