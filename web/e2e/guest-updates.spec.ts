@@ -159,3 +159,105 @@ test("the widget counts the updates of guests", async ({ page }) => {
   await page.getByRole("link", { name: "Dashboard" }).first().click();
   await expect(widget(page, "Updates").getByRole("link", { name: "1 guest to update" })).toBeVisible();
 });
+
+const SNAPSHOT = "UPID:node-a:0000000A:00000001:6B49D200:vzsnapshot:102:user@pve!panel:";
+
+/** Asks for the packages from the page. */
+async function ask(page: Page, snapshot: boolean): Promise<void> {
+  await updates(page).getByRole("region", { name: "Packages" }).getByRole("button", { name: "Install…" }).click();
+  const dialog = page.getByRole("dialog");
+  const choice = dialog.getByLabel("Make a snapshot first");
+  await expect(choice).toBeEnabled();
+  await choice.setChecked(snapshot);
+  await dialog.getByRole("button", { name: "Install", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+/** The agent takes the update and gives back its number. */
+async function take(page: Page, key: string): Promise<string> {
+  let told = "";
+  await expect(async () => {
+    told = await send(page, "ask", "", key);
+    expect(told).toMatch(/^update \d+ apt\n$/);
+  }).toPass();
+  return told.split(" ")[1]!;
+}
+
+test("updates are installed after a snapshot, and the output is shown", async ({ page }) => {
+  await command(`accept 0 /lxc/102/snapshot ${SNAPSHOT}`);
+  await command(`answer 0 /tasks/${SNAPSHOT}/status {"status":"stopped","exitstatus":"OK"}`);
+  await openGuest(page);
+  const key = await install(page, `${REPORT}\nservice\tdns`);
+  const part = updates(page);
+  await part.getByRole("region", { name: "Packages" }).getByRole("button", { name: "Install…" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("3 packages");
+  await expect(dialog).toContainText("1 stays");
+  await expect(dialog).toContainText("It provides DNS to the network");
+  await expect(dialog.getByLabel("Make a snapshot first")).toBeChecked();
+  await page.screenshot({ path: `${process.env.SHOTS ?? "test-results"}/install-dialog.png` });
+  await dialog.getByRole("button", { name: "Install", exact: true }).click();
+  const state = part.getByRole("status").first();
+  await expect(state).toContainText("Waiting for the agent");
+  await expect(part.getByRole("button", { name: "Install…" })).toHaveCount(0);
+  const number = await take(page, key);
+  await expect(state).toContainText("Installing the updates of Packages");
+  await send(page, `progress/${number}`, `Setting up ${HTML}\n`, key);
+  await expect(part.locator("pre")).toContainText(HTML);
+  await page.screenshot({ path: `${process.env.SHOTS ?? "test-results"}/installing.png`, fullPage: true });
+  // The page can be closed meanwhile.
+  await page.reload();
+  await expect(part.locator("pre")).toContainText(HTML);
+  await send(page, `result/${number}`, "outcome\tgood\nkept\t/etc/my.conf.dpkg-dist\n\nall done\n", key);
+  await expect(part).toContainText("/etc/my.conf.dpkg-dist");
+  await expect(part).toContainText("present ones stay");
+  await part.getByText("What the update wrote").click();
+  await expect(part.locator("pre")).toContainText("all done");
+  await expect(part.getByRole("button", { name: /^Roll back/ })).toHaveCount(0);
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+});
+
+test("a bad update offers the snapshot", async ({ page }) => {
+  await command(`accept 0 /lxc/102/snapshot ${SNAPSHOT}`);
+  await command(`answer 0 /tasks/${SNAPSHOT}/status {"status":"stopped","exitstatus":"OK"}`);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openGuest(page);
+  const key = await install(page);
+  await ask(page, true);
+  const number = await take(page, key);
+  await send(page, `result/${number}`, "outcome\tbad\nreason\tnot_verified\nmessage\tNot installed: bash\n\nE: half\n", key);
+  const part = updates(page);
+  await expect(part.getByRole("alert")).toContainText("Not installed: bash");
+  await page.screenshot({ path: `${process.env.SHOTS ?? "test-results"}/install-bad.png`, fullPage: true });
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  await part.getByRole("button", { name: "Roll back to the snapshot…" }).click();
+  await expect(page.getByRole("dialog")).toContainText(/Roll back to rookery-\d{8}-\d{6}/);
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await part.getByRole("button", { name: "Dismiss" }).click();
+  await expect(part.getByRole("alert")).toHaveCount(0);
+});
+
+test("without snapshots the dialog says why, and an update can still start", async ({ page }) => {
+  await command('answer 0 /lxc/102/feature {"hasFeature":0}');
+  await openGuest(page);
+  const key = await install(page);
+  await updates(page).getByRole("region", { name: "Packages" }).getByRole("button", { name: "Install…" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("does not support snapshots");
+  await expect(dialog.getByLabel("Make a snapshot first")).toBeDisabled();
+  await dialog.getByRole("button", { name: "Install", exact: true }).click();
+  const number = await take(page, key);
+  await send(page, `result/${number}`, "outcome\tinterrupted\n\n", key);
+  await expect(updates(page)).toContainText("stopped in the middle");
+  await expect(updates(page).getByRole("button", { name: /^Roll back/ })).toHaveCount(0);
+});
+
+test("an agent without the switch says how to allow updates", async ({ page }) => {
+  await openGuest(page);
+  await install(page, REPORT.replace("updates\tyes", "updates\tno"));
+  const part = updates(page);
+  await expect(part.getByRole("button", { name: "Install…" })).toHaveCount(0);
+  await expect(part).toContainText("does not let Rookery install");
+  await part.getByRole("button", { name: "Allow updates…" }).click();
+  await expect(page.getByRole("dialog").getByLabel("Let Rookery install updates")).toBeChecked();
+});

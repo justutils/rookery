@@ -74,6 +74,8 @@ pub struct Update {
     given_at: Option<i64>,
     /// The last word of the agent.
     heard_at: Option<i64>,
+    /// How many times the agent wrote, so the pages know when to read again.
+    parts: u32,
     /// New configuration files next to the present ones, which were kept.
     pub kept: Vec<String>,
 }
@@ -527,6 +529,7 @@ impl Jobs {
                 return false;
             };
             update.heard_at = Some(now);
+            update.parts += 1;
             true
         };
         if self.get(id).is_ok() {
@@ -914,6 +917,7 @@ pub async fn install_updates(
         asked_at: Some(now),
         given_at: None,
         heard_at: None,
+        parts: 0,
         kept: Vec::new(),
     });
     let request = name.map(|name| Request::CreateSnapshot {

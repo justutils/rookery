@@ -155,18 +155,28 @@ export interface Job {
   kind: "vm" | "container";
   guest_name: string;
   action: GuestAction | "snapshot_create" | "snapshot_rollback" | "snapshot_delete"
-    | "create" | "clone" | "delete" | "disk_add" | "disk_grow";
-  /** The name of a snapshot or of a disk. Empty for the rest. */
+    | "create" | "clone" | "delete" | "disk_add" | "disk_grow" | "update";
+  /** The name of a snapshot, of a disk or of what is updated. Empty for the rest. */
   detail: string;
-  step: "waiting_for_node" | "sending" | "running" | "done";
+  step: "waiting_for_node" | "waiting_for_agent" | "sending" | "running" | "done";
   upid: string | null;
   started: number;
   ended: number | null;
   outcome: "ok" | "warning" | "failed" | "unknown" | null;
   /** Why it ended, when Proxmox did not say it. */
   reason: "node_timeout" | "interrupted" | "no_answer" | "task_forgotten" | "guest_gone" | "node_off" | "node_lost"
-    | "settings_left" | "disk_left" | "start_left" | null;
+    | "settings_left" | "disk_left" | "start_left" | "snapshot_failed" | "agent_silent" | "agent_lost" | "update_interrupted"
+    | "not_verified" | "service_missing" | "not_allowed" | "files_kept" | null;
   message: string;
+  update: {
+    source: string;
+    snapshot: string | null;
+    /** When the agent took it. */
+    given_at: number | null;
+    /** How many times the agent wrote. */
+    parts: number;
+    kept: string[];
+  } | null;
 }
 
 export interface GuestSettings {

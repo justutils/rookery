@@ -2,12 +2,15 @@ import { installAgent, removeAgent } from "./agent-dialog.ts";
 import { call, messageOf } from "./api.ts";
 import { versionText } from "./changes.ts";
 import { h } from "./dom.ts";
+import { endText, lastJob, stepText } from "./guest-actions.ts";
 import { counted, moment, t } from "./i18n.ts";
 import { menuButton } from "./menu.ts";
 import type { Row } from "./guest-state.ts";
 import { drawer, type Section } from "./section.ts";
+import { rollbackDialog } from "./snapshots.ts";
 import type { Store } from "./store.ts";
-import type { GuestItem, GuestReport, GuestUpdates } from "./types.ts";
+import type { GuestItem, GuestReport, GuestUpdates, Job } from "./types.ts";
+import { confirmInstall, parts } from "./update-guest-dialog.ts";
 import { checkIsOld } from "./updates.ts";
 import { isOn } from "./widgets/scope.ts";
 
@@ -48,6 +51,10 @@ export function guestUpdatesSection(store: Store, path: string): Section {
   /** What the last reading was for. */
   let read: string | null = null;
   let present: Row | null = null;
+  const output = h("pre", { class: "log-text", tabindex: 0 });
+  /** What the output was read for. */
+  let heard = "";
+  let whole = false;
   const again = () => {
     if (present) show(present);
   };
@@ -73,6 +80,56 @@ export function guestUpdatesSection(store: Store, path: string): Section {
     again();
   };
 
+  const listen = async (job: Job) => {
+    const reason = `${job.id} ${job.update!.parts} ${job.step}`;
+    if (reason === heard) return;
+    if (!heard.startsWith(`${job.id} `)) output.textContent = "";
+    heard = reason;
+    try {
+      const { text } = await call<{ text: string }>("GET", `/jobs/${job.id}/output`);
+      if (heard !== reason) return;
+      const atEnd = output.scrollTop + output.clientHeight >= output.scrollHeight - 4;
+      output.textContent = text;
+      // Whoever reads above is left there.
+      if (atEnd) output.scrollTop = output.scrollHeight;
+    } catch {
+      // The next part asks again.
+      if (heard === reason) heard = "";
+    }
+  };
+
+  /** The update that runs, or how the last one went. */
+  const updatePart = (row: Row, job: Job): HTMLElement => {
+    if (job.step !== "done") {
+      return h(
+        "div",
+        { class: "source" },
+        h("p", { class: "state busy", role: "status" }, stepText(job, row.node.node.name)),
+        h("p", { class: "hint" }, t("agent.can_close")),
+        job.update!.given_at !== null && h("div", { class: "output" }),
+      );
+    }
+    const { snapshot, kept, given_at } = job.update!;
+    const failed = job.outcome === "failed";
+    const back = snapshot !== null && given_at !== null && job.outcome !== "warning" && job.outcome !== "ok" && job.reason !== "not_allowed";
+    const wrote = h("details", { open: whole, ontoggle: () => {
+      whole = wrote.open;
+    } }, h("summary", {}, t("agent.output")), h("div", { class: "output" }));
+    return h(
+      "div",
+      { class: `outcome source ${failed ? "alert" : "notice"}`, role: failed ? "alert" : "status" },
+      h("p", {}, endText(job)),
+      kept.length > 0 && h("div", {}, h("p", {}, t("agent.kept")), h("ul", { class: "mono" }, ...kept.map((file) => h("li", {}, file)))),
+      given_at !== null && wrote,
+      h(
+        "div",
+        { class: "actions" },
+        back && h("button", { type: "button", "data-focus": "agent-back", onclick: () => rollbackDialog(present!, { name: snapshot, time: job.started }, path) }, t("agent.roll_back")),
+        h("button", { type: "button", "data-focus": "agent-dismiss", onclick: () => void tell(call("DELETE", `/jobs/${job.id}`)) }, t("job.dismiss")),
+      ),
+    );
+  };
+
   const show = (row: Row) => {
     present = row;
     const { node, guest } = row;
@@ -80,7 +137,7 @@ export function guestUpdatesSection(store: Store, path: string): Section {
     const now = agentOf(store, node.node.id, vmid);
     const live = isOn(node) && running;
     const title = h("h2", {}, t("nav.updates"));
-    const install = () => void tell(installAgent(store, node.node.id, vmid, name, now?.updates_allowed ?? false));
+    const install = (allowed: boolean) => void tell(installAgent(store, node.node.id, vmid, name, allowed));
     if (!now) {
       report = null;
       read = null;
@@ -90,21 +147,28 @@ export function guestUpdatesSection(store: Store, path: string): Section {
         guest.can_have_agent && !live && h("p", { class: "hint" }, t("agent.guest_off")),
         failure !== null && h("p", { class: "alert", role: "alert" }, failure),
         guest.can_have_agent && h("div", { class: "actions" },
-          h("button", { type: "button", class: "primary", "data-focus": "agent-install", disabled: !live, onclick: install }, t("agent.install"))),
+          h("button", { type: "button", class: "primary", "data-focus": "agent-install", disabled: !live, onclick: () => install(false) }, t("agent.install"))),
       );
       return;
     }
     // Two checks can end in the same second.
     const reason = JSON.stringify([now.checked_at, now.sources]);
     if (now.checked_at !== null && reason !== read) void load(reason);
+    const last = lastJob(store, node.node.id, vmid);
+    const busy = last !== undefined && last.step !== "done";
+    const job = last?.action === "update" ? last : undefined;
+    if (job && job.update!.given_at !== null) void listen(job);
+    const sources = now.checked_at === null ? [] : report?.sources ?? [];
+    const ready = (source: GuestReport["sources"][number]) => source.can_update && parts(source).ready > 0;
+    const open = live && !busy && now.updates_allowed;
     const check = h("button", { type: "button", "data-focus": "agent-check", "aria-disabled": now.checking ? "true" : null, onclick: () => {
       if (!now.checking) void tell(call("POST", `${path}/updates/check`));
     } }, t("updates.check"));
     draw(
       h("div", { class: "section-head" }, title, h("div", { class: "buttons" },
-        live && check,
+        live && !busy && check,
         menuButton(t("agent.actions"), "agent-more", () => [
-          { label: t("agent.install_again"), icon: "updates", run: install, refused: live ? null : t("agent.guest_off") },
+          { label: t("agent.install_again"), icon: "updates", run: () => install(now.updates_allowed), refused: live ? null : t("agent.guest_off") },
           { label: t("agent.remove"), icon: "remove", tone: "danger", run: () => removeAgent(path, name) },
         ]))),
       h("p", {}, guestCountText(now)),
@@ -112,19 +176,34 @@ export function guestUpdatesSection(store: Store, path: string): Section {
       now.checking && h("p", { class: "attention", role: "status" }, t("updates.checking")),
       ...agentNotes(now, live),
       failure !== null && h("p", { class: "alert", role: "alert" }, failure),
-      ...(now.checked_at === null ? [] : (report?.sources ?? []).map(sourcePart)),
+      job !== undefined && updatePart(row, job),
+      live && !now.updates_allowed && sources.some(ready) && h(
+        "div",
+        {},
+        h("p", { class: "hint" }, t("agent.disallowed")),
+        h("div", { class: "actions" }, h("button", { type: "button", "data-focus": "agent-allow", onclick: () => install(true) }, t("agent.allow_open"))),
+      ),
+      ...sources.map((source) => sourcePart(source, open && ready(source) ? () => confirmInstall(present!, source, path) : null)),
     );
+    // It is not drawn with the rest, so whoever reads it is not moved.
+    const place = element.querySelector(".output");
+    if (place && output.parentElement !== place) {
+      const top = output.scrollTop;
+      place.append(output);
+      output.scrollTop = top;
+    }
   };
   return { element, show };
 }
 
-function sourcePart({ title, can_update, items, more, error }: GuestReport["sources"][number]): HTMLElement {
+function sourcePart({ name, title, can_update, items, more, error }: GuestReport["sources"][number], install: (() => void) | null): HTMLElement {
   // What is for security comes first. The rest stays in its order.
   const sorted = [...items].sort((a, b) => Number(b.security) - Number(a.security));
   return h(
     "section",
     { class: "source", "aria-label": title },
-    h("h3", {}, title),
+    h("div", { class: "section-head" }, h("h3", {}, title),
+      install !== null && h("button", { type: "button", class: "primary", "data-focus": `agent-update_${name}`, onclick: install }, t("agent.install_updates"))),
     error !== null && h("p", { class: "alert", role: "alert" }, t("agent.source_failed", { message: error })),
     !can_update && h("p", { class: "hint" }, t("agent.read_only")),
     error === null && items.length === 0 && h("p", { class: "hint" }, t("updates.none")),

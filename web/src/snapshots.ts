@@ -134,7 +134,7 @@ function createDialog({ guest }: Row, path: string): void {
   });
 }
 
-function rollbackDialog({ node, guest }: Row, { name, time }: Snapshot, path: string): void {
+export function rollbackDialog({ node, guest }: Row, { name, time }: Pick<Snapshot, "name" | "time">, path: string): void {
   openDialog(t("snapshot.rollback_title", { name }), (close) => {
     const { form } = taskForm(
       [
