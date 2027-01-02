@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use super::{Admin, ApiError, Body};
 use crate::AppState;
 use crate::nodes::{
-    LAST_PREFIX, Node, SaveError, format_mac, is_node_name, parse_endpoint, parse_fingerprint,
-    parse_mac, parse_token,
+    LAST_PREFIX, Node, SaveError, format_mac, is_group, is_node_name, parse_endpoint,
+    parse_fingerprint, parse_mac, parse_token,
 };
 use crate::poller::NodeView;
 use crate::power::PowerError;
@@ -68,6 +68,8 @@ pub struct NodeInput {
     /// Without these two, a new node gets the usual ones and a saved node keeps its own.
     api_prefix: Option<u16>,
     api_name: Option<String>,
+    /// An empty one takes the node out of its group. Without it, a saved node stays in its own.
+    group: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -100,6 +102,7 @@ pub async fn create(
         hosts_panel: input.hosts_panel,
         api_prefix: fields.api_prefix.unwrap_or(0),
         api_name: fields.api_name.flatten(),
+        group: fields.group.flatten(),
     };
     let node = state.nodes.insert(node, token.secret).await?;
     state.poller.reload(node.id).await?;
@@ -165,6 +168,7 @@ pub async fn update(
         hosts_panel: input.hosts_panel,
         api_prefix: fields.api_prefix.unwrap_or(old.api_prefix),
         api_name: fields.api_name.unwrap_or(old.api_name),
+        group: fields.group.unwrap_or(old.group),
     };
     let node = state
         .nodes
@@ -216,6 +220,7 @@ struct Fields {
     api_prefix: Option<u16>,
     /// The outer one says whether it was sent. An empty name removes it.
     api_name: Option<Option<String>>,
+    group: Option<Option<String>>,
 }
 
 impl NodeInput {
@@ -270,11 +275,19 @@ impl NodeInput {
             ));
         }
         let api_name = api_name.map(|name| (!name.is_empty()).then(|| name.to_owned()));
+        let group = self.group.as_deref().map(str::trim);
+        if group.is_some_and(|group| !group.is_empty() && !is_group(group)) {
+            return Err(refused(
+                "invalid_group",
+                "Use a name of up to 60 characters, with no slash",
+            ));
+        }
         Ok(Fields {
             name: name.to_owned(),
             mac: mac.map(format_mac),
             api_prefix: self.api_prefix,
             api_name,
+            group: group.map(|group| (!group.is_empty()).then(|| group.to_owned())),
         })
     }
 }

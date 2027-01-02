@@ -543,6 +543,8 @@ dialog:has(.history) { width: min(47rem, calc(100vw - 1.5rem)); }
 @media (max-width: 699px) { .packages li { grid-template-columns: minmax(0, 1fr); } .packages li > :last-child { text-align: left; } }
 
 /* Nodes. */
+.card-groups { display: grid; gap: 1.6rem; }
+.card-group > h2 { margin-bottom: 0.7rem; overflow-wrap: anywhere; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 25rem), 1fr)); gap: 1rem; }
 .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.65rem; }
 .head h2 { overflow-wrap: anywhere; }

@@ -176,13 +176,7 @@ async fn resources_are_grouped() {
         assert_eq!(resources(&reply, at).len(), 1);
         assert_eq!(resources(&reply, at)[0].0, "pve-lxc");
     }
-    for wrong in [
-        "search=x",
-        "view=x",
-        "folder=x",
-        "resource-type=x",
-        "max-age=x",
-    ] {
+    for wrong in ["search=x", "view=x", "resource-type=x", "max-age=x"] {
         let reply = pdm.get(&format!("/resources/list?{wrong}")).await;
         assert_eq!(reply.status, 400, "{wrong}");
     }
@@ -192,6 +186,73 @@ async fn resources_are_grouped() {
     assert_eq!(names(&reply, "type"), ["qemu", "lxc"]);
     let reply = pdm.get("/pve/remotes/node-a/resources").await;
     assert_eq!(names(&reply, "type"), ["qemu", "lxc", "node", "storage"]);
+}
+
+#[tokio::test]
+async fn folders_are_the_groups() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let (a, b, c) = tokio::join!(
+        FakePve::start(),
+        FakePve::named("node-b"),
+        FakePve::named("node-c")
+    );
+    let mut ids = Vec::new();
+    for (fake, name, group) in [
+        (&a, "node-a", "home"),
+        (&b, "node-b", "attic"),
+        (&c, "node-c", ""),
+    ] {
+        complete(fake, name);
+        ids.push(add(&server, &admin, fake, json!({ "group": group })).await);
+    }
+    let client = Client::full(&server, &admin).await;
+    let pdm = client.pdm();
+    let reply = pdm.get("/config/folders").await;
+    check("GET /config/folders", reply.data());
+    assert_eq!(names(&reply, "folder"), ["attic", "home"]);
+    let reply = pdm.get("/remotes/remote").await;
+    check("GET /remotes/remote", reply.data());
+    assert_eq!(reply.data()[0]["folder"], "home");
+    assert_eq!(reply.data()[2].get("folder"), None);
+    for (path, field) in [("/remotes/remote", "id"), ("/resources/list", "remote")] {
+        let reply = pdm.get(&format!("{path}?folder=attic")).await;
+        assert_eq!(names(&reply, field), ["node-b"]);
+    }
+
+    let grants = json!([{ "node_id": ids[0], "vmid": 102, "privileges": ["VM.Audit"] }]);
+    let guest = Client::with(&server, &admin, "guest", grants).await.pdm();
+    assert_eq!(
+        names(&guest.get("/config/folders").await, "folder"),
+        ["home"]
+    );
+    for path in ["/remotes/remote", "/resources/list"] {
+        for folder in ["attic", "nothing"] {
+            let reply = guest.get(&format!("{path}?folder={folder}")).await;
+            let text = format!("no such folder '{folder}'");
+            assert_eq!(reply.plain(), (404, text.as_str()), "{path}");
+        }
+    }
+    for method in [Method::POST, Method::PUT, Method::DELETE] {
+        let reply = pdm
+            .json(method, "/config/folders", json!({ "folder": "new" }))
+            .await;
+        assert_eq!(reply.status, 501);
+    }
+
+    // PDM does not take every name that a group can have.
+    let mut input = support::node_input(&c);
+    input["group"] = json!("Living room");
+    let path = format!("/api/nodes/{}", ids[2]);
+    assert_eq!(admin.send(Method::PUT, &path, input).await.0, 200);
+    assert_eq!(
+        names(&pdm.get("/config/folders").await, "folder"),
+        ["attic", "home"]
+    );
+    assert_eq!(
+        pdm.get("/remotes/remote").await.data()[2].get("folder"),
+        None
+    );
 }
 
 #[tokio::test]

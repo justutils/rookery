@@ -1,6 +1,6 @@
 //! From the results of the core to the answers of PDM.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use serde_json::{Map as Object, Value, json};
@@ -8,9 +8,9 @@ use serde_json::{Map as Object, Value, json};
 use super::super::answer::Answer;
 use super::super::core::{Ask, Fault};
 use super::super::{Privilege, Target};
-use super::Found;
 use super::routes::Shape;
 use super::types;
+use super::{Found, folder_of};
 use crate::nodes::Node;
 
 /// How often PDM looks at a task that it waits for.
@@ -93,8 +93,19 @@ impl Found {
             Shape::Permissions => Answer::data(self.permissions(ask)),
             Shape::Remotes => {
                 let seen = |node: &&Node| ask.may(Privilege::SysAudit, Target::Node(node.id));
-                let nodes = self.nodes.iter().filter(seen);
+                let Some(nodes) = self.in_folder(ask, ours) else {
+                    return Ok(no_folder(ours));
+                };
+                let nodes = nodes.into_iter().filter(seen);
                 Answer::data(nodes.map(remote).collect())
+            }
+            Shape::Folders => {
+                let nodes = self.nodes.iter().filter(|node| ask.reaches(Some(node)));
+                let folders: BTreeSet<_> = nodes.filter_map(folder_of).collect();
+                let folders = folders.into_iter();
+                let folders =
+                    folders.map(|folder| json!({ "folder": folder, "ancestor-only": false }));
+                Answer::data(folders.collect())
             }
             Shape::Remote => Answer::data(remote(self.node.as_ref().ok_or(Fault::NoNode)?)),
             Shape::RemoteNames => {
@@ -178,6 +189,16 @@ impl Found {
         Ok(Answer::data(json!(list)))
     }
 
+    /// The nodes of the asked folder. Nobody learns of one that the token does not reach.
+    fn in_folder(&self, ask: &Ask<'_>, ours: &HashMap<String, String>) -> Option<Vec<&Node>> {
+        let Some(wanted) = ours.get("folder") else {
+            return Some(self.nodes.iter().collect());
+        };
+        let of_it = |node: &&Node| folder_of(node) == Some(wanted) && ask.reaches(Some(node));
+        let nodes: Vec<_> = self.nodes.iter().filter(of_it).collect();
+        (!nodes.is_empty()).then_some(nodes)
+    }
+
     async fn all_resources(
         &self,
         ask: &Ask<'_>,
@@ -188,7 +209,10 @@ impl Found {
         if wanted.is_some_and(|wanted| !known.contains(&wanted)) {
             return Err(not_in_list("resource-type"));
         }
-        let nodes = self.nodes.iter().filter(|node| ask.reaches(Some(node)));
+        let Some(nodes) = self.in_folder(ask, ours) else {
+            return Ok(no_folder(ours));
+        };
+        let nodes = nodes.into_iter().filter(|node| ask.reaches(Some(node)));
         let mut remotes = Vec::new();
         for (node, entries) in ask.each(nodes).await {
             let name = node.name_in_api();
@@ -270,6 +294,11 @@ fn not_in_list(name: &str) -> Fault {
 }
 
 /// A node as a remote. PDM never shows the secret, and leaves its place empty.
+fn no_folder(ours: &HashMap<String, String>) -> Answer {
+    let name = ours.get("folder").map_or("", String::as_str);
+    Answer::plain(404, &format!("no such folder '{name}'"))
+}
+
 fn remote(node: &Node) -> Value {
     let host = if node.host.contains(':') && !node.host.starts_with('[') {
         format!("[{}]", node.host)
@@ -280,10 +309,14 @@ fn remote(node: &Node) -> Value {
         "hostname={host}:{},fingerprint={}",
         node.port, node.fingerprint
     );
-    json!({
+    let mut remote = json!({
         "id": node.name_in_api(), "type": "pve", "nodes": [address], "authid": node.token_id,
         "token": "",
-    })
+    });
+    if let Some(folder) = folder_of(node) {
+        remote["folder"] = json!(folder);
+    }
+    remote
 }
 
 fn history(points: &Value) -> Value {

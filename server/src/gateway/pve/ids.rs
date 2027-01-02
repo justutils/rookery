@@ -196,6 +196,7 @@ mod tests {
             hosts_panel: false,
             api_prefix: prefix,
             api_name: None,
+            group: None,
         }
     }
 

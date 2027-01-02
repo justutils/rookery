@@ -1,6 +1,7 @@
 import { checkbox, choice, field, h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
 import { t } from "./i18n.ts";
+import { isIn, scopeChoice, scopeOf } from "./node-scope.ts";
 import { type Kind, type Level, LEVELS, type NodeView, PARTS, type Range, type Style, type Widget } from "./types.ts";
 
 const KINDS: Kind[] = ["server", "guests", "links", "updates", "tasks", "log"];
@@ -18,7 +19,7 @@ export function newWidget(kind: Kind, place: Partial<Widget> = {}): Widget {
   const [w, h] = SIZES[kind];
   return {
     id: crypto.randomUUID(),
-    kind, title: "", node: null, range: "hour", level: "warning", style: "auto", hidden: [], x: 0, y: 0, w, h,
+    kind, title: "", node: null, group: null, range: "hour", level: "warning", style: "auto", hidden: [], x: 0, y: 0, w, h,
     ...place,
   };
 }
@@ -28,10 +29,9 @@ export function widgetForm(old: Widget | null, nodes: NodeView[], done: (widget:
   const start = old ?? newWidget("server", { node: nodes[0]?.node.id ?? null });
   openDialog(t(old ? "widget.edit_title" : "widget.add_title"), (close) => {
     const kind = choice(KINDS.map((kind) => [kind, t(`kind.${kind}`)]), start.kind);
-    const servers: [string, string][] = nodes.map(({ node }) => [String(node.id), node.name]);
-    // A widget of a removed server starts from all of them.
-    const known = nodes.some(({ node }) => node.id === start.node);
-    const scope = choice([["", t("widget.all")], ...servers], known ? String(start.node) : "");
+    // A widget of what is gone starts from all of them.
+    const known = nodes.some(({ node }) => isIn(node, start));
+    const scope = scopeChoice(nodes, known ? start : { node: null, group: null }, t("widget.all"));
     const style = choice(DRAWINGS.map((style) => [style, t(`style.${style}`)]), start.style === "rings" ? "rings" : "auto");
     const switches = PARTS.map((part) => {
       const input = h("input", { type: "checkbox", role: "switch", checked: !start.hidden.includes(part) });
@@ -44,7 +44,7 @@ export function widgetForm(old: Widget | null, nodes: NodeView[], done: (widget:
       const widget: Widget = {
         ...start,
         kind: kind.value as Kind,
-        node: scope.value === "" ? null : Number(scope.value),
+        ...scopeOf(scope.value),
         range: range.value as Range,
         level: level.value as Level,
         style: style.value as Style,

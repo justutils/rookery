@@ -1,4 +1,5 @@
 import { moment, t } from "../i18n.ts";
+import { isIn } from "../node-scope.ts";
 import { describe } from "../status.ts";
 import type { Store } from "../store.ts";
 import type { NodeView, Widget } from "../types.ts";
@@ -15,7 +16,7 @@ export interface WidgetView {
 /** The servers that a widget covers. */
 export function nodesOf(widget: Widget, store: Store): NodeView[] {
   const nodes = store.nodes ?? [];
-  return widget.node === null ? nodes : nodes.filter(({ node }) => node.id === widget.node);
+  return nodes.filter(({ node }) => isIn(node, widget));
 }
 
 export function isOn(view: NodeView): boolean {

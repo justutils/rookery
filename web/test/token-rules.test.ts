@@ -5,7 +5,7 @@ import { apiId, grouped, lacking, leftOut, notInPdm, placeOf, readPlace } from "
 import type { NodeView, PveNode } from "../src/types.ts";
 
 const node = (id: number, more: Partial<PveNode> = {}) =>
-  ({ id, name: `Node ${id}`, pve_node: `node-${id}`, api_prefix: id, api_name: null, ...more }) as PveNode;
+  ({ id, name: `Node ${id}`, pve_node: `node-${id}`, api_prefix: id, api_name: null, group: null, ...more }) as PveNode;
 
 test("a guest has the prefix of its node", () => {
   assert.equal(apiId(node(2), 102), 2_000_102);

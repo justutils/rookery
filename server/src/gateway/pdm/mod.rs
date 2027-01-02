@@ -31,7 +31,7 @@ const LISTS: &[(&str, &str)] = &[
     ("tags", ";"),
 ];
 /// What a parameter is for PDM alone.
-const OURS: &[&str] = &["kind", "max-age", "resource-type", "wait"];
+const OURS: &[&str] = &["folder", "kind", "max-age", "resource-type", "wait"];
 
 /// A served call, with what its address names.
 pub struct Found {
@@ -57,6 +57,15 @@ pub fn is_remote_name(name: &str) -> bool {
     (2..=32).contains(&name.len())
         && name.starts_with(plain)
         && name.chars().all(|c| plain(c) || c == '.' || c == '-')
+}
+
+/// A group with another name is a folder that PDM cannot have, so its nodes have none.
+fn folder_of(node: &Node) -> Option<&str> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let good = |name: &&str| {
+        name.starts_with(plain) && name.chars().all(|c| plain(c) || c == '.' || c == '-')
+    };
+    node.group.as_deref().filter(good)
 }
 
 impl Found {

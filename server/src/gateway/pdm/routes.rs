@@ -22,6 +22,8 @@ pub(super) enum Shape {
     Remotes,
     Remote,
     RemoteNames,
+    /// The groups of the nodes.
+    Folders,
     /// The resources of every remote.
     AllResources,
     Resources,
@@ -80,7 +82,8 @@ pub const ROUTES: &[Route] = &[
         &[],
         Shape::Permissions,
     ),
-    get("/remotes/remote", "/nodes", &[], Shape::Remotes),
+    get("/remotes/remote", "/nodes", &["folder"], Shape::Remotes),
+    get("/config/folders", "/nodes", &[], Shape::Folders),
     // Who may see the status of a node may see its address.
     get(
         "/remotes/remote/{id}/config",
@@ -92,7 +95,7 @@ pub const ROUTES: &[Route] = &[
     get(
         "/resources/list",
         "/cluster/resources",
-        &["max-age", "resource-type"],
+        &["folder", "max-age", "resource-type"],
         Shape::AllResources,
     ),
     get("/pve/remotes", "/nodes", &[], Shape::RemoteNames),

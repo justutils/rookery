@@ -6,6 +6,7 @@ import { addressNote, type Filter, filterOf, grouped, matches, type Row, sorted,
 import { ICONS } from "./icons.ts";
 import { counted, type Key, t } from "./i18n.ts";
 import { linkList } from "./links-card.ts";
+import { scopeChoice, scopeOf } from "./node-scope.ts";
 import { privilegeHint } from "./privilege.ts";
 import type { Page } from "./shell.ts";
 import { describe } from "./status.ts";
@@ -110,12 +111,12 @@ export function guestsPage(store: Store, query: string): Page {
     const tags = [...new Set(rows.flatMap(({ guest }) => guest.status.tags))].sort();
     // A filter for something that is gone must still be seen, to be taken away.
     if (filter.tag !== null && !tags.includes(filter.tag)) tags.push(filter.tag);
-    const nodes = (store.nodes ?? []).map(({ node }): [string, string] => [String(node.id), node.name]);
+    const nodes = (store.nodes ?? []).map(({ node }) => [node.id, node.name, node.group]);
     const now = JSON.stringify([nodes, tags, { ...filter, text: "", on: null }]);
     if (now === drawn) return;
     drawn = now;
     const all: [string, string] = ["", t("guests.all")];
-    const select = (name: "node" | "kind" | "state" | "tag", label: string, options: [string, string][]) => {
+    const select = (name: "kind" | "state" | "tag", label: string, options: [string, string][]) => {
       const control = choice([all, ...options], String(filter[name] ?? ""));
       control.dataset.focus = `filter-${name}`;
       control.addEventListener("change", () => {
@@ -123,9 +124,12 @@ export function guestsPage(store: Store, query: string): Page {
       });
       return field(label, control);
     };
+    const scope = scopeChoice(store.nodes ?? [], filter, t("guests.all"));
+    scope.dataset.focus = "filter-node";
+    scope.addEventListener("change", () => change({ ...filter, ...scopeOf(scope.value) }));
     const focused = document.activeElement?.getAttribute("data-focus");
     panel.replaceChildren(
-      select("node", t("widget.scope"), nodes),
+      field(t("widget.scope"), scope),
       select("kind", t("guests.kind"), [["vm", t("power.vm")], ["container", t("power.container")]]),
       select("state", t("guests.state"), STATES.map((state) => [state, t(stateName(state))])),
       ...(tags.length > 0 ? [select("tag", t("guests.tag"), tags.map((tag) => [tag, tag]))] : []),
@@ -242,7 +246,7 @@ export function guestsPage(store: Store, query: string): Page {
   };
   const copy = copier(said);
   search.value = filter.text;
-  openPanel([filter.node, filter.kind, filter.state, filter.tag].some((one) => one !== null));
+  openPanel([filter.node, filter.group, filter.kind, filter.state, filter.tag].some((one) => one !== null));
   show();
   return { element, close: store.onChange(show) };
 }

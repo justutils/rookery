@@ -205,8 +205,9 @@ The answer is `pve:node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/pve:node-a!U
 - When a node does not send a field that PDM always gives, the answer is an error that names the field.
 - `/access/permissions` names a privilege of PDM only if the token has all those of Proxmox VE that it stands for.
 - The summary of the updates is what Rookery last read, so it asks nothing to the nodes. It has no `repository-status`, and a node that lists its updates only to root is an `error` until somebody checks it from the page of the updates.
+- The folders are the groups of the nodes. PDM has a narrower rule for their names: letters, digits, `.`, `-` and `_`, with no space. A node in a group with another name has no folder in this format. The folders change only from the pages of Rookery.
 - No call checks for updates or installs them. The node lets only root do it, and Rookery asks for that password on its pages.
-- Of the parameters, these are not served: `search`, `view` and `folder` of `/resources/list`, `view`, `folder` and `include-kernel` of `/remotes/updates/summary`, `path` and `auth-id` of `/access/permissions`.
+- Of the parameters, these are not served: `search` and `view` of `/resources/list`, `view`, `folder` and `include-kernel` of `/remotes/updates/summary`, `path` and `auth-id` of `/access/permissions`.
 
 ## Calls in the format of PDM
 
@@ -219,6 +220,7 @@ The answer is `pve:node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/pve:node-a!U
 | `GET /ping` | None |
 | `GET /version` | None. It is the version of PDM that Rookery follows |
 | `GET /access/permissions` | None |
+| `GET /config/folders` | None. The list holds the groups with a node that the token reaches |
 | `GET /remotes/remote` | None. The list holds the nodes with `Sys.Audit` |
 | `GET /remotes/remote/{id}/config` | `Sys.Audit` |
 | `GET /remotes/remote/{id}/version` | `Sys.Audit`. It is the version of the node |

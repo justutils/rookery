@@ -16,6 +16,7 @@ export interface PveNode {
   api_prefix: number;
   /** Null when it is the one of Proxmox. */
   api_name: string | null;
+  group: string | null;
 }
 
 export interface ApiPrivilege {
@@ -472,6 +473,8 @@ export interface Widget {
   title: string;
   /** Null for all the servers. */
   node: number | null;
+  /** Only the servers of this group. Never together with `node`. */
+  group: string | null;
   range: Range;
   level: Level;
   style: Style;

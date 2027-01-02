@@ -29,10 +29,20 @@ test("text finds name, ID, MAC and address", () => {
 });
 
 test("filters add up", () => {
-  assert.ok(matches(row(), { node: 1, kind: "container", state: "running", on: true, tag: "web", text: "prox" }));
+  assert.ok(matches(row(), { node: 1, group: null, kind: "container", state: "running", on: true, tag: "web", text: "prox" }));
   for (const wrong of [{ node: 2 }, { kind: "vm" }, { state: "alarm" }, { tag: "db" }] as const) {
     assert.ok(!matches(row(), { ...ALL, ...wrong }), JSON.stringify(wrong));
   }
+});
+
+test("a group has its nodes", () => {
+  const own = row();
+  own.node.node.group = "home";
+  assert.ok(matches(own, { ...ALL, group: "home" }));
+  assert.ok(!matches(own, { ...ALL, group: "attic" }));
+  assert.deepEqual(filterOf("group=g%26h"), { ...ALL, group: "g&h" });
+  // Never both.
+  assert.deepEqual(filterOf("group=home&node=3"), { ...ALL, node: 3 });
 });
 
 test("what is not running is everything else", () => {
@@ -50,7 +60,7 @@ test("rows are grouped by server, and one with an alarm comes first", () => {
 });
 
 test("a filter goes in the address and comes back", () => {
-  const filter = { node: 3, kind: "vm", state: "stopped_by_user", on: false, tag: "a&b", text: "x y" } as const;
+  const filter = { node: 3, group: null, kind: "vm", state: "stopped_by_user", on: false, tag: "a&b", text: "x y" } as const;
   assert.deepEqual(filterOf(textOf(filter)), filter);
   assert.equal(textOf(ALL), "");
   assert.deepEqual(filterOf("node=x&kind=dog&state=?&on=maybe"), ALL);

@@ -373,3 +373,35 @@ async fn prefix_and_api_name_are_checked() {
         (409, &json!("prefix_taken"))
     );
 }
+
+#[tokio::test]
+async fn group_is_saved_and_checked() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let fake = FakePve::start().await;
+    let long = "x".repeat(61);
+    for wrong in ["a/b", "a\u{7}b", &long] {
+        let (status, body) = add_with(&admin, &fake, json!({ "group": wrong })).await;
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (422, &json!("invalid_group")),
+            "{wrong:?}"
+        );
+    }
+    let (status, body) = add_with(&admin, &fake, json!({ "group": "  Living room " })).await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["node"]["group"], "Living room");
+    let path = format!("/api/nodes/{}", body["node"]["id"]);
+
+    // An edit that says nothing about it changes nothing.
+    let mut input = node_input(&fake);
+    let (_, body) = admin.send(Method::PUT, &path, input.clone()).await;
+    assert_eq!(body["node"]["group"], "Living room");
+    assert_eq!(
+        admin.get("/api/nodes").await.1[0]["node"]["group"],
+        "Living room"
+    );
+    input["group"] = json!(" ");
+    let (_, body) = admin.send(Method::PUT, &path, input).await;
+    assert_eq!(body["node"]["group"], Value::Null);
+}

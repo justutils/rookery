@@ -169,7 +169,7 @@ function createHost(first: NodeView, widget: Widget, store: Store): Host {
     // The last values say more than the last contact.
     const old = on ? null : at !== undefined ? t("widget.values_of", { moment: moment(at) }) : view.last_seen === null ? null : t("nodes.last_seen", { moment: moment(view.last_seen) });
     show.head([view.node, view.view, old, startedAt], () => {
-      const certificate = certificateButton(view);
+      const certificate = certificateButton(view, store);
       return [
         h("i", { class: `status ${tone}`, "aria-hidden": "true" }),
         h("span", { class: `state plain ${tone}` }, t(label)),

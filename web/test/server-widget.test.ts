@@ -5,7 +5,7 @@ import { wantsWidget, withServer } from "../src/server-widget.ts";
 import type { Widget } from "../src/types.ts";
 
 const widget = (id: string, more: Partial<Widget>): Widget => ({
-  id, kind: "server", title: "", node: 1, range: "hour", level: "warning", style: "auto", hidden: [], x: 0, y: 0, w: 6, h: 4, ...more,
+  id, kind: "server", title: "", node: 1, group: null, range: "hour", level: "warning", style: "auto", hidden: [], x: 0, y: 0, w: 6, h: 4, ...more,
 });
 
 test("a widget is offered only where the new server would be missing", () => {

@@ -5,6 +5,7 @@ import { duration, moment, t } from "./i18n.ts";
 import { ICONS } from "./icons.ts";
 import { menuButton } from "./menu.ts";
 import { addressOf, editNode, panelAddress } from "./node-form.ts";
+import { groupsOf } from "./node-scope.ts";
 import { confirmPower } from "./power-dialog.ts";
 import { type Action, actions, describe, needsNewCertificate } from "./status.ts";
 import { privilegeHint } from "./privilege.ts";
@@ -27,7 +28,8 @@ export interface CardList {
 
 /** The cards of some nodes. */
 export function cardList(store: Store): CardList {
-  const element = h("div", { class: "cards" });
+  const element = h("div", { class: "card-groups" });
+  let made = "";
   const cards = new Map<number, Card>();
   const timer = setInterval(() => {
     for (const { element, startedAt } of cards.values()) {
@@ -49,11 +51,19 @@ export function cardList(store: Store): CardList {
       const known = knownOf(view, store);
       const content = JSON.stringify([view.node, view.view, view.pve_version, view.missing_privileges, seen, known]);
       if (cards.get(view.node.id)?.content === content) continue;
-      cards.set(view.node.id, { element: card(view, startedAt, known), content, startedAt });
+      cards.set(view.node.id, { element: card(view, startedAt, known, store), content, startedAt });
     }
+    const names = groupsOf(nodes);
+    const arranged = JSON.stringify([names, nodes.map(({ node }) => [node.id, node.group])]);
     const wanted = nodes.map(({ node }) => cards.get(node.id)!.element);
-    if (wanted.length !== element.children.length || wanted.some((card, i) => element.children[i] !== card)) {
-      element.replaceChildren(...wanted);
+    if (arranged !== made || wanted.some((card) => !element.contains(card))) {
+      made = arranged;
+      const of = (group: string | null) => h("div", { class: "cards" }, ...nodes.flatMap(({ node }, i) => (node.group === group ? [wanted[i]!] : [])));
+      const part = (title: string, group: string | null) => h("section", { class: "card-group", "aria-label": title }, h("h2", {}, title), of(group));
+      const others = nodes.some(({ node }) => node.group === null);
+      element.replaceChildren(
+        ...(names.length === 0 ? [of(null)] : [...names.map((name) => part(name, name)), ...(others ? [part(t("nodes.no_group"), null)] : [])]),
+      );
     }
     // A rebuilt card must not take the keyboard away from who is using it.
     if (focused) restoreFocus(focused, element);
@@ -66,7 +76,7 @@ export function uptimeText(startedAt: number): string {
 }
 
 /** The buttons for the power of a node, and where they say what went wrong. */
-function powerControls(view: NodeView): { buttons: HTMLElement[]; failure: HTMLElement } {
+function powerControls(view: NodeView, store: Store): { buttons: HTMLElement[]; failure: HTMLElement } {
   const { node } = view;
   const failure = h("p", { class: "alert", role: "alert", hidden: true });
   const run = async (action: Action, button: HTMLButtonElement) => {
@@ -96,14 +106,14 @@ function powerControls(view: NodeView): { buttons: HTMLElement[]; failure: HTMLE
     );
     return button;
   });
-  const certificate = certificateButton(view);
+  const certificate = certificateButton(view, store);
   return { buttons: certificate ? [...buttons, certificate] : buttons, failure };
 }
 
 /** Null when the certificate is the known one. */
-export function certificateButton(view: NodeView): HTMLElement | null {
+export function certificateButton(view: NodeView, store: Store): HTMLElement | null {
   if (!needsNewCertificate(view)) return null;
-  const check = () => editNode(view.node, true);
+  const check = () => editNode(store, view.node, true);
   return h("button", { "data-focus": `${view.node.id}-certificate`, onclick: check }, t("nodes.check_certificate"));
 }
 
@@ -122,10 +132,10 @@ function knownOf({ node }: NodeView, store: Store): Known {
   };
 }
 
-function card(view: NodeView, startedAt: number | null, { guests, updates }: Known): HTMLElement {
+function card(view: NodeView, startedAt: number | null, { guests, updates }: Known, store: Store): HTMLElement {
   const { node } = view;
   const { label, tone, detail } = describe(view.view);
-  const { buttons, failure } = powerControls(view);
+  const { buttons, failure } = powerControls(view, store);
   const message = "message" in view.view ? (view.view.message ?? "") : "";
   const online = view.view.state === "online";
   const isOff = view.view.state === "off" || view.view.state === "stopped_by_user";
@@ -137,7 +147,7 @@ function card(view: NodeView, startedAt: number | null, { guests, updates }: Kno
     [t("nodes.when_off"), t(`nodes.mode_${node.mode}`)],
   ];
   const menu = menuButton(t("app.actions_of", { name: node.name }), `${node.id}-more`, () => [
-    { label: t("nodes.edit"), icon: "edit", run: () => editNode(node, false) },
+    { label: t("nodes.edit"), icon: "edit", run: () => editNode(store, node, false) },
     { label: t("nodes.remove"), icon: "remove", tone: "danger", run: () => confirmRemoval(view) },
   ]);
   return h(

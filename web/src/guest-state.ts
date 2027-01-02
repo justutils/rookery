@@ -1,5 +1,6 @@
 import type { Key } from "./i18n/en.ts";
 import { moment, t } from "./i18n.ts";
+import { isIn, type Scope } from "./node-scope.ts";
 import type { Tone } from "./status.ts";
 import type { Address, GuestState, GuestStatus, GuestView, NodeView } from "./types.ts";
 
@@ -8,8 +9,7 @@ export interface Row {
   guest: GuestView;
 }
 
-export interface Filter {
-  node: number | null;
+export interface Filter extends Scope {
   kind: "vm" | "container" | null;
   state: GuestState | null;
   /** Running, or anything else. */
@@ -32,7 +32,7 @@ export function matches({ node, guest }: Row, filter: Filter): boolean {
     ...guest.networks.flatMap((card) => [card.mac ?? "", ...card.addresses.map(({ ip }) => ip)]),
   ];
   return (
-    (filter.node === null || node.node.id === filter.node) &&
+    isIn(node.node, filter) &&
     (filter.kind === null || status.kind === filter.kind) &&
     (filter.state === null || guest.state === filter.state) &&
     (filter.on === null || (guest.state === "running") === filter.on) &&
@@ -50,6 +50,7 @@ export function filterOf(query: string): Filter {
   const state = values.get("state") as GuestState;
   return {
     node: Number.isInteger(node) ? node : null,
+    group: Number.isInteger(node) ? null : values.get("group") || null,
     kind: kind === "vm" || kind === "container" ? kind : null,
     state: STATES.includes(state) ? state : null,
     on: { true: true, false: false }[values.get("on") ?? ""] ?? null,

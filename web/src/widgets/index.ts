@@ -31,7 +31,7 @@ export function createWidget(widget: Widget, store: Store): WidgetView {
 export function titleOf(widget: Widget, store: Store): string {
   if (widget.title) return widget.title;
   const kind = t(`kind.${widget.kind}`);
-  const node = widget.node !== null && nodesOf(widget, store)[0]?.node.name;
+  const node = widget.group ?? (widget.node !== null && nodesOf(widget, store)[0]?.node.name);
   if (widget.kind === "server") return node || t(widget.node === null ? "kind.servers" : "kind.server");
   return node ? t("widget.one", { kind, node }) : kind;
 }
