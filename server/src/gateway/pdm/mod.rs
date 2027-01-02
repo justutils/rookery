@@ -2,6 +2,7 @@
 //! keep their ID.
 
 mod routes;
+mod search;
 mod shapes;
 mod types;
 
@@ -31,7 +32,14 @@ const LISTS: &[(&str, &str)] = &[
     ("tags", ";"),
 ];
 /// What a parameter is for PDM alone.
-const OURS: &[&str] = &["folder", "kind", "max-age", "resource-type", "wait"];
+const OURS: &[&str] = &[
+    "folder",
+    "kind",
+    "max-age",
+    "resource-type",
+    "search",
+    "wait",
+];
 
 /// A served call, with what its address names.
 pub struct Found {

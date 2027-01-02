@@ -29,6 +29,7 @@ export function matches({ node, guest }: Row, filter: Filter): boolean {
   const words = [
     status.name,
     String(status.vmid),
+    ...status.tags,
     ...guest.networks.flatMap((card) => [card.mac ?? "", ...card.addresses.map(({ ip }) => ip)]),
   ];
   return (

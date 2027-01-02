@@ -13,6 +13,7 @@ import { describe } from "./status.ts";
 import type { Store } from "./store.ts";
 import { confirmMany, MANY } from "./together.ts";
 import type { GuestState, GuestView, Network } from "./types.ts";
+import { viewBar } from "./views.ts";
 import { groupHead } from "./widgets/groups.ts";
 import { isOn } from "./widgets/scope.ts";
 
@@ -74,11 +75,13 @@ export function guestsPage(store: Store, query: string): Page {
   const acts = MANY.map((action) =>
     h("button", { "data-focus": `many-${action}`, onclick: () => confirmMany(picked(), action, store, () => choose(false)) }, t(`action.${action}`)));
   const bar = h("section", { class: "many-bar", "aria-label": t("many.bar"), hidden: true }, chosenCount, everyone, ...acts, h("button", { onclick: () => choose(false) }, t("app.cancel")));
+  const views = viewBar("guests", store, () => textOf(filter));
   const element = h(
     "main",
     {},
     h("div", { class: "title" }, h("h1", {}, t("kind.guests")), count, h("a", { class: "button primary", href: "#/new" }, icon(ICONS.add), t("create.open"))),
     notice,
+    views.element,
     h(
       "div",
       { class: "find", role: "search", "aria-label": t("guests.filter") },
@@ -219,6 +222,7 @@ export function guestsPage(store: Store, query: string): Page {
     if (store.nodes === null) return;
     const all = sorted(rowsOf(store));
     drawFilters(all);
+    views.update();
     const shown = all.filter((row) => matches(row, filter));
     count.textContent =
       shown.length === all.length ? counted("guest", all.length) : t("guests.some", { some: shown.length, all: all.length });

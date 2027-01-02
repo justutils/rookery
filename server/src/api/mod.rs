@@ -20,6 +20,7 @@ mod reads;
 mod snapshots;
 mod tokens;
 mod updates;
+mod views;
 
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
@@ -46,6 +47,8 @@ pub fn router(state: AppState) -> Router {
         .route("/updates", get(updates::list))
         .route("/guest-updates", get(guest_updates::list))
         .route("/dashboard", get(dashboard::get).put(dashboard::save))
+        .route("/views", get(views::list).post(views::create))
+        .route("/views/{id}", put(views::update).delete(views::remove))
         .route("/nodes", get(nodes::list).post(nodes::create))
         .route("/nodes/probe", post(nodes::probe))
         .route("/nodes/{id}", put(nodes::update).delete(nodes::remove))

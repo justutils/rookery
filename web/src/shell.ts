@@ -2,6 +2,7 @@ import { messageOf } from "./api.ts";
 import { createPage } from "./create-page.ts";
 import { dashboardPage } from "./dashboard.ts";
 import { h, icon } from "./dom.ts";
+import { finderKey, openFinder } from "./finder.ts";
 import { counted, t } from "./i18n.ts";
 import { guestPage } from "./guest-page.ts";
 import { guestsPage } from "./guests-page.ts";
@@ -67,12 +68,15 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
   // A phone has no room for these: they are in the menu of the last button.
   const waiting = h("b", { class: "count", hidden: true });
   const more = menuButton(t("app.more"), "nav-more", () => [
+    { label: t("find.title"), icon: "search", run: () => openFinder(store) },
     { label: updates.getAttribute("aria-label") ?? t("nav.updates"), icon: "updates", href: "#/updates" },
     { label: t("nav.logs"), icon: "logs", href: "#/logs" },
     { label: t("nav.settings"), icon: "settings", href: "#/settings" },
     { label: t("app.logout"), icon: "logout", run: () => void tryLogout() },
   ], icon(ICONS.more), h("span", {}, t("app.more")), waiting);
   more.classList.add("nav-more");
+  const finder = h("button", { class: "finder", "data-focus": "find", onclick: () => openFinder(store) }, icon(ICONS.search), h("span", {}, t("find.title")), h("kbd", { "aria-hidden": "true" }, "/"));
+  const onKey = finderKey(store);
   const outlet = h("div", { class: "outlet" });
   const element = h(
     "div",
@@ -81,6 +85,7 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
       "header",
       { class: "side" },
       h("a", { class: "brand", href: "#/" }, h("img", { src: "/rookery.svg", alt: "", width: 30, height: 30 }), h("span", {}, "Rookery")),
+      finder,
       h("nav", { "aria-label": t("nav.label") }, ...main, h("div", { class: "others" }, ...others)),
       h("button", { class: "logout", onclick: tryLogout }, icon(ICONS.logout), h("span", {}, t("app.logout"))),
       more,
@@ -135,10 +140,12 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
   refresh();
   void route();
   addEventListener("hashchange", route);
+  addEventListener("keydown", onKey);
   return {
     element,
     close: () => {
       removeEventListener("hashchange", route);
+      removeEventListener("keydown", onKey);
       stop();
       page?.close();
     },

@@ -176,7 +176,7 @@ async fn resources_are_grouped() {
         assert_eq!(resources(&reply, at).len(), 1);
         assert_eq!(resources(&reply, at)[0].0, "pve-lxc");
     }
-    for wrong in ["search=x", "view=x", "resource-type=x", "max-age=x"] {
+    for wrong in ["view=x", "resource-type=x", "max-age=x"] {
         let reply = pdm.get(&format!("/resources/list?{wrong}")).await;
         assert_eq!(reply.status, 400, "{wrong}");
     }
@@ -253,6 +253,70 @@ async fn folders_are_the_groups() {
         pdm.get("/remotes/remote").await.data()[2].get("folder"),
         None
     );
+}
+
+#[tokio::test]
+async fn search_shows_only_what_the_token_sees() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let two = two(&server, &admin).await;
+    let mut input = support::node_input(&two.b);
+    input["group"] = json!("attic");
+    let path = format!("/api/nodes/{}", two.ids[1]);
+    assert_eq!(admin.send(Method::PUT, &path, input).await.0, 200);
+    let pdm = Client::full(&server, &admin).await.pdm();
+    let grants = json!([{ "node_id": two.ids[1], "vmid": 102, "privileges": ["VM.Audit"] }]);
+    let guest = Client::with(&server, &admin, "guest", grants).await.pdm();
+    let both = ["node-a/guest/102", "node-b/guest/102"];
+    assert_eq!(found(&pdm, "type:lxc").await, both);
+    for text in [
+        "%2Btype:lxc%20%2Bremote:node-b",
+        "%2Btype:lxc%20folder:attic",
+    ] {
+        assert_eq!(found(&pdm, text).await, both[1..]);
+    }
+    assert_eq!(found(&pdm, "type:remote").await, ["node-a", "node-b"]);
+    assert_eq!(found(&guest, "type:lxc").await, both[1..]);
+    assert!(found(&guest, "type:qemu").await.is_empty());
+    for wrong in [
+        "view:x",
+        "folder:attic%20folder:b",
+        "folder:attic&folder=attic",
+    ] {
+        let reply = pdm.get(&format!("/resources/list?search={wrong}")).await;
+        assert_eq!(reply.status, 400, "{wrong}");
+        assert!(reply.text.contains("'search'"), "{}", reply.text);
+    }
+    let reply = guest.get("/resources/list?search=folder:home").await;
+    assert_eq!(reply.plain(), (404, "no such folder 'home'"));
+
+    two.a.stop();
+    assert_eq!(found(&pdm, "type:lxc").await, ["node-a off", both[1]]);
+    assert_eq!(
+        found(&pdm, "%2Btype:lxc%20%2Bremote:node-b").await,
+        both[1..]
+    );
+}
+
+/// The IDs of the resources. A remote without them has its name.
+async fn found(client: &Client<'_>, search: &str) -> Vec<String> {
+    let path = format!("/resources/list?search={search}");
+    let reply = client.get(&path).await;
+    check("GET /resources/list", reply.data());
+    let mut ids = Vec::new();
+    for remote in reply.data().as_array().unwrap() {
+        let name = remote["remote"].as_str().unwrap();
+        let Some(list) = remote["resources"].as_array() else {
+            ids.push(format!("{name} off"));
+            continue;
+        };
+        if list.is_empty() {
+            ids.push(name.to_owned());
+        }
+        let list = list.iter().map(|one| one["id"].as_str().unwrap());
+        ids.extend(list.map(|id| id.replace("remote/", "")));
+    }
+    ids
 }
 
 #[tokio::test]

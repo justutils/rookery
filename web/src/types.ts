@@ -486,6 +486,14 @@ export interface Widget {
   h: number;
 }
 
+/** The filters of a page, saved with a name. */
+export interface SavedView {
+  id: number;
+  name: string;
+  page: "guests" | "logs";
+  query: string;
+}
+
 export interface Dashboard {
   revision: number;
   /** Null until someone edits it. */

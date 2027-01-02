@@ -9,6 +9,7 @@ use super::super::answer::Answer;
 use super::super::core::{Ask, Fault};
 use super::super::{Privilege, Target};
 use super::routes::Shape;
+use super::search::{Entry, Search};
 use super::types;
 use super::{Found, folder_of};
 use crate::nodes::Node;
@@ -93,8 +94,9 @@ impl Found {
             Shape::Permissions => Answer::data(self.permissions(ask)),
             Shape::Remotes => {
                 let seen = |node: &&Node| ask.may(Privilege::SysAudit, Target::Node(node.id));
-                let Some(nodes) = self.in_folder(ask, ours) else {
-                    return Ok(no_folder(ours));
+                let folder = ours.get("folder").map(String::as_str);
+                let Some(nodes) = self.in_folder(ask, folder) else {
+                    return Ok(no_folder(folder));
                 };
                 let nodes = nodes.into_iter().filter(seen);
                 Answer::data(nodes.map(remote).collect())
@@ -190,8 +192,8 @@ impl Found {
     }
 
     /// The nodes of the asked folder. Nobody learns of one that the token does not reach.
-    fn in_folder(&self, ask: &Ask<'_>, ours: &HashMap<String, String>) -> Option<Vec<&Node>> {
-        let Some(wanted) = ours.get("folder") else {
+    fn in_folder(&self, ask: &Ask<'_>, folder: Option<&str>) -> Option<Vec<&Node>> {
+        let Some(wanted) = folder else {
             return Some(self.nodes.iter().collect());
         };
         let of_it = |node: &&Node| folder_of(node) == Some(wanted) && ask.reaches(Some(node));
@@ -209,19 +211,43 @@ impl Found {
         if wanted.is_some_and(|wanted| !known.contains(&wanted)) {
             return Err(not_in_list("resource-type"));
         }
-        let Some(nodes) = self.in_folder(ask, ours) else {
-            return Ok(no_folder(ours));
+        let mut search = Search::read(ours.get("search").map_or("", String::as_str));
+        if !search.take("view").is_empty() {
+            return Err(Fault::wrong("search", "Rookery has no views of PDM"));
+        }
+        let mut folders = search.take("folder");
+        let only_here = folders.len() == usize::from(!folders.is_empty());
+        if !only_here || (!folders.is_empty() && ours.contains_key("folder")) {
+            return Err(Fault::wrong("search", "a search can select one folder"));
+        }
+        folders.extend(ours.get("folder").cloned());
+        let folder = folders.first().map(String::as_str);
+        let Some(nodes) = self.in_folder(ask, folder) else {
+            return Ok(no_folder(folder));
         };
         let nodes = nodes.into_iter().filter(|node| ask.reaches(Some(node)));
         let mut remotes = Vec::new();
         for (node, entries) in ask.each(nodes).await {
             let name = node.name_in_api();
             let Some(entries) = entries else {
-                remotes.push(json!({ "remote": name, "error": OFF }));
+                if search.can_match(name) {
+                    remotes.push(json!({ "remote": name, "error": OFF }));
+                }
                 continue;
+            };
+            let found = |resource: Option<&Value>| {
+                let entry = Entry {
+                    remote: name,
+                    resource,
+                };
+                search.matches(&entry)
             };
             let mut list = resources(ask, node, entries);
             list.retain(|entry| wanted.is_none_or(|wanted| entry["type"] == wanted));
+            list.retain(|entry| found(Some(entry)));
+            if list.is_empty() && !found(None) {
+                continue;
+            }
             for entry in &mut list {
                 let kind = entry["type"].as_str().unwrap_or_default();
                 entry["type"] = json!(format!("pve-{kind}"));
@@ -294,8 +320,8 @@ fn not_in_list(name: &str) -> Fault {
 }
 
 /// A node as a remote. PDM never shows the secret, and leaves its place empty.
-fn no_folder(ours: &HashMap<String, String>) -> Answer {
-    let name = ours.get("folder").map_or("", String::as_str);
+fn no_folder(name: Option<&str>) -> Answer {
+    let name = name.unwrap_or_default();
     Answer::plain(404, &format!("no such folder '{name}'"))
 }
 

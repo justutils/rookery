@@ -6,6 +6,7 @@ import type { Page } from "./shell.ts";
 import type { Store } from "./store.ts";
 import { eventRow, taskRow } from "./task-row.ts";
 import { type Level, LEVELS, type LogEntry, type NodeView, type Task } from "./types.ts";
+import { viewBar } from "./views.ts";
 import { isOn } from "./widgets/scope.ts";
 
 const TASKS = 50;
@@ -40,10 +41,18 @@ export function logsPage(store: Store, query: string): Page {
     const node = asked.get("node");
     return h("a", { href: `#/logs?tab=${name}${node ? `&node=${node}` : ""}`, "aria-current": current ? "page" : null }, t(`logs.${name}`));
   };
+  /** What is asked now, as the address of the page has it. */
+  const present = () => {
+    const kept = new URLSearchParams({ tab: system ? "system" : "tasks" });
+    for (const [name, control] of filters) if (control.value) kept.set(name, control.value);
+    return kept.toString();
+  };
+  const views = viewBar("logs", store, present);
   const element = h(
     "main",
     {},
     h("div", { class: "title" }, h("h1", {}, t("nav.logs"))),
+    views.element,
     h("nav", { class: "tabs", "aria-label": t("nav.logs") }, tab("tasks"), tab("system")),
     h(
       "form",
@@ -110,9 +119,8 @@ export function logsPage(store: Store, query: string): Page {
     const mine = ++turn;
     more.disabled = true;
     if (!older) {
-      const kept = new URLSearchParams({ tab: system ? "system" : "tasks" });
-      for (const [name, control] of filters) if (control.value) kept.set(name, control.value);
-      history.replaceState(null, "", `#/logs?${kept}`);
+      history.replaceState(null, "", `#/logs?${present()}`);
+      views.update();
       asked.set("node", server.value);
       element.querySelector(".tabs")!.replaceChildren(tab("tasks"), tab("system"));
     }
@@ -161,6 +169,7 @@ export function logsPage(store: Store, query: string): Page {
     if (now !== known || on !== wasOn) void read(false);
     known = now;
     wasOn = on;
+    views.update();
   };
   let wasOn: boolean | null = null;
   server.addEventListener("change", () => {

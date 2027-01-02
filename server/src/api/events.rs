@@ -23,6 +23,8 @@ pub async fn events(
     let mut nodes = state.poller.subscribe();
     let mut readings = state.poller.subscribe_readings();
     let mut dashboard = state.dashboard.subscribe();
+    let mut views = state.views.subscribe();
+    views.mark_changed();
     let mut updates = state.poller.subscribe_updates();
     let mut jobs = state.jobs.subscribe();
     let mut settings = state.settings.subscribe();
@@ -45,6 +47,7 @@ pub async fn events(
         nodes,
         readings,
         dashboard,
+        views,
         updates,
         guests,
         agents,
@@ -68,6 +71,7 @@ struct Page {
     nodes: watch::Receiver<u64>,
     readings: watch::Receiver<u64>,
     dashboard: watch::Receiver<u64>,
+    views: watch::Receiver<u64>,
     updates: watch::Receiver<u64>,
     guests: watch::Receiver<u64>,
     agents: watch::Receiver<u64>,
@@ -141,6 +145,11 @@ impl Page {
                     result.ok()?;
                     let dashboard = self.state.dashboard.get().await;
                     self.send("dashboard", dashboard.ok()?)?;
+                }
+                result = self.views.changed() => {
+                    result.ok()?;
+                    let views = self.state.views.list().await;
+                    self.send("views", views.ok()?)?;
                 }
                 _ = self.checks.tick() => {
                     // A logout in another page must also end this one.

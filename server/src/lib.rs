@@ -31,6 +31,7 @@ pub mod state;
 mod tls;
 pub mod updates;
 pub mod upgrade;
+pub mod views;
 
 use std::net::{SocketAddr, TcpListener};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -59,6 +60,7 @@ use crate::secrets::SecretBox;
 use crate::settings::SettingsStore;
 use crate::updates::Checks;
 use crate::upgrade::{Outcome, UpgradeState, Upgrades};
+use crate::views::ViewStore;
 
 pub struct Served {
     pub port: u16,
@@ -78,6 +80,7 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
     pub cache: Cache<api::ApiError>,
     pub dashboard: DashboardStore,
+    pub views: ViewStore,
     pub jobs: Jobs,
     pub roots: Roots,
     pub settings: SettingsStore,
@@ -165,6 +168,7 @@ impl AppState {
             clock,
             cache: Cache::default(),
             dashboard: DashboardStore::new(db.clone()),
+            views: ViewStore::new(db.clone()),
             db,
         })
     }

@@ -95,7 +95,7 @@ pub const ROUTES: &[Route] = &[
     get(
         "/resources/list",
         "/cluster/resources",
-        &["folder", "max-age", "resource-type"],
+        &["folder", "max-age", "resource-type", "search"],
         Shape::AllResources,
     ),
     get("/pve/remotes", "/nodes", &[], Shape::RemoteNames),
