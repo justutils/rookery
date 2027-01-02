@@ -1,0 +1,328 @@
+#!/bin/sh
+# The agent of Rookery. It tells Rookery which updates wait in this VM or container, and
+# installs them if that was allowed here. It opens no port, and takes no command: Rookery can
+# only ask it to check, or to update a source that it declared.
+#
+#   rookery-agent check    look for updates now
+#   rookery-agent remove   take the agent away
+#
+# https://github.com/justutils/rookery
+
+set -u
+ROOT=
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+VERSION=1
+LC_ALL=C
+DEBIAN_FRONTEND=noninteractive
+export PATH LC_ALL DEBIAN_FRONTEND
+umask 077
+
+HOME_DIR=$ROOT/etc/rookery/agent
+PROGRAM=$ROOT/usr/local/sbin/rookery-agent
+UNITS=$ROOT/etc/systemd/system
+CUSTOM=$ROOT/etc/rookery/sources.d
+TAB=$(printf '\t')
+
+say() { printf '%s\n' "$*" >&2; }
+fail() { say "$*"; exit 1; }
+
+# --- Speaking with Rookery ---------------------------------------------------------------------
+
+setting() { sed -n "s/^$1 //p" "$HOME_DIR/settings"; }
+
+# The cards tell this machine from a copy of it.
+cards() {
+  for card in "$ROOT"/sys/class/net/*; do
+    case ${card##*/} in lo | veth* | br-* | docker*) continue ;; esac
+    [ ! -r "$card/address" ] || cat "$card/address"
+  done | tr -s '\n' ' '
+}
+
+# call WHAT FILE: sends the file. The answer is in $WORK/answer and its number in $status.
+# The key is in a file, so the list of processes does not show it.
+call() {
+  status=$(curl -q -sS -k --noproxy '*' --proto '=https' --pinnedpubkey "sha256//$pin" \
+    --connect-timeout 10 --max-time 60 -H "@$key" -H "x-rookery-cards: $(cards)" \
+    -H 'content-type: text/plain' --data-binary "@$2" -o "$WORK/answer" -w '%{http_code}' \
+    "https://$address/agent/v1/$1" 2> "$WORK/problem")
+  case $? in
+    0) ;;
+    90) problem="The certificate of $address is not the one of your Rookery"; return 1 ;;
+    *) problem="Rookery does not answer: $(head -n 1 "$WORK/problem")"; return 1 ;;
+  esac
+  case $status in
+    200 | 204) return 0 ;;
+    401) problem="Rookery does not know this guest any more. Install the agent again" ;;
+    403)
+      if grep -q agent_other_machine "$WORK/answer"; then
+        problem="This is not the guest that the command was made for, or it is a copy of it"
+      else
+        problem="The code is wrong, used or too old. Ask Rookery for another command"
+      fi ;;
+    *) problem="Rookery answered with error $status" ;;
+  esac
+  return 1
+}
+
+# --- What can be updated -----------------------------------------------------------------------
+# Each source has four functions:
+#   detect  succeeds if it is here, and writes "title, tab, yes or no": whether it can update
+#   check   writes a line for each update: "name, old version, new version, flags", with tabs.
+#           The flags are "security" and "hand", for what the update does not install
+#   update  installs them
+#   verify  succeeds if they are really installed
+
+apt_detect() { printf 'Packages\tyes\n'; }
+
+apt_check() {
+  apt-get -qq -o APT::Update::Error-Mode=any update > /dev/null || return 1
+  apt_waiting
+}
+
+# With dist-upgrade there are also those that need to remove something. They stay for the user.
+apt_waiting() {
+  apt-get -s --with-new-pkgs upgrade > "$WORK/upgrade" || return 1
+  apt-get -s dist-upgrade > "$WORK/all" || return 1
+  awk '
+    !/^Inst / { next }
+    { name = $2; rest = substr($0, length($2) + 7); old = "" }
+    match(rest, /^\[[^]]*\] /) { old = substr(rest, 2, RLENGTH - 3); rest = substr(rest, RLENGTH + 1) }
+    !match(rest, /^\([^)]*\)/) { next }
+    { origin = substr(rest, 2, RLENGTH - 2); new = origin; sub(/ .*/, "", new) }
+    FILENAME == ARGV[1] { easy[name] = 1 }
+    FILENAME == ARGV[2] && name in easy { next }
+    {
+      flags = origin ~ /-security( |,|$)/ ? "security" : ""
+      if (FILENAME == ARGV[2]) flags = flags (flags ? "," : "") "hand"
+      printf "%s\t%s\t%s\t%s\n", name, old, new, flags
+    }' "$WORK/upgrade" "$WORK/all"
+}
+
+# The folder of Pi-hole belongs to its own user, so the file is read and never run.
+pihole_value() {
+  sed -n "s/^$1=//p" "$ROOT/etc/pihole/versions" | tail -n 1 | tr -d "\"'" |
+    grep -E '^[A-Za-z0-9._+/-]{1,80}$'
+}
+
+pihole_detect() {
+  command -v pihole > /dev/null && [ -f "$ROOT/etc/pihole/versions" ] || return 1
+  can=yes
+  [ -z "$(pihole_value DOCKER_VERSION)" ] || can=no
+  for part in CORE WEB FTL; do
+    [ "$(pihole_value ${part}_BRANCH)" = master ] || can=no
+  done
+  printf 'Pi-hole\t%s\n' $can
+}
+
+pihole_check() {
+  timeout 120 pihole updatechecker > /dev/null 2>&1
+  for part in CORE WEB FTL; do
+    # Other branches have no releases. There the code itself is compared.
+    what=VERSION
+    [ "$(pihole_value ${part}_BRANCH)" = master ] || what=HASH
+    old=$(pihole_value ${part}_$what)
+    new=$(pihole_value GITHUB_${part}_$what)
+    case "$old $new" in
+      " "* | *" " | *null*) say "Pi-hole does not know the last version of $part"; return 1 ;;
+    esac
+    [ "$old" != "$new" ] || continue
+    case $part in CORE) name=Core ;; WEB) name=Web ;; *) name=FTL ;; esac
+    printf '%s\t%s\t%s\t\n' $name "$old" "$new"
+  done
+}
+
+# Whoever can write a source becomes root with it.
+is_safe() { [ -O "$1" ] && [ -z "$(find "$1" -prune \( -perm /022 -o -type l \))" ]; }
+
+# source_do NAME FUNCTION
+source_do() {
+  case $1 in
+    apt | pihole) "$1_$2" ;;
+    *) is_safe "$CUSTOM" && is_safe "$CUSTOM/$1" && "$CUSTOM/$1" "$2" ;;
+  esac
+}
+
+sources() {
+  echo apt
+  echo pihole
+  for file in "$CUSTOM"/*; do
+    name=${file##*/}
+    case $name in apt | pihole | *[!a-z0-9-]*) continue ;; esac
+    [ ! -f "$file" ] || echo "$name"
+  done
+}
+
+report_source() {
+  if [ "$1" != apt ] && [ "$1" != pihole ]; then
+    if ! is_safe "$CUSTOM" || ! is_safe "$CUSTOM/$1"; then
+      printf 'source\t%s\t%s\tno\n' "$1" "$1"
+      printf 'error\t%s\tThis file and its folder must belong to root, and only root may write them\n' "$1"
+      return
+    fi
+  fi
+  about=$(source_do "$1" detect 2> /dev/null) || return
+  printf 'source\t%s\t%s\n' "$1" "$about"
+  if source_do "$1" check > "$WORK/items" 2> "$WORK/problem"; then
+    sed "s/^/item$TAB$1$TAB/" "$WORK/items"
+  else
+    bad=1
+    problem=$(grep -v '^$' "$WORK/problem" | tail -n 1 | tr '\t' ' ')
+    printf 'error\t%s\t%s\n' "$1" "${problem:-The check failed}"
+  fi
+}
+
+# --- What the network needs from this guest ----------------------------------------------------
+
+# listens PORT FILE...: whether something has this port open for other machines. Port in hex.
+listens() {
+  port=$1
+  shift
+  cat "$@" 2> /dev/null | awk -v port="$port" '
+    { split($2, own, ":"); state = $4 }
+    own[2] != port || (state != "07" && state != "0A") { next }
+    own[1] ~ /^.{6}7F$/ || own[1] ~ /^0{24}01000000$/ || own[1] ~ /^0{16}FFFF0{4}.{6}7F$/ { next }
+    { found = 1 }
+    END { exit !found }'
+}
+
+services() {
+  net=$ROOT/proc/net
+  ! listens 0035 "$net/udp" "$net/udp6" "$net/tcp" "$net/tcp6" || echo dns
+  ! listens 0043 "$net/udp" || echo dhcp
+}
+
+# --- The report --------------------------------------------------------------------------------
+
+release() { sed -n "s/^$1=//p" "$ROOT/etc/os-release" | tr -d "\"'"; }
+
+check() {
+  bad=
+  {
+    printf 'agent\t%s\nsystem\t%s %s\n' $VERSION "$(release ID)" "$(release VERSION_ID)"
+    printf 'updates\t%s\n' "$(setting updates)"
+    services | sed "s/^/service$TAB/"
+    for source in $(sources); do report_source "$source"; done
+    [ ! -e "$ROOT/run/reboot-required" ] || echo reboot
+  } > "$WORK/report"
+  call report "$WORK/report" || return 1
+  touch "$HOME_DIR/checked"
+  # After a problem it looks again in an hour, and not in six.
+  [ -z "$bad" ] || touch -d '5 hours ago' "$HOME_DIR/checked"
+}
+
+# --- Commands ----------------------------------------------------------------------------------
+
+open() {
+  [ -r "$HOME_DIR/settings" ] || fail "The agent is not installed, or you are not root"
+  address=$(setting address)
+  pin=$(setting pin)
+  key=$HOME_DIR/key
+  # One at a time.
+  exec 9> "$HOME_DIR/lock"
+}
+
+# The log gets each problem once, and not every minute.
+complain() {
+  [ "$(cat "$HOME_DIR/problem" 2> /dev/null)" = "$problem" ] || say "$problem"
+  printf '%s\n' "$problem" > "$HOME_DIR/problem"
+  exit 0
+}
+
+run() {
+  open
+  flock -n 9 || exit 0
+  : > "$WORK/empty"
+  call ask "$WORK/empty" || complain
+  rm -f "$HOME_DIR/problem"
+  read -r what < "$WORK/answer" || what=nothing
+  if [ "$what" = check ] || [ ! -e "$HOME_DIR/checked" ] ||
+    [ -n "$(find "$HOME_DIR/checked" -mmin +359)" ]; then
+    check || complain
+  fi
+}
+
+install() {
+  [ "$(id -u)" = 0 ] || fail "Run this as root"
+  case $(release ID) in
+    debian | ubuntu) ;;
+    *) fail "The agent works on Debian and Ubuntu" ;;
+  esac
+  [ -d "$ROOT/run/systemd/system" ] || fail "The agent needs systemd"
+  [ $# -ge 3 ] || fail "Use the command that Rookery shows"
+  address=$1
+  pin=$2
+  updates=no
+  [ "${4:-no}" != yes ] || updates=yes
+  key=$WORK/none
+  printf 'content-type: text/plain\n' > "$key"
+  printf 'code\t%s\n' "$3" > "$WORK/code"
+  call join "$WORK/code" || fail "$problem"
+  new=$(sed -n "s/^key$TAB//p" "$WORK/answer")
+  [ -n "$new" ] || fail "Rookery did not give a key"
+
+  mkdir -p "$HOME_DIR" && chmod 700 "$HOME_DIR" || fail "Cannot write $HOME_DIR"
+  printf 'authorization: Bearer %s\n' "$new" > "$HOME_DIR/key"
+  printf 'address %s\npin %s\nupdates %s\n' "$address" "$pin" $updates > "$HOME_DIR/settings"
+  rm -f "$HOME_DIR/checked" "$HOME_DIR/problem"
+  # The program may be running: a new file takes its place.
+  cat "$0" > "$PROGRAM.new" && chmod 755 "$PROGRAM.new" && mv "$PROGRAM.new" "$PROGRAM" ||
+    fail "Cannot write $PROGRAM"
+  cat > "$UNITS/rookery-agent.service" << 'END'
+[Unit]
+Description=Agent of Rookery
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rookery-agent run
+TimeoutStartSec=infinity
+Environment=HOME=/root
+SyslogLevel=warning
+LogLevelMax=warning
+END
+  cat > "$UNITS/rookery-agent.timer" << 'END'
+[Unit]
+Description=Agent of Rookery, every minute
+
+[Timer]
+OnActiveSec=1min
+OnBootSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+END
+  chmod 644 "$UNITS/rookery-agent.service" "$UNITS/rookery-agent.timer"
+  systemctl daemon-reload && systemctl enable --now rookery-agent.timer ||
+    fail "systemd did not start the agent"
+  echo "The agent is installed. Looking for updates, this can take a minute."
+  check_now
+  echo "Done. Rookery shows what it found."
+}
+
+check_now() {
+  open
+  flock -w 600 9 || fail "The agent is busy"
+  check || fail "$problem"
+}
+
+remove() {
+  [ "$(id -u)" = 0 ] || fail "Run this as root"
+  systemctl disable --now rookery-agent.timer
+  rm -rf "$HOME_DIR"
+  rm -f "$UNITS/rookery-agent.service" "$UNITS/rookery-agent.timer" "$PROGRAM"
+  systemctl daemon-reload
+  echo "The agent is gone. In Rookery, remove it from the page of this guest too."
+}
+
+WORK=$(mktemp -d) || exit 1
+trap 'rm -rf "$WORK"' EXIT
+trap 'exit 1' HUP INT TERM
+case ${1:-} in
+  install) shift; install "$@" ;;
+  run) run ;;
+  check) check_now ;;
+  remove) remove ;;
+  *) fail "Use: rookery-agent check, or rookery-agent remove" ;;
+esac

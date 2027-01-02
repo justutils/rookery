@@ -40,6 +40,8 @@ pub struct Item {
     pub old: Option<String>,
     pub new: String,
     pub security: bool,
+    /// It would remove something, so the update leaves it to the user.
+    pub by_hand: bool,
 }
 
 /// Lines that it does not know are of a newer agent, and are skipped.
@@ -78,7 +80,7 @@ pub fn read_report(text: &str) -> Report {
                     });
                 }
             }
-            ["item", name, item, old, new, security] if !item.is_empty() => {
+            ["item", name, item, old, new, flags] if !item.is_empty() => {
                 let Some(index) = known(name) else { continue };
                 let source = &mut sources[index];
                 if items == MOST_ITEMS {
@@ -90,7 +92,8 @@ pub fn read_report(text: &str) -> Report {
                     name: item.to_owned(),
                     old: Some(old.to_owned()).filter(|old| !old.is_empty()),
                     new: new.to_owned(),
-                    security: security == "security",
+                    security: flags.split(',').any(|flag| flag == "security"),
+                    by_hand: flags.split(',').any(|flag| flag == "hand"),
                 });
             }
             ["error", name, error] => {
@@ -142,6 +145,7 @@ mod tests {
             old: old.map(str::to_owned),
             new: new.into(),
             security,
+            by_hand: false,
         };
         let expected = Report {
             agent: 1,

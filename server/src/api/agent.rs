@@ -12,6 +12,7 @@ use serde::Serialize;
 use super::auth::begin_attempt;
 use super::{Admin, ApiError};
 use crate::AppState;
+use crate::agents::protocol::read_report;
 use crate::agents::{Place, Unknown, has_card, own_address};
 
 /// Every network card of the machine, in each call. A copy of a guest has the key too, and
@@ -19,7 +20,7 @@ use crate::agents::{Place, Unknown, has_card, own_address};
 const CARDS: &str = "x-rookery-cards";
 
 /// Proof that the request comes from the agent of this guest.
-pub struct Agent(#[allow(dead_code)] pub Place);
+pub struct Agent(pub Place);
 
 impl FromRequestParts<AppState> for Agent {
     type Rejection = ApiError;
@@ -103,6 +104,22 @@ pub async fn join(
         place.0
     );
     Ok(format!("key\t{key}\n"))
+}
+
+pub async fn report(
+    State(state): State<AppState>,
+    Agent(place): Agent,
+    body: Bytes,
+) -> Result<StatusCode, ApiError> {
+    let report = read_report(&String::from_utf8_lossy(&body));
+    let now = state.clock.now();
+    state.agents.set_report(place, report, now).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The script that the user runs in the guest. It has no secret.
+pub async fn script() -> &'static str {
+    include_str!("../../../agent/rookery-agent")
 }
 
 pub async fn ask(Agent(_): Agent) -> String {

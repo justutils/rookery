@@ -145,6 +145,8 @@ pub fn router(state: AppState) -> Router {
     let agent = Router::new()
         .route("/v1/join", post(agent::join))
         .route("/v1/ask", post(agent::ask))
+        .route("/v1/report", post(agent::report))
+        .route("/install", get(agent::script))
         .fallback(unknown)
         .layer(DefaultBodyLimit::max(512 * 1024));
     Router::new()

@@ -11,6 +11,7 @@ use rusqlite::params;
 use sha2::{Digest, Sha256};
 use tokio::net::{UdpSocket, lookup_host};
 
+use self::protocol::Report;
 use crate::db::Db;
 use crate::guest_store::Guests;
 use crate::guests::GuestView;
@@ -35,6 +36,8 @@ struct Agent {
     identity: i64,
     key_hash: Vec<u8>,
     looked_at: i64,
+    /// The last one, and when it came.
+    report: Option<(i64, Report)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -57,10 +60,13 @@ pub struct Agents {
 impl Agents {
     pub async fn load(db: Db, guests: Guests) -> Result<Agents> {
         let rows = db.call(|connection| {
-            let sql = "SELECT node_id, vmid, identity, key_hash FROM agents";
+            let sql = "SELECT node_id, vmid, identity, key_hash, report FROM agents";
             let mut statement = connection.prepare(sql)?;
             let rows = statement.query_map([], |row| {
+                let report: Option<String> = row.get(4)?;
                 let agent = Agent {
+                    // Another version may have written it in another way.
+                    report: report.and_then(|text| serde_json::from_str(&text).ok()),
                     identity: row.get(2)?,
                     key_hash: row.get(3)?,
                     looked_at: 0,
@@ -122,6 +128,7 @@ impl Agents {
             identity: code.identity,
             key_hash: sha256(&key),
             looked_at: 0,
+            report: None,
         };
         let (identity, key_hash) = (agent.identity, agent.key_hash.clone());
         let insert = self.db.call(move |connection| {
@@ -146,6 +153,26 @@ impl Agents {
             Some(identity) if identity == agent.identity => Ok(*place),
             Some(_) => Err(Unknown::Key),
         }
+    }
+
+    /// What the agent of this guest found last, and when.
+    pub fn report(&self, place: Place) -> Option<(i64, Report)> {
+        lock(&self.agents).get(&place)?.report.clone()
+    }
+
+    pub async fn set_report(&self, place: Place, report: Report, now: i64) -> Result<()> {
+        let report = (now, report);
+        let text = serde_json::to_string(&report)?;
+        let update = self.db.call(move |connection| {
+            let sql = "UPDATE agents SET report = ?3 WHERE node_id = ?1 AND vmid = ?2";
+            connection.execute(sql, params![place.0, place.1, text])?;
+            Ok(())
+        });
+        update.await?;
+        if let Some(agent) = lock(&self.agents).get_mut(&place) {
+            agent.report = Some(report);
+        }
+        Ok(())
     }
 
     /// Whether it is time to look again at the configuration of this guest.
