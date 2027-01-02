@@ -4,6 +4,11 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- In a narrow or short widget of a node, the last line no longer covers the charts, and the texts stay inside their tile.
+- Many disks scroll in their own tile and no longer make the others taller.
+
 ## [0.8.0] - 2027-01-02
 
 ### Added
