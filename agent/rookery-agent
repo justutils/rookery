@@ -12,9 +12,17 @@ set -u
 ROOT=
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 VERSION=1
+# Seconds between two messages during an update.
+PAUSE=5
+# Seconds that the DNS and the DHCP have to come back after an update.
+PATIENCE=60
+DNS_PORT=53
 LC_ALL=C
 DEBIAN_FRONTEND=noninteractive
-export PATH LC_ALL DEBIAN_FRONTEND
+APT_LISTCHANGES_FRONTEND=none
+# It only lists the services with old libraries. Restarting them could stop this agent.
+NEEDRESTART_MODE=l
+export PATH LC_ALL DEBIAN_FRONTEND APT_LISTCHANGES_FRONTEND NEEDRESTART_MODE
 umask 077
 
 HOME_DIR=$ROOT/etc/rookery/agent
@@ -70,7 +78,8 @@ call() {
 #   check   writes a line for each update: "name, old version, new version, flags", with tabs.
 #           The flags are "security" and "hand", for what the update does not install
 #   update  installs them
-#   verify  succeeds if they are really installed
+#   verify  succeeds if they are really installed. $EXPECTED is a file with what "check" wrote
+#           before the update. The exit code of "update" counts nothing
 
 apt_detect() { printf 'Packages\tyes\n'; }
 
@@ -96,6 +105,21 @@ apt_waiting() {
       if (FILENAME == ARGV[2]) flags = flags (flags ? "," : "") "hand"
       printf "%s\t%s\t%s\t%s\n", name, old, new, flags
     }' "$WORK/upgrade" "$WORK/all"
+}
+
+# The present configuration files stay. The new ones are written next to them.
+apt_update() {
+  apt-get -y -o DPkg::Lock::Timeout=600 -o Dpkg::Use-Pty=0 \
+    -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+    --with-new-pkgs upgrade
+}
+
+apt_verify() {
+  broken=$(dpkg --audit 2>&1)
+  [ -z "$broken" ] || { printf '%s\n' "$broken"; say "Some packages are half installed"; return 1; }
+  apt_waiting > "$WORK/after" || return 1
+  left=$(grep -Fx -f "$WORK/after" "$EXPECTED" | awk -F '\t' '$4 !~ /hand/ { print $1 }')
+  [ -z "$left" ] || { say "Not installed:" $left; return 1; }
 }
 
 # The folder of Pi-hole belongs to its own user, so the file is read and never run.
@@ -129,6 +153,17 @@ pihole_check() {
     case $part in CORE) name=Core ;; WEB) name=Web ;; *) name=FTL ;; esac
     printf '%s\t%s\t%s\t\n' $name "$old" "$new"
   done
+}
+
+pihole_update() { pihole -up; }
+
+pihole_verify() {
+  timeout 120 pihole updatechecker > /dev/null 2>&1
+  while IFS=$TAB read -r name old new rest; do
+    case $name in Core) part=CORE ;; Web) part=WEB ;; *) part=FTL ;; esac
+    now=$(pihole_value ${part}_VERSION)
+    [ "$now" = "$new" ] || { say "$name is $now and not $new"; return 1; }
+  done < "$EXPECTED"
 }
 
 # Whoever can write a source becomes root with it.
@@ -191,6 +226,121 @@ services() {
   ! listens 0043 "$net/udp" || echo dhcp
 }
 
+# Asks each address of this guest for "localhost", which needs no other server. Any answer is good.
+dns_answers() {
+  # shellcheck disable=SC2046
+  timeout 10 perl -MIO::Socket::INET -MIO::Select -e '
+    my $port = shift;
+    for my $address (grep { /^[0-9.]+$/ } @ARGV) {
+      my $socket = IO::Socket::INET->new(PeerAddr => $address, PeerPort => $port, Proto => "udp")
+        or next;
+      $socket->send(pack("n6", 7, 256, 1, 0, 0, 0) . "\x09localhost\0" . pack("n2", 1, 1)) or next;
+      my $answer = "";
+      $socket->recv($answer, 512) if IO::Select->new($socket)->can_read(1);
+      exit 0 if substr($answer, 0, 2) eq pack("n", 7);
+    }
+    exit 1' "$DNS_PORT" $(hostname -I) 2> /dev/null
+}
+
+# What the network has from this guest now. A DNS that did not answer before is not asked after.
+serves() {
+  services
+  ! services | grep -q dns || ! dns_answers || echo answers
+}
+
+still_serves() {
+  tries=0
+  while :; do
+    serves > "$WORK/serves"
+    [ -n "$(grep -vFx -f "$WORK/serves" "$WORK/served")" ] || return 0
+    tries=$((tries + 1))
+    [ $tries -lt $PATIENCE ] || return 1
+    sleep 1
+  done
+}
+
+# --- The update --------------------------------------------------------------------------------
+# Three files tell what happened, also after a stop in the middle: "update" is written before
+# anything is installed, "output" grows, and "result" is the end.
+
+# ended OUTCOME REASON MESSAGE: writes the result. Rookery gets it with "deliver".
+ended() {
+  {
+    printf 'outcome\t%s\nreason\t%s\nmessage\t%s\n' "$1" "$2" "$(printf %s "$3" | tr '\t\n' '  ')"
+    [ "$1" != good ] || kept | sed "s/^/kept$TAB/"
+    echo
+    tail -c 262144 "$HOME_DIR/output"
+  } > "$HOME_DIR/result.new"
+  sync
+  mv "$HOME_DIR/result.new" "$HOME_DIR/result"
+}
+
+# The new configuration files that the update left next to the present ones.
+kept() {
+  find "$ROOT/etc" \( -name '*.dpkg-dist' -o -name '*.ucf-dist' \) -cnewer "$HOME_DIR/update" |
+    sed "s|^$ROOT||" | sort
+}
+
+# Sends the result of the last update, if Rookery does not have it yet.
+deliver() {
+  [ -e "$HOME_DIR/update" ] || return 0
+  # It began and it did not end. It is not tried again.
+  [ -e "$HOME_DIR/result" ] || ended interrupted '' ''
+  read -r number source < "$HOME_DIR/update"
+  call "result/$number" "$HOME_DIR/result" || return 1
+  # In this order, or a stop here would look like an interruption.
+  rm -f "$HOME_DIR/update"
+  rm -f "$HOME_DIR/result" "$HOME_DIR/output"
+}
+
+# While this works, Rookery sees what it writes.
+update() {
+  number=$1
+  source=$2
+  case $number in '' | *[!0-9]*) return ;; esac
+  printf '%s %s\n' "$number" "$source" > "$HOME_DIR/update"
+  : > "$HOME_DIR/output"
+  sync
+  rm -f "$HOME_DIR/checked"
+  if [ "$(setting updates)" != yes ] || ! sources | grep -qFx -e "$source" ||
+    ! source_do "$source" detect 2> /dev/null | grep -q "${TAB}yes\$"; then
+    ended bad not_allowed "This guest does not allow it"
+    return
+  fi
+  EXPECTED=$WORK/expected
+  export EXPECTED
+  serves > "$WORK/served"
+  if ! source_do "$source" check > "$EXPECTED" 2> "$WORK/problem"; then
+    cat "$WORK/problem" >> "$HOME_DIR/output"
+    ended bad not_verified "$(grep -v '^$' "$WORK/problem" | tail -n 1)"
+    return
+  fi
+  # Without the lock: a program that stays would keep it.
+  source_do "$source" update < /dev/null >> "$HOME_DIR/output" 2>&1 9>&- &
+  work=$!
+  sent=
+  ticks=0
+  while kill -0 $work 2> /dev/null; do
+    sleep $PAUSE
+    ticks=$((ticks + 1))
+    size=$(wc -c < "$HOME_DIR/output")
+    # Without news it still says each minute that it is there.
+    [ "$size" != "$sent" ] || [ $((ticks % 12)) = 0 ] || continue
+    tail -c 262144 "$HOME_DIR/output" > "$WORK/part"
+    ! call "progress/$number" "$WORK/part" || sent=$size
+  done
+  wait $work
+  printf '\nThe program ended with code %s\n' $? >> "$HOME_DIR/output"
+  if ! still_serves; then
+    ended bad service_missing ''
+  elif source_do "$source" verify >> "$HOME_DIR/output" 2> "$WORK/problem"; then
+    ended good '' ''
+  else
+    cat "$WORK/problem" >> "$HOME_DIR/output"
+    ended bad not_verified "$(grep -v '^$' "$WORK/problem" | tail -n 1)"
+  fi
+}
+
 # --- The report --------------------------------------------------------------------------------
 
 release() { sed -n "s/^$1=//p" "$ROOT/etc/os-release" | tr -d "\"'"; }
@@ -232,9 +382,14 @@ run() {
   open
   flock -n 9 || exit 0
   : > "$WORK/empty"
+  deliver || complain
   call ask "$WORK/empty" || complain
   rm -f "$HOME_DIR/problem"
-  read -r what < "$WORK/answer" || what=nothing
+  read -r what number source < "$WORK/answer" || what=nothing
+  if [ "$what" = update ]; then
+    update "$number" "$source"
+    deliver || complain
+  fi
   if [ "$what" = check ] || [ ! -e "$HOME_DIR/checked" ] ||
     [ -n "$(find "$HOME_DIR/checked" -mmin +359)" ]; then
     check || complain

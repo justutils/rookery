@@ -2,6 +2,8 @@
 
 mod support;
 
+use std::time::Duration;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Output;
@@ -26,6 +28,7 @@ struct Machine {
 }
 
 impl Machine {
+    /// With updates that are quick to fail.
     fn new() -> Machine {
         let machine = Machine {
             root: tempfile::tempdir().unwrap(),
@@ -48,6 +51,13 @@ impl Machine {
         machine.write("apt-upgrade", UPGRADE);
         machine.write("apt-dist-upgrade", DIST_UPGRADE);
         machine.program("id", "echo 0");
+        machine.program("dpkg", "cat \"$ROOT/dpkg-audit\" 2> /dev/null; true");
+        machine.program("hostname", "echo 127.0.0.1");
+        // By hand is what stays.
+        machine.write(
+            "upgrade",
+            "echo installing; sed -i /big-thing/!d \"$ROOT/apt-upgrade\" \"$ROOT/apt-dist-upgrade\"",
+        );
         machine.program("systemctl", "echo \"$*\" >> \"$ROOT/systemctl-calls\"");
         machine.program(
             "apt-get",
@@ -56,6 +66,7 @@ case \" $* \" in
 *' update '*) [ ! -e \"$ROOT/apt-broken\" ] || { echo 'E: no mirror' >&2; exit 100; } ;;
 *' -s '*' upgrade '*) cat \"$ROOT/apt-upgrade\" ;;
 *' -s dist-upgrade '*) cat \"$ROOT/apt-dist-upgrade\" ;;
+*' upgrade '*) . \"$ROOT/upgrade\" ;;
 *) exit 1 ;;
 esac",
         );
@@ -66,6 +77,15 @@ esac",
         let script = SCRIPT.lines().map(|line| {
             if line == "ROOT=" {
                 format!("ROOT='{}'; export ROOT", machine.root.path().display())
+            } else if line == "PAUSE=5" {
+                "PAUSE=0.1".to_owned()
+            } else if line == "PATIENCE=60" {
+                "PATIENCE=2".to_owned()
+            } else if line == "DNS_PORT=53" {
+                format!(
+                    "DNS_PORT=$(cat '{}' 2> /dev/null)",
+                    machine.path("dns-port").display()
+                )
             } else if line.starts_with("PATH=") {
                 format!("PATH='{path}'")
             } else {
@@ -392,4 +412,290 @@ async fn not_a_known_system() {
         assert!(!machine.path("etc/rookery").exists());
         assert!(!machine.path("apt-calls").exists());
     }
+}
+
+/// A guest whose agent can install, and a page that asks for it.
+struct Installing {
+    server: TestServer,
+    fake: FakePve,
+    machine: Machine,
+    cookie: String,
+    id: i64,
+}
+
+impl Installing {
+    async fn new(machine: Machine) -> Installing {
+        let (server, fake) = (TestServer::start().await, FakePve::start().await);
+        let admin = server.set_up().await;
+        let cookie = admin.cookie.clone();
+        let id = add(&admin, &fake).await;
+        let invitation = invited(&admin, id).await;
+        let done = machine.install(&invitation, &server, "yes").await;
+        assert!(done.status.success(), "{}", text(&done));
+        Installing {
+            server,
+            fake,
+            machine,
+            cookie,
+            id,
+        }
+    }
+
+    async fn ask(&self, source: &str) -> i64 {
+        let admin = self.server.with_cookie(self.cookie.clone()).await;
+        let path = format!("/api/nodes/{}/guests/102/updates/install", self.id);
+        let body = json!({ "source": source, "snapshot": false });
+        let (status, job) = admin.send(reqwest::Method::POST, &path, body).await;
+        assert_eq!(status, 202, "{job}");
+        job["id"].as_i64().unwrap()
+    }
+
+    fn job(&self, id: i64) -> Value {
+        let jobs = self.server.state.jobs.snapshot();
+        json!(jobs.iter().find(|job| job.id == id))
+    }
+
+    async fn output(&self, id: i64) -> String {
+        self.server.state.jobs.output(id).await.unwrap()
+    }
+
+    /// Asks for an update, runs the agent once, and says how it ended.
+    async fn update(&self, source: &str) -> (Value, String) {
+        let id = self.ask(source).await;
+        let ran = self.machine.run(&["run"]).await;
+        assert!(ran.status.success(), "{}", text(&ran));
+        (self.job(id), self.output(id).await)
+    }
+
+    async fn until(&self, what: impl AsyncFn() -> bool) {
+        for _ in 0..500 {
+            if what().await {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("it never happened");
+    }
+}
+
+fn how(job: &Value) -> (&str, &str) {
+    let text = |name: &str| job[name].as_str().unwrap_or_default();
+    (text("outcome"), text("reason"))
+}
+
+#[tokio::test]
+async fn update_is_told_while_it_runs() {
+    let all = Installing::new(Machine::new()).await;
+    let gate = "echo first; while [ ! -e \"$ROOT/go\" ]; do sleep 0.05; done; echo last
+sed -i /big-thing/!d \"$ROOT/apt-upgrade\" \"$ROOT/apt-dist-upgrade\"";
+    all.machine.write("upgrade", gate);
+    let id = all.ask("apt").await;
+    let work = async {
+        all.until(async || all.output(id).await.contains("first"))
+            .await;
+        assert_eq!(all.job(id)["step"], "running");
+        // Another run of the timer does nothing meanwhile.
+        assert!(all.machine.run(&["run"]).await.status.success());
+        all.machine.write("go", "");
+    };
+    let (ran, ()) = tokio::join!(all.machine.run(&["run"]), work);
+    assert!(ran.status.success(), "{}", text(&ran));
+    assert_eq!(how(&all.job(id)), ("ok", ""));
+    let output = all.output(id).await;
+    assert!(
+        output.contains("first\n") && output.contains("last\n"),
+        "{output}"
+    );
+    // The list is new at once.
+    let (_, report) = all.server.state.agents.report((all.id, 102)).unwrap();
+    assert_eq!(source(&report, "apt").items.len(), 1);
+    for file in ["update", "result", "output"] {
+        let file = format!("etc/rookery/agent/{file}");
+        assert!(!all.machine.path(&file).exists(), "{file}");
+    }
+}
+
+#[tokio::test]
+async fn apt_keeps_the_configuration() {
+    let machine = Machine::new();
+    machine.write("etc/old.conf.dpkg-dist", "");
+    let all = Installing::new(machine).await;
+    let upgrade = all.machine.read("upgrade");
+    let writes = "\necho > \"$ROOT/etc/new.conf.dpkg-dist\"; echo > \"$ROOT/etc/x.ucf-dist\"
+touch -d 2020-01-01 \"$ROOT/etc/x.ucf-dist\"; echo \"front $DEBIAN_FRONTEND $NEEDRESTART_MODE\"
+read -r line || echo no questions";
+    all.machine.write("upgrade", &(upgrade + writes));
+    let (job, output) = all.update("apt").await;
+    assert_eq!(how(&job), ("warning", "files_kept"));
+    let kept = json!(["/etc/new.conf.dpkg-dist", "/etc/x.ucf-dist"]);
+    assert_eq!(job["update"]["kept"], kept);
+    assert!(output.contains("front noninteractive l\nno questions\n"));
+    let calls = all.machine.read("apt-calls");
+    let real = |line: &&str| line.contains("upgrade") && !line.contains("-s");
+    let real: Vec<_> = calls.lines().filter(real).collect();
+    assert_eq!(real.len(), 1);
+    for option in [
+        "-y",
+        "--with-new-pkgs upgrade",
+        "--force-confdef",
+        "--force-confold",
+    ] {
+        assert!(real[0].contains(option), "{}", real[0]);
+    }
+}
+
+#[tokio::test]
+async fn apt_is_verified() {
+    let all = Installing::new(Machine::new()).await;
+    let good = all.machine.read("upgrade");
+    all.machine.write("upgrade", "echo nothing done");
+    let (job, _) = all.update("apt").await;
+    assert_eq!(how(&job), ("failed", "not_verified"));
+    assert!(job["message"].as_str().unwrap().contains("bash"), "{job}");
+    all.machine.write("dpkg-audit", "half installed: bash\n");
+    all.machine.write("upgrade", &good);
+    let (job, _) = all.update("apt").await;
+    assert_eq!(how(&job), ("failed", "not_verified"));
+    std::fs::remove_file(all.machine.path("dpkg-audit")).unwrap();
+    all.machine.write("apt-upgrade", UPGRADE);
+    all.machine.write("upgrade", &(good + "; exit 100"));
+    assert_eq!(how(&all.update("apt").await.0), ("ok", ""));
+}
+
+#[tokio::test]
+async fn pihole_is_verified() {
+    let machine = Machine::new();
+    machine.with_pihole(VERSIONS);
+    let all = Installing::new(machine).await;
+    let (job, _) = all.update("pihole").await;
+    assert_eq!(how(&job), ("failed", "not_verified"));
+    // It ends with an error, but the version is the new one. Meanwhile a newer one came out.
+    let update = "echo \"$*\" >> \"$ROOT/pihole-calls\"
+[ \"$1\" = -up ] || exit 0
+sed -i 's/^CORE_VERSION=.*/CORE_VERSION=v6.2/; s/^GITHUB_CORE_VERSION=.*/GITHUB_CORE_VERSION=v6.3/' \
+  \"$ROOT/etc/pihole/versions\"
+exit 1";
+    all.machine.program("pihole", update);
+    assert_eq!(how(&all.update("pihole").await.0), ("ok", ""));
+    assert!(all.machine.read("pihole-calls").contains("-up\n"));
+}
+
+const DNS: &str = "  sl  local\n   1: 00000000:0035 00000000:0000 07 0\n";
+
+#[tokio::test]
+async fn service_must_come_back() {
+    let dns = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let port = dns.local_addr().unwrap().port();
+    let answers = tokio::spawn(async move {
+        let mut buffer = [0; 512];
+        loop {
+            let (size, from) = dns.recv_from(&mut buffer).await.unwrap();
+            assert!(size > 12 && buffer[12..size].starts_with(b"\x09localhost\0"));
+            buffer[2] |= 0x80;
+            dns.send_to(&buffer[..size], from).await.unwrap();
+        }
+    });
+    let machine = Machine::new();
+    machine.write("dns-port", &port.to_string());
+    machine.write("proc/net/udp", DNS);
+    let all = Installing::new(machine).await;
+    assert_eq!(how(&all.update("apt").await.0), ("ok", ""));
+    // It comes back late.
+    let good = all.machine.read("upgrade");
+    let late = "\necho > \"$ROOT/proc/net/udp\"
+(sleep 0.3; echo '   1: 00000000:0035 00000000:0000 07 0' > \"$ROOT/proc/net/udp\") &";
+    all.machine.write("upgrade", &(good.clone() + late));
+    assert_eq!(how(&all.update("apt").await.0), ("ok", ""));
+    let gone = good.clone() + "\necho > \"$ROOT/proc/net/udp\"";
+    all.machine.write("upgrade", &gone);
+    let (job, _) = all.update("apt").await;
+    assert_eq!(how(&job), ("failed", "service_missing"));
+    // It listens and says nothing.
+    all.machine.write("proc/net/udp", DNS);
+    all.machine
+        .write("upgrade", &(good + "; echo > \"$ROOT/stop\""));
+    let id = all.ask("apt").await;
+    let stop = async {
+        all.until(async || all.machine.path("stop").exists()).await;
+        answers.abort();
+    };
+    tokio::join!(all.machine.run(&["run"]), stop);
+    assert_eq!(how(&all.job(id)), ("failed", "service_missing"));
+}
+
+#[tokio::test]
+async fn never_twice() {
+    let all = Installing::new(Machine::new()).await;
+    all.machine.write(
+        "upgrade",
+        "echo begun >> \"$ROOT/begun\"; echo half; exec sleep 3",
+    );
+    let id = all.ask("apt").await;
+    let begun = all.until(async || all.output(id).await.contains("half"));
+    tokio::select! {
+        _ = all.machine.run(&["run"]) => panic!("it ended"),
+        () = begun => {}
+    }
+    assert_eq!(all.job(id)["step"], "running");
+    // A program of the killed agent can hold the lock for a moment more.
+    all.until(async || {
+        let ran = all.machine.run(&["run"]).await;
+        assert!(ran.status.success(), "{}", text(&ran));
+        all.job(id)["step"] == "done"
+    })
+    .await;
+    assert_eq!(how(&all.job(id)), ("unknown", "update_interrupted"));
+    assert!(all.output(id).await.contains("half"));
+    assert_eq!(all.machine.read("begun"), "begun\n");
+}
+
+#[tokio::test]
+async fn result_waits_for_rookery() {
+    let all = Installing::new(Machine::new()).await;
+    let settings = "etc/rookery/agent/settings";
+    let good = all.machine.read(settings);
+    let away = format!("\nsed -i 's/^pin .*/pin AAAA/' \"$ROOT/{settings}\"");
+    // The agent has read its settings already, so the address itself has to stop answering.
+    all.machine
+        .write("upgrade", &(all.machine.read("upgrade") + &away));
+    all.machine.program(
+        "curl",
+        "! grep -q AAAA \"$ROOT/etc/rookery/agent/settings\" || exit 7\nexec /usr/bin/curl \"$@\"",
+    );
+    let id = all.ask("apt").await;
+    let ran = all.machine.run(&["run"]).await;
+    assert!(ran.status.success(), "{}", text(&ran));
+    assert_eq!(all.job(id)["step"], "running");
+    assert!(all.machine.path("etc/rookery/agent/result").exists());
+    all.machine.run(&["run"]).await;
+    assert!(all.machine.path("etc/rookery/agent/result").exists());
+    all.machine.write(settings, &good);
+    all.machine.run(&["run"]).await;
+    assert_eq!(how(&all.job(id)), ("ok", ""));
+    assert!(!all.machine.path("etc/rookery/agent/result").exists());
+    drop(all.fake);
+}
+
+#[tokio::test]
+async fn updates_not_allowed() {
+    let machine = Machine::new();
+    machine.with_pihole(VERSIONS);
+    let all = Installing::new(machine).await;
+    let settings = "etc/rookery/agent/settings";
+    let allowed = all.machine.read(settings);
+    // Rookery believes that it may. The guest decides.
+    let no = allowed.replace("updates yes", "updates no");
+    all.machine.write(settings, &no);
+    let (job, _) = all.update("apt").await;
+    assert_eq!(how(&job), ("failed", "not_allowed"));
+    all.machine.write(settings, &allowed);
+    all.machine.run(&["check"]).await;
+    let special = VERSIONS.replacen("FTL_BRANCH=master", "FTL_BRANCH=development", 1);
+    let id = all.ask("pihole").await;
+    all.machine.write("etc/pihole/versions", &special);
+    all.machine.run(&["run"]).await;
+    assert_eq!(how(&all.job(id)), ("failed", "not_allowed"));
+    let calls = all.machine.read("apt-calls");
+    assert!(!calls.contains("--force-confold"));
+    assert!(!all.machine.read("pihole-calls").contains("-up"));
 }
