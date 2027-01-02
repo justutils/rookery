@@ -1,5 +1,6 @@
 //! What Rookery says about a VM or a container. No network and no database here.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
@@ -29,7 +30,7 @@ pub enum GuestState {
 }
 
 /// A service that the network needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Label {
     Dns,
@@ -78,9 +79,14 @@ pub struct GuestView {
     /// Tells it from others that had or will have its ID. It is empty while nobody knows, and
     /// a text because JavaScript has no numbers this large.
     pub identity: String,
+    /// Its system is, or can be, one that the agent knows.
+    pub can_have_agent: bool,
     pub state: GuestState,
     pub mode: GuestMode,
+    /// What counts: what the user chose, and what the agent found for the rest.
     pub labels: Vec<Label>,
+    pub chosen: BTreeMap<Label, bool>,
+    pub found: Vec<Label>,
     pub links: Vec<Link>,
     pub networks: Vec<Network>,
     pub address_problem: Option<AddressProblem>,
@@ -92,6 +98,16 @@ pub struct NodeGuests {
     /// When the list was read. Missing if it never was.
     pub at: Option<i64>,
     pub guests: Vec<GuestView>,
+}
+
+/// Proxmox knows the distribution of a container, and only the family of a VM.
+pub fn can_have_agent(guest: &GuestStatus, system: Option<&str>) -> bool {
+    let known = match (guest.kind, system) {
+        (_, None) => true,
+        (GuestKind::Container, Some(system)) => matches!(system, "debian" | "ubuntu" | "unmanaged"),
+        (GuestKind::Vm, Some(system)) => matches!(system, "l26" | "other"),
+    };
+    known && !guest.template
 }
 
 pub fn next_state(

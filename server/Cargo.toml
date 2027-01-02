@@ -1,6 +1,6 @@
 [package]
 name = "rookery"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 description = "A light console for independent Proxmox VE nodes"
@@ -39,6 +39,7 @@ x509-parser = "0.18"
 flate2 = "1"
 reqwest = { version = "0.13", default-features = false, features = ["http2"] }
 tempfile = "3"
+tokio = { version = "1", features = ["process"] }
 
 [package.metadata.deb]
 maintainer = "just:utils <https://github.com/justutils>"

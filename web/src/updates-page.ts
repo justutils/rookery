@@ -1,6 +1,8 @@
 import { call, messageOf } from "./api.ts";
 import { changeText, sourceOf, versionText } from "./changes.ts";
 import { h } from "./dom.ts";
+import { guestAddress } from "./guest-actions.ts";
+import { agentNotes, agentOf, checkedText, guestCountText } from "./guest-updates.ts";
 import { openHistory } from "./history-dialog.ts";
 import { counted, moment, t } from "./i18n.ts";
 import { askRoot } from "./password-dialog.ts";
@@ -121,6 +123,7 @@ export function updatesPage(store: Store): Page {
         on && view.pve_version !== null && !hasHistory(view.pve_version) && h("p", { class: "hint" }, t("updates.needs_new")),
       );
       section.drawPackages(found?.packages ?? NONE, changes.get(id) ?? NONE);
+      section.drawGuests(guestsPart(store, view));
       return section.element;
     });
     const same = elements.length === list.children.length && elements.every((one, at) => one === list.children[at]);
@@ -146,15 +149,44 @@ export function updatesPage(store: Store): Page {
   };
 }
 
+/** The guests of a node that have something to say, and how many have no agent. */
+function guestsPart(store: Store, { node }: NodeView): HTMLElement | false {
+  const own = store.guests.get(node.id)?.guests.filter(({ status }) => !status.template) ?? [];
+  const found = own.flatMap((guest) => {
+    const now = agentOf(store, node.id, guest.status.vmid);
+    return now ? [{ guest, now }] : [];
+  });
+  const missing = own.filter((guest) => guest.can_have_agent && !found.some((one) => one.guest === guest)).length;
+  if (found.length === 0 && missing === 0) return false;
+  found.sort((a, b) => b.now.security - a.now.security || b.now.count - a.now.count);
+  return h(
+    "div",
+    { class: "guest-updates" },
+    h("h3", {}, t("kind.guests")),
+    found.length > 0 && h("ul", { class: "packages", "aria-label": t("kind.guests") }, ...found.map(({ guest, now }) => {
+      const { name, vmid, running } = guest.status;
+      return h(
+        "li",
+        { class: running ? null : "off" },
+        h("a", { href: `${guestAddress(node.id, vmid)}?tab=updates`, "data-focus": `${node.id}-${vmid}-updates` }, name),
+        h("div", {}, h("p", { class: now.security > 0 ? "attention" : null }, guestCountText(now)), ...agentNotes(now, running)),
+        checkedText(now),
+      );
+    })),
+    missing > 0 && h("p", { class: "hint" }, t(missing === 1 ? "agent.missing.one" : "agent.missing.other", { count: missing })),
+  );
+}
+
 const NONE: never[] = [];
 
 function newSection(id: number, opened: Set<string>) {
-  const [state, packages] = [h("div", {}), h("div", {})];
+  const [state, packages, guests] = [h("div", {}), h("div", {}), h("div", {})];
   const draw = drawer(packages);
   let shown: unknown[] = [];
   return {
-    element: h("section", {}, state, packages),
+    element: h("section", {}, state, packages, guests),
     drawState: drawer(state),
+    drawGuests: drawer(guests),
     /** The changelogs can be long, so they are compared only after they were read again. */
     drawPackages: (own: Package[], changes: Changes[]) => {
       if (shown[0] === own && shown[1] === changes) return;

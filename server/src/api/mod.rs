@@ -1,5 +1,6 @@
 //! HTTP routes.
 
+mod agent;
 mod assets;
 mod auth;
 mod authority;
@@ -9,6 +10,7 @@ mod create;
 mod dashboard;
 mod error;
 mod events;
+mod guest_updates;
 mod guests;
 mod jobs;
 mod logs;
@@ -42,6 +44,7 @@ pub fn router(state: AppState) -> Router {
         .route("/logout", post(auth::logout))
         .route("/events", get(events::events))
         .route("/updates", get(updates::list))
+        .route("/guest-updates", get(guest_updates::list))
         .route("/dashboard", get(dashboard::get).put(dashboard::save))
         .route("/nodes", get(nodes::list).post(nodes::create))
         .route("/nodes/probe", post(nodes::probe))
@@ -59,6 +62,19 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/nodes/{id}/guests/{vmid}",
             get(guests::get).put(guests::choose).delete(guests::delete),
+        )
+        .route(
+            "/nodes/{id}/guests/{vmid}/agent",
+            post(agent::invite).delete(agent::remove),
+        )
+        .route("/nodes/{id}/guests/{vmid}/updates", get(guest_updates::get))
+        .route(
+            "/nodes/{id}/guests/{vmid}/updates/check",
+            post(guest_updates::check),
+        )
+        .route(
+            "/nodes/{id}/guests/{vmid}/updates/install",
+            post(guest_updates::install),
         )
         .route("/nodes/{id}/guests/{vmid}/start", post(jobs::start))
         .route("/nodes/{id}/guests/{vmid}/shutdown", post(jobs::shutdown))
@@ -104,6 +120,7 @@ pub fn router(state: AppState) -> Router {
             put(config::save_devices),
         )
         .route("/jobs/{id}", delete(jobs::dismiss))
+        .route("/jobs/{id}/output", get(jobs::output))
         .route("/nodes/{id}/task-list", get(logs::tasks))
         .route("/nodes/{id}/task-log", get(logs::task_text))
         .route("/nodes/{id}/journal", get(logs::journal))
@@ -137,8 +154,18 @@ pub fn router(state: AppState) -> Router {
         .route("/nodes/{id}/dismiss", post(power::dismiss))
         .fallback(unknown)
         .layer(DefaultBodyLimit::max(64 * 1024));
+    let agent = Router::new()
+        .route("/v1/join", post(agent::join))
+        .route("/v1/ask", post(agent::ask))
+        .route("/v1/report", post(agent::report))
+        .route("/v1/progress/{number}", post(agent::progress))
+        .route("/v1/result/{number}", post(agent::result))
+        .route("/install", get(agent::script))
+        .fallback(unknown)
+        .layer(DefaultBodyLimit::max(512 * 1024));
     Router::new()
         .nest("/api", api)
+        .nest("/agent", agent)
         .fallback(assets::serve)
         .layer(middleware::from_fn(security_headers))
         .merge(gateway())

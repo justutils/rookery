@@ -175,6 +175,7 @@ impl Ask<'_> {
         match error.downcast_ref() {
             Some(PowerError::Busy) => return Err(Fault::Busy),
             Some(PowerError::Updating) => return Err(Fault::Updating),
+            Some(PowerError::GuestUpdating) => return Err(Fault::GuestUpdating),
             _ => {}
         }
         Err(match error.downcast_ref() {

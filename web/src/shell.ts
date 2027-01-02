@@ -12,7 +12,7 @@ import { menuButton } from "./menu.ts";
 import { settingsPage } from "./settings-page.ts";
 import type { Store } from "./store.ts";
 import { tokensPage } from "./tokens-page.ts";
-import { serversWithUpdates } from "./updates.ts";
+import { waiting as waitingUpdates } from "./updates.ts";
 import { updatesPage } from "./updates-page.ts";
 
 export interface Page {
@@ -123,10 +123,10 @@ export function openShell(store: Store, logout: () => Promise<void>): { element:
     alarms.hidden = off === 0;
     if (off === 0) guests.removeAttribute("aria-label");
     else guests.setAttribute("aria-label", t("nav.guests_alarm", { count: counted("alarm", off) }));
-    const servers = serversWithUpdates(store.updates);
-    count.textContent = String(servers);
-    count.hidden = servers === 0;
-    const label = servers === 0 ? t("nav.updates") : t("nav.updates_count", { count: counted("server", servers) });
+    const machines = waitingUpdates(store.updates, store.guestUpdates);
+    count.textContent = String(machines);
+    count.hidden = machines === 0;
+    const label = machines === 0 ? t("nav.updates") : t("nav.updates_count", { count: machines });
     updates.setAttribute("aria-label", label);
     waiting.textContent = count.textContent;
     waiting.hidden = count.hidden;

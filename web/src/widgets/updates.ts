@@ -10,12 +10,16 @@ import type { WidgetView } from "./scope.ts";
 export function updatesWidget(widget: Widget, store: Store): WidgetView {
   const view = groups(widget, store, (view) => {
     const found = store.updates.find((updates) => updates.node_id === view.node.id);
-    if (!found) return { at: undefined, content: [h("p", { class: "hint" }, t("metric.none"))] };
+    const waiting = store.guestUpdates.filter((one) => one.node_id === view.node.id && one.count > 0).length;
+    const guests = waiting > 0
+      ? [h("p", {}, h("a", { href: "#/updates" }, t(waiting === 1 ? "agent.waiting_guests.one" : "agent.waiting_guests.other", { count: waiting })))]
+      : [];
+    if (!found) return { at: undefined, content: [h("p", { class: "hint" }, t("metric.none")), ...guests] };
     const work = workText(found);
     const count = found.count > 0 || work || isUnknown(found)
       ? h("a", { href: "#/updates" }, work ?? countText(found))
       : h("span", {}, countText(found));
-    return { at: found.read_at, content: [h("p", {}, count), ...updateFacts(found)] };
+    return { at: found.read_at, content: [h("p", {}, count), ...updateFacts(found), ...guests] };
   }, true);
   return { ...view, head: seeAll("#/updates") };
 }

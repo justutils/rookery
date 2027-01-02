@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod agent;
 #[allow(dead_code)]
 pub mod client;
 pub mod fake_console;
@@ -50,6 +51,7 @@ pub fn config(data_dir: &Path) -> Config {
             follow: Duration::from_millis(10),
             keep_alive: Duration::from_millis(100),
             wrong_token: Duration::from_millis(200),
+            shell: Duration::from_secs(4),
         },
     }
 }
@@ -186,7 +188,7 @@ impl TestServer {
 
 /// A logged in browser.
 pub struct Admin<'a> {
-    server: &'a TestServer,
+    pub server: &'a TestServer,
     pub cookie: String,
     pub csrf: String,
 }
@@ -258,6 +260,7 @@ pub fn downgrade(connection: &rusqlite::Connection, version: u32) {
          ALTER TABLE guests DROP COLUMN identity;",
         "DROP TABLE api_tasks;",
         "DROP TABLE upgrades;",
+        "DROP TABLE agents; ALTER TABLE jobs DROP COLUMN output;",
     ];
     for sql in undo[version as usize - 1..].iter().rev() {
         connection.execute_batch(sql).unwrap();

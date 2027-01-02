@@ -1,4 +1,4 @@
-import type { Dashboard, Job, NodeGuests, NodeView, Readings, Settings, UpdateSummary } from "./types.ts";
+import type { Dashboard, GuestUpdates, Job, NodeGuests, NodeView, Readings, Settings, UpdateSummary } from "./types.ts";
 
 /** What the server says, shared by the open page and its widgets. */
 export interface Store {
@@ -9,6 +9,7 @@ export interface Store {
   jobs: Job[];
   settings: Settings;
   updates: UpdateSummary[];
+  guestUpdates: GuestUpdates[];
   dashboard: Dashboard | null;
   connected: boolean;
   /** Runs after every change. It returns how to stop. */
@@ -35,6 +36,7 @@ export function createStore(): StoreFeed {
     jobs: [],
     settings: { node_off: "ask" },
     updates: [],
+    guestUpdates: [],
     dashboard: null,
     connected: true,
     onChange: (run) => {
@@ -77,6 +79,10 @@ export function createStore(): StoreFeed {
     },
     updates: (data: unknown) => {
       store.updates = data as UpdateSummary[];
+      changed();
+    },
+    guest_updates: (data: unknown) => {
+      store.guestUpdates = data as GuestUpdates[];
       changed();
     },
     dashboard: (data: unknown) => store.setDashboard(data as Dashboard),

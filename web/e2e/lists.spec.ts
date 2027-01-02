@@ -12,7 +12,7 @@ const dashboard = (page: Page) => page.getByRole("link", { name: "Dashboard" }).
 test("the icon counts nodes and opens the list", async ({ page }) => {
   await setUp(page);
   await add(page, 0, "node-a");
-  await page.getByRole("link", { name: "Updates: 1 node", exact: true }).click();
+  await page.getByRole("link", { name: "Updates: 1", exact: true }).click();
   const list = page.getByRole("region", { name: "node-a" });
   await expect(list.getByText("3 packages")).toBeVisible();
   await expect(list.getByText("pve-manager")).toBeVisible();

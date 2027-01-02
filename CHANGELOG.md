@@ -4,6 +4,20 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-02
+
+### Added
+
+- The updates of VMs and containers with Debian and Ubuntu. A small agent in the guest finds them, and you install it with one command that the page of the guest gives.
+- Install these updates from Rookery, after a snapshot if you want one. It works only if you allow it in the guest. The output is in the page, and at the end the agent checks that the packages are installed and that DNS and DHCP are back.
+- Pi-hole is found by itself, and your own programs can have a source too. The [guide](docs/updates-of-guests.md) has an example.
+- The agent also tells which guests provide DNS and DHCP, for the warnings. A choice made by hand wins.
+- The page of the updates, the number in the menu and the widget count the guests too.
+
+### Fixed
+
+- The installation of updates waits up to 40 seconds for the shell of a slow node. Before, it gave up after 10 and what it typed too early could be lost. If the shell still does not answer, the message shows what it wrote.
+
 ## [0.6.1] - 2027-01-01
 
 ### Fixed

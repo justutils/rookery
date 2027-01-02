@@ -16,6 +16,7 @@ Rookery is for people who manage several Proxmox VE nodes that are not joined in
 - Power nodes on with Wake-on-LAN, shut them down and reboot them. Before a shutdown you see which VMs and containers will stop.
 - Arrange a dashboard of widgets. Each node has one with its state, CPU, RAM, network, disks, guests and updates together, and you choose what it shows. Others list VMs and containers, updates, recent tasks and log. A node that is off stays there in grey, with its last values.
 - See which packages each node can update and what changes in them, check for new ones and install them in a terminal, with the password of `root@pam`. The history shows what was installed.
+- See the updates of Debian and Ubuntu guests, of Pi-hole and of your own programs, and install them after a snapshot. A small agent in each guest does it, only if you allow it there.
 - See every VM and container with its MAC and IP addresses, and decide for each one whether being off is an error.
 - Start, shut down, reboot and stop guests. Starting one on a node that is off can power on the node first.
 - Make, delete and roll back snapshots.
@@ -29,11 +30,10 @@ Rookery is for people who manage several Proxmox VE nodes that are not joined in
 - Create API tokens with the privileges of Proxmox, and call Rookery in the format of PDM, or in the one of Proxmox VE as if all your nodes were one cluster.
 - English and Italian, light and dark, desktop and phone.
 
-The [installation guide](docs/installation.md) covers the server and the permissions that it needs on each node. The [guide to guests](docs/guests.md) explains how to create, change and delete them. The [API guide](docs/api.md) lists the calls that programs can use.
+The [installation guide](docs/installation.md) covers the server and the permissions that it needs on each node. The [guide to guests](docs/guests.md) explains how to create, change and delete them. The [guide to their updates](docs/updates-of-guests.md) explains the agent. The [API guide](docs/api.md) lists the calls that programs can use.
 
 ## Planned
 
-- See and install the updates of guests.
 - Search, saved views and actions on many guests at once.
 - Move guests from one node to another.
 - Shell of a node, network and firewall.

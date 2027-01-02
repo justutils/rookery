@@ -1,14 +1,15 @@
 /** Rules about updates. No DOM here. */
 
 import { counted, t } from "./i18n.ts";
-import type { Outcome, Package, Transaction, UpdateSummary } from "./types.ts";
+import type { GuestUpdates, Outcome, Package, Transaction, UpdateSummary } from "./types.ts";
 
 const OLD_SECONDS = 48 * 3600;
 /** The first version of Proxmox that tells its history and the changes of the packages. */
 const HISTORY = [9, 2, 31];
 
-export function serversWithUpdates(updates: UpdateSummary[]): number {
-  return updates.filter((node) => node.count > 0).length;
+/** The nodes and the guests that have something to update. */
+export function waiting(nodes: UpdateSummary[], guests: GuestUpdates[]): number {
+  return [...nodes, ...guests].filter(({ count }) => count > 0).length;
 }
 
 /** Proxmox looks for updates every day. After two, something is wrong. */

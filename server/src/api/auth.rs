@@ -208,7 +208,7 @@ pub(super) fn same_origin(uri: &Uri, headers: &HeaderMap) -> Result<(), ApiError
     ))
 }
 
-fn begin_attempt(state: &AppState, client: SocketAddr) -> Result<(), ApiError> {
+pub(super) fn begin_attempt(state: &AppState, client: SocketAddr) -> Result<(), ApiError> {
     state
         .auth
         .begin_attempt(client.ip(), state.clock.now())

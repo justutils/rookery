@@ -13,7 +13,7 @@ use crate::db::Db;
 use crate::guest_settings::listed_name;
 use crate::guests::{
     AddressProblem, GuestMode, GuestView, Label, Link, Network, NodeGuests, READINGS_BEFORE_ALARM,
-    born, is_replaced, is_same_guest, networks, next_state,
+    born, can_have_agent, is_replaced, is_same_guest, networks, next_state,
 };
 use crate::pve::{GuestConfig, GuestId, GuestKind, GuestStatus, Interface};
 use crate::secrets::random;
@@ -71,7 +71,8 @@ struct Entry {
 struct Choices {
     mode: GuestMode,
     stopped_by_user: bool,
-    labels: Vec<Label>,
+    /// Also "no" is a choice, against what the agent found.
+    chosen: BTreeMap<Label, bool>,
     links: Vec<Link>,
     /// Another one for each new guest, also with the ID and the name of an old one.
     /// 0 is no identity: no permission can be for this guest.
@@ -83,7 +84,7 @@ impl Default for Choices {
         Choices {
             mode: GuestMode::default(),
             stopped_by_user: false,
-            labels: Vec::new(),
+            chosen: BTreeMap::new(),
             links: Vec::new(),
             identity: new_identity(),
         }
@@ -107,6 +108,12 @@ struct Last {
     /// When Proxmox made it, if it says so.
     #[serde(default)]
     born: Option<String>,
+    /// The system inside, as the configuration says it.
+    #[serde(default)]
+    system: Option<String>,
+    /// The services that the agent found.
+    #[serde(default)]
+    found: Vec<Label>,
 }
 
 impl Entry {
@@ -116,6 +123,7 @@ impl Entry {
         let last = &mut self.last;
         if is_replaced(last.born.as_deref(), &last.networks, config) {
             self.choices.identity = new_identity();
+            last.found = Vec::new();
             last.networks = networks(config, None, &[], last.at);
             self.next_addresses = None;
             self.unsaved = true;
@@ -123,6 +131,9 @@ impl Entry {
         let born = born(config);
         self.unsaved |= last.born != born;
         last.born = born;
+        let system = config.values.get("ostype").cloned();
+        self.unsaved |= last.system != system;
+        last.system = system;
     }
 
     fn new(status: GuestStatus, at: i64) -> Entry {
@@ -136,6 +147,8 @@ impl Entry {
                 networks: Vec::new(),
                 address_problem: None,
                 born: None,
+                system: None,
+                found: Vec::new(),
             },
             stopped_readings: 0,
             next_addresses: None,
@@ -164,10 +177,19 @@ impl Entry {
             .any(|one| !one.addresses.is_empty());
         GuestView {
             state: next_state(online, status.running, mode, stopped, self.stopped_readings),
-            status,
             identity: self.identity().map_or(String::new(), |one| one.to_string()),
+            can_have_agent: can_have_agent(&status, self.last.system.as_deref()),
+            status,
             mode,
-            labels: self.choices.labels.clone(),
+            labels: [Label::Dns, Label::Dhcp]
+                .into_iter()
+                .filter(|label| {
+                    let chosen = self.choices.chosen.get(label).copied();
+                    chosen.unwrap_or_else(|| self.last.found.contains(label))
+                })
+                .collect(),
+            chosen: self.choices.chosen.clone(),
+            found: self.last.found.clone(),
             links: self.choices.links.clone(),
             networks: self.last.networks.clone(),
             address_problem: self.last.address_problem.filter(|_| !known),
@@ -283,7 +305,7 @@ impl Guests {
             let choices = Choices {
                 mode,
                 stopped_by_user,
-                labels: serde_json::from_str(&labels).unwrap_or_default(),
+                chosen: read_labels(&labels),
                 links: serde_json::from_str(&links).unwrap_or_default(),
                 identity,
             };
@@ -556,15 +578,23 @@ impl Guests {
         node_id: i64,
         vmid: u32,
         mode: GuestMode,
-        mut labels: Vec<Label>,
+        chosen: BTreeMap<Label, bool>,
     ) -> Result<GuestView> {
-        labels.sort_by_key(|label| *label as u8);
-        labels.dedup();
         self.decide(node_id, vmid, |choices| {
             choices.mode = mode;
-            choices.labels = labels;
+            choices.chosen = chosen;
         })
         .await
+    }
+
+    /// What the agent of this guest found.
+    pub(crate) fn set_found(&self, node_id: i64, vmid: u32, found: Vec<Label>) {
+        self.change(node_id, |book| {
+            if let Some(entry) = book.entries.get_mut(&vmid) {
+                entry.unsaved |= entry.last.found != found;
+                entry.last.found = found;
+            }
+        });
     }
 
     /// Remembers that the user stopped it. A list asked for before that must not undo it.
@@ -649,7 +679,7 @@ impl Guests {
         }
     }
 
-    async fn save(&self, node_id: i64) -> Result<()> {
+    pub(crate) async fn save(&self, node_id: i64) -> Result<()> {
         let books = self.books.clone();
         // The rows are taken with the database in hand, so an older copy never comes later.
         let write = move |connection: &mut rusqlite::Connection| {
@@ -697,6 +727,14 @@ impl Guests {
     }
 }
 
+/// Until version 0.6 there was only a list of those that were chosen.
+fn read_labels(text: &str) -> BTreeMap<Label, bool> {
+    let old = serde_json::from_str::<Vec<Label>>(text);
+    let old = old.map(|labels| labels.into_iter().map(|label| (label, true)).collect());
+    old.or_else(|_| serde_json::from_str(text))
+        .unwrap_or_default()
+}
+
 fn write_rows(
     connection: &mut rusqlite::Connection,
     node_id: i64,
@@ -721,7 +759,7 @@ fn write_rows(
                 vmid,
                 mode,
                 choices.stopped_by_user,
-                serde_json::to_string(&choices.labels)?,
+                serde_json::to_string(&choices.chosen)?,
                 serde_json::to_string(&choices.links)?,
                 serde_json::to_string(&entry.last)?,
                 choices.identity,

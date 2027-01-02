@@ -364,6 +364,7 @@ impl Found {
             Fault::NodeToken => Answer::error(500, "authentication failure\n"),
             Fault::Locked { guest, running } => Answer::error(500, &locked(guest, running, id)),
             Fault::Updating => Answer::error(500, "the node is installing updates\n"),
+            Fault::GuestUpdating => Answer::error(500, "a guest is installing updates\n"),
             Fault::Busy => Answer::error(500, "the node is already shutting down\n"),
             Fault::Internal(error) => internal(&error),
         }
@@ -389,7 +390,7 @@ pub fn locked(guest: GuestId, running: Action, id: &str) -> String {
         Action::Create => Some("create"),
         Action::Clone => Some("clone"),
         Action::Delete => Some("destroyed"),
-        Action::DiskAdd | Action::DiskGrow => None,
+        Action::DiskAdd | Action::DiskGrow | Action::Update => None,
         Action::Start | Action::Shutdown | Action::Stop | Action::Reboot => None,
     };
     let (kind, file) = match guest.kind {

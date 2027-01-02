@@ -43,6 +43,8 @@ pub enum Fault {
     Busy,
     /// The node is installing updates.
     Updating,
+    /// One of its guests is installing updates.
+    GuestUpdating,
     Internal(anyhow::Error),
 }
 

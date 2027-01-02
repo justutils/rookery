@@ -223,7 +223,7 @@ Someone who signs the certificates of internal services needs every guest to tru
 
 - The user pastes the **public** certificate of an authority they already have in Rookery's settings. Rookery shows its name, expiry and fingerprint. A private key is refused.
 - When creating a container, an option offers to trust it. The Proxmox API cannot write files in a container, so Rookery shows a command to paste into its console.
-- From stage 5 the agent can install it, on new and existing guests, always after a confirmation.
+- The agent does not install it. It would be a third action, and whoever controls Rookery could then make every guest trust a false site. The command to paste works on existing guests too.
 - The authority that each Proxmox node creates for its own page is not offered: it signs only that node.
 - Rookery does not create authorities in the first version. Whoever stole the private key could imitate any site for every device that trusts it.
 
@@ -259,7 +259,7 @@ For each machine: number of packages, a list with current and new versions, whet
 The Proxmox API does not know the packages inside guests, and it has no command to run programs in containers. Rookery therefore uses a small agent script inside the guest, the same for VMs and containers.
 
 - **Install the agent:** Rookery shows a command to paste into the guest's console, with a single-use code valid for 15 minutes.
-- **Communication:** the agent always contacts Rookery, over HTTPS, and checks the fingerprint of its certificate. No open port on the guest.
+- **Communication:** the agent always contacts Rookery, over HTTPS, and checks the public key of its certificate. No open port on the guest.
 - **Identity:** each guest has its own revocable key. It can only report its own data and read its own requests.
 - **What it can do:** two actions, the same for every source. Report updates and install them. It accepts no commands or parameters from Rookery.
 - **Frequency:** a full check every 6 hours, pending requests every minute.
@@ -267,6 +267,8 @@ The Proxmox API does not know the packages inside guests, and it has no command 
 - **Snapshot before updating:** offered and on by default when the storage allows it. If it fails, the update does not start. Rookery never deletes these snapshots by itself, but it shows them.
 - **Result:** full text and the real outcome. If the guest does not answer within 30 minutes, the outcome is "unknown", not "succeeded".
 - **Changed configuration files:** the existing version is kept and reported.
+- **Copies:** a cloned guest has the key of the first one. Rookery compares the network cards and refuses the copy.
+- **Nothing later:** if the agent does not take a request within 5 minutes, Rookery withdraws it.
 - **Supported systems:** Debian and Ubuntu. Others show "not supported", not "up to date". For systems that update themselves, such as Home Assistant OS, the user can save the guest's own web page as a link.
 - **Stated limit:** only what a source checks is visible. Rookery lists the active sources of each guest.
 - Without the agent, a guest shows "not checked".
@@ -293,7 +295,7 @@ Sources in the first version:
 | Source | `detect` | `check` | `update` | `verify` |
 |---|---|---|---|---|
 | `apt` | Debian or Ubuntu system | Pending packages | Package upgrade | No half-installed packages |
-| `pihole` | `pihole` command and `/etc/pihole/versions` exist | The versions file, which Pi-hole refreshes daily | `pihole -up` | Versions read again and equal to the expected ones |
+| `pihole` | `pihole` command and `/etc/pihole/versions` exist | The versions file, which Pi-hole refreshes daily | `pihole -up` | Versions read again and equal to the expected ones. The exit code of `pihole -up` says nothing |
 
 Common rules:
 

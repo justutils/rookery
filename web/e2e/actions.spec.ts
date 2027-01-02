@@ -76,10 +76,10 @@ test("a guest that serves the network has a warning", async ({ page }) => {
     await route.continue();
   });
   await page.getByLabel("DNS").check();
-  const both = page.waitForResponse((response) => response.request().postData()?.includes('"dns","dhcp"') ?? false);
+  const both = page.waitForResponse((response) => response.request().postData()?.includes('"chosen":{"dns":true,"dhcp":true}') ?? false);
   await page.getByLabel("DHCP").check();
   await both;
-  const one = page.waitForResponse((response) => response.request().postData()?.includes('["dns"]') ?? false);
+  const one = page.waitForResponse((response) => response.request().postData()?.includes('"dhcp":false') ?? false);
   await page.getByLabel("DHCP").uncheck();
   await one;
   await page.getByRole("button", { name: "Reboot" }).click();

@@ -12,6 +12,7 @@ import { bytes, duration, language, percent, t } from "./i18n.ts";
 import { ICONS } from "./icons.ts";
 import { itemButton, menuButton } from "./menu.ts";
 import { privilegeHint } from "./privilege.ts";
+import { agentOf, guestUpdatesSection } from "./guest-updates.ts";
 import { linksCard } from "./links-card.ts";
 import type { Page } from "./shell.ts";
 import { snapshotsSection } from "./snapshots.ts";
@@ -20,11 +21,11 @@ import type { Store } from "./store.ts";
 import { tabBar } from "./tabs.ts";
 import type { GuestView, Label, Mode } from "./types.ts";
 
-const TABS = ["overview", "config", "snapshots", "tasks", "options"] as const;
+const TABS = ["overview", "config", "updates", "snapshots", "tasks", "options"] as const;
 
 interface Choices {
   mode: Mode;
-  labels: Label[];
+  chosen: GuestView["chosen"];
 }
 
 /** Everything about one VM or container. */
@@ -49,7 +50,7 @@ export function guestPage(store: Store, node: number, vmid: number, query = ""):
     const guest = store.guests.get(node)?.guests.find(({ status }) => status.vmid === vmid);
     const now = wanted ?? guest;
     if (!now) return;
-    const mine = change({ mode: now.mode, labels: now.labels });
+    const mine = change({ mode: now.mode, chosen: now.chosen });
     wanted = mine;
     failure.hidden = true;
     saving = saving.then(async () => {
@@ -57,7 +58,7 @@ export function guestPage(store: Store, node: number, vmid: number, query = ""):
         const saved = await call<GuestView>("PUT", path, mine);
         // The same news comes with the events, but maybe later than this.
         const guest = store.guests.get(node)?.guests.find(({ status }) => status.vmid === vmid);
-        if (guest) Object.assign(guest, { mode: saved.mode, labels: saved.labels, state: saved.state });
+        if (guest) Object.assign(guest, { mode: saved.mode, labels: saved.labels, chosen: saved.chosen, state: saved.state });
       } catch (error) {
         failure.textContent = messageOf(error);
         failure.hidden = false;
@@ -72,6 +73,7 @@ export function guestPage(store: Store, node: number, vmid: number, query = ""):
 
   const drawn = new Map<string, { element: HTMLElement; content: string }>();
   const snapshots = snapshotsSection(store, path);
+  const updates = guestUpdatesSection(store, path);
   const config = configSection(store, path);
   const tasks = tasksSection(store, node, vmid);
   const draw = (name: string, fresh: HTMLElement | null): HTMLElement[] => {
@@ -88,6 +90,7 @@ export function guestPage(store: Store, node: number, vmid: number, query = ""):
     parent.replaceChildren(...wanted);
   };
   tabs.panels.config.append(config.element);
+  tabs.panels.updates.append(updates.element);
   tabs.panels.snapshots.append(snapshots.element);
   tabs.panels.tasks.append(tasks.element);
   let seen: string | null = null;
@@ -118,6 +121,7 @@ export function guestPage(store: Store, node: number, vmid: number, query = ""):
     put(gone, []);
     tabs.element.hidden = false;
     snapshots.show(row);
+    updates.show(row);
     config.show(row);
     tasks.show(row);
     if (seen === null) {
@@ -132,8 +136,9 @@ export function guestPage(store: Store, node: number, vmid: number, query = ""):
       ...draw("links", template ? null : linksCard(row, store, path)),
     ]);
     tabs.show("snapshots", !template);
+    tabs.show("updates", !template);
     put(tabs.panels.options, [
-      ...draw("options", template ? null : optionsPart(wanted ?? row.guest, choose, failure)),
+      ...draw("options", template ? null : optionsPart(wanted ?? row.guest, row.guest.found, agentOf(store, node, vmid) !== undefined, choose, failure)),
       ...draw("delete", deleteCard(row, store, path, `${guestKey(node, vmid)}-delete`)),
     ]);
     if (focused) restoreFocus(focused, element);
@@ -233,7 +238,7 @@ function networkCard({ node, guest }: Row, copy: (text: string) => void): HTMLEl
   );
 }
 
-function optionsPart(guest: Choices, choose: (change: (now: Choices) => Choices) => void, failure: HTMLElement): HTMLElement {
+function optionsPart(guest: Choices, found: Label[], agent: boolean, choose: (change: (now: Choices) => Choices) => void, failure: HTMLElement): HTMLElement {
   const option = (name: string, title: string, hint: string, checked: boolean, change: (on: boolean) => void) =>
     h(
       "label",
@@ -241,19 +246,24 @@ function optionsPart(guest: Choices, choose: (change: (now: Choices) => Choices)
       h("span", {}, title, h("small", {}, hint)),
       h("input", { type: "checkbox", role: "switch", checked, "data-focus": `options-${name}`, onchange: (event) => change((event.target as HTMLInputElement).checked) }),
     );
-  const label = (value: Label) =>
-    option(value, t(`guest.${value}`), t("guest.labels_hint"), guest.labels.includes(value), (on) =>
-      choose(({ mode, labels }) => {
-        const others = labels.filter((one) => one !== value);
-        return { mode, labels: on ? [...others, value] : others };
-      }),
-    );
+  const label = (value: Label) => {
+    const chosen = guest.chosen[value];
+    const hint = chosen !== undefined && agent ? "guest.label_chosen" : chosen === undefined && found.includes(value) ? "guest.label_found" : null;
+    return [
+      option(value, t(`guest.${value}`), [t("guest.labels_hint"), ...(hint ? [t(hint)] : [])].join(" "), chosen ?? found.includes(value), (on) =>
+        choose(({ mode, chosen }) => ({ mode, chosen: { ...chosen, [value]: on } }))),
+      chosen !== undefined && agent && h("button", {
+        type: "button", "data-focus": `options-${value}-follow`, "aria-label": `${t("guest.label_follow")}: ${t(`guest.${value}`)}`,
+        onclick: () => choose(({ mode, chosen: { [value]: _, ...chosen } }) => ({ mode, chosen })),
+      }, t("guest.label_follow")),
+    ];
+  };
   return h(
     "section",
     { class: "options", "aria-label": t("guest.options") },
     option("mode", t("guest.alarm_off"), t("guest.mode_hint"), guest.mode === "always", (on) => choose((now) => ({ ...now, mode: on ? "always" : "on_demand" }))),
-    label("dns"),
-    label("dhcp"),
+    ...label("dns"),
+    ...label("dhcp"),
     failure,
   );
 }

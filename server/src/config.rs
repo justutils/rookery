@@ -66,6 +66,8 @@ pub struct Timing {
     pub keep_alive: Duration,
     /// How long a wrong API token waits for its answer.
     pub wrong_token: Duration,
+    /// How long the shell of a node can take to be ready.
+    pub shell: Duration,
 }
 
 impl Default for Timing {
@@ -79,6 +81,7 @@ impl Default for Timing {
             follow: Duration::from_secs(1),
             keep_alive: Duration::from_secs(20),
             wrong_token: Duration::from_secs(3),
+            shell: Duration::from_secs(40),
         }
     }
 }

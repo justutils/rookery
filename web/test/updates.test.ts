@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { UpdateSummary } from "../src/types.ts";
-import { bringsKernel, checkIsOld, countText, hasHistory, runState, serversWithUpdates } from "../src/updates.ts";
+import type { GuestUpdates, UpdateSummary } from "../src/types.ts";
+import { bringsKernel, checkIsOld, countText, hasHistory, runState, waiting } from "../src/updates.ts";
 
 const summary = (node_id: number, count: number): UpdateSummary => ({
   node_id, count, read_at: 0, checked_at: null, waiting_kernel: null, list_needs_root: false, listed_at: null, check: null, upgrade: null,
 });
 
-test("badge counts servers, not packages", () => {
-  assert.equal(serversWithUpdates([summary(1, 40), summary(2, 0), summary(3, 1)]), 2);
-  assert.equal(serversWithUpdates([]), 0);
+const agent = (vmid: number, count: number) => ({ node_id: 1, vmid, count }) as GuestUpdates;
+
+test("badge counts nodes and guests, not packages", () => {
+  assert.equal(waiting([summary(1, 40), summary(2, 0), summary(3, 1)], [agent(1, 5), agent(2, 0)]), 3);
+  assert.equal(waiting([], []), 0);
 });
 
 test("a check is old after 48 hours", () => {

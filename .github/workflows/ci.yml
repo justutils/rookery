@@ -39,6 +39,7 @@ jobs:
           npm run e2e -- --trace off
       - name: Scripts
         run: |
+          shellcheck --severity=warning agent/rookery-agent
           bash scripts/test-record-fixtures.sh
           python3 scripts/test_check_console_token.py
           python3 scripts/test_check_api.py

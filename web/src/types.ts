@@ -133,7 +133,12 @@ export interface GuestView {
   identity: string;
   state: GuestState;
   mode: Mode;
+  /** What counts: what the user chose, and what the agent found for the rest. */
   labels: Label[];
+  chosen: Partial<Record<Label, boolean>>;
+  found: Label[];
+  /** Its system is, or can be, one that the agent knows. */
+  can_have_agent: boolean;
   links: Link[];
   networks: Network[];
   /** Why no address is known. */
@@ -150,18 +155,28 @@ export interface Job {
   kind: "vm" | "container";
   guest_name: string;
   action: GuestAction | "snapshot_create" | "snapshot_rollback" | "snapshot_delete"
-    | "create" | "clone" | "delete" | "disk_add" | "disk_grow";
-  /** The name of a snapshot or of a disk. Empty for the rest. */
+    | "create" | "clone" | "delete" | "disk_add" | "disk_grow" | "update";
+  /** The name of a snapshot, of a disk or of what is updated. Empty for the rest. */
   detail: string;
-  step: "waiting_for_node" | "sending" | "running" | "done";
+  step: "waiting_for_node" | "waiting_for_agent" | "sending" | "running" | "done";
   upid: string | null;
   started: number;
   ended: number | null;
   outcome: "ok" | "warning" | "failed" | "unknown" | null;
   /** Why it ended, when Proxmox did not say it. */
   reason: "node_timeout" | "interrupted" | "no_answer" | "task_forgotten" | "guest_gone" | "node_off" | "node_lost"
-    | "settings_left" | "disk_left" | "start_left" | null;
+    | "settings_left" | "disk_left" | "start_left" | "snapshot_failed" | "agent_silent" | "agent_lost" | "withdrawn" | "guest_stopped" | "update_interrupted"
+    | "not_verified" | "service_missing" | "not_allowed" | "files_kept" | null;
   message: string;
+  update: {
+    source: string;
+    snapshot: string | null;
+    /** When the agent took it. */
+    given_at: number | null;
+    /** How many times the agent wrote. */
+    parts: number;
+    kept: string[];
+  } | null;
 }
 
 export interface GuestSettings {
@@ -372,6 +387,47 @@ export interface Package {
 
 export interface NodeUpdates extends Omit<UpdateSummary, "count" | "check" | "upgrade"> {
   packages: Package[];
+}
+
+/** What the pages always know about the agent of a guest. */
+export interface GuestUpdates {
+  node_id: number;
+  vmid: number;
+  /** The guest runs, and its agent does not call. */
+  silent: boolean;
+  /** Another machine uses its key. */
+  copy: boolean;
+  outdated: boolean;
+  checking: boolean;
+  checked_at: number | null;
+  /** The guest lets Rookery install updates. */
+  updates_allowed: boolean;
+  reboot: boolean;
+  count: number;
+  security: number;
+  sources: GuestSource[];
+}
+
+export interface GuestSource {
+  name: string;
+  title: string;
+  can_update: boolean;
+  count: number;
+  security: number;
+  by_hand: number;
+  error: string | null;
+}
+
+export interface GuestItem {
+  name: string;
+  old: string | null;
+  new: string;
+  security: boolean;
+  by_hand: boolean;
+}
+
+export interface GuestReport {
+  sources: { name: string; title: string; can_update: boolean; items: GuestItem[]; more: number; error: string | null }[];
 }
 
 export interface Task {

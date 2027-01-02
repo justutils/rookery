@@ -12,6 +12,8 @@ use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio::task::AbortHandle;
 
 use crate::AppState;
+use crate::agents::Place;
+use crate::agents::protocol::UpdateResult;
 use crate::clock::Clock;
 use crate::create::{Grow, NewClone, NewContainer, NewVm, Wrong};
 use crate::db::Db;
@@ -37,6 +39,10 @@ const QUICK_LOOKS: u32 = 30;
 const MOST_SILENCE: i64 = 900;
 /// Answers in a row that do not know the task.
 const MOST_ERRORS: u32 = 3;
+/// Seconds in which an agent can take an update. After them it starts nothing.
+const TAKE_LIMIT: i64 = 300;
+/// Seconds without a word of an agent that installs.
+const INSTALL_SILENCE: i64 = 1800;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -53,6 +59,25 @@ pub enum Action {
     Delete,
     DiskAdd,
     DiskGrow,
+    Update,
+}
+
+/// What the agent of a guest has to install.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Update {
+    pub source: String,
+    /// The snapshot made before it.
+    pub snapshot: Option<String>,
+    /// Since when the agent can take it.
+    asked_at: Option<i64>,
+    /// When the agent took it. It is never given again.
+    given_at: Option<i64>,
+    /// The last word of the agent.
+    heard_at: Option<i64>,
+    /// How many times the agent wrote, so the pages know when to read again.
+    parts: u32,
+    /// New configuration files next to the present ones, which were kept.
+    pub kept: Vec<String>,
 }
 
 /// What is still to do once a VM has been cloned. It is saved, so it holds nothing secret.
@@ -94,6 +119,7 @@ impl From<GuestCommand> for Action {
 #[serde(rename_all = "snake_case")]
 pub enum Step {
     WaitingForNode,
+    WaitingForAgent,
     Sending,
     Running,
     Done,
@@ -128,6 +154,24 @@ pub enum Reason {
     SettingsLeft,
     DiskLeft,
     StartLeft,
+    /// Without it nothing was installed.
+    SnapshotFailed,
+    /// The agent did not come for the update, so it was taken back.
+    AgentSilent,
+    /// The agent took the update and was not heard any more.
+    AgentLost,
+    /// Rookery started again before the agent took the update.
+    Withdrawn,
+    /// The guest was turned off after the agent took the update.
+    GuestStopped,
+    /// The guest or its agent stopped in the middle.
+    UpdateInterrupted,
+    NotVerified,
+    /// The guest no longer gives DNS or DHCP as before.
+    ServiceMissing,
+    /// The guest itself refused.
+    NotAllowed,
+    FilesKept,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -153,6 +197,21 @@ pub struct Job {
     /// The step after the clone that was sent last.
     #[serde(default)]
     pub doing: Option<Left>,
+    #[serde(default)]
+    pub update: Option<Update>,
+}
+
+impl Job {
+    /// Whether an agent took this update.
+    fn is_given(&self) -> bool {
+        let update = self.update.as_ref();
+        update.is_some_and(|update| update.given_at.is_some())
+    }
+
+    /// A forced stop ends a shutdown that waits, and a guest that hangs in an update.
+    fn gives_way_to_stop(&self) -> bool {
+        self.action == Action::Shutdown || self.is_given()
+    }
 }
 
 /// How a job ends.
@@ -200,6 +259,8 @@ pub enum JobError {
     Replaced,
     #[error("This configuration was changed elsewhere")]
     ConfigChanged,
+    #[error("This guest does not let Rookery install these updates")]
+    UpdateNotAllowed,
     #[error("A field is not valid: {0:?}")]
     Invalid(Wrong),
 }
@@ -212,6 +273,7 @@ struct Asked<'a> {
     detail: &'a str,
     step: Step,
     left: Vec<Left>,
+    update: Option<Update>,
 }
 
 impl<'a> Asked<'a> {
@@ -223,6 +285,7 @@ impl<'a> Asked<'a> {
             detail: "",
             step: Step::Sending,
             left: Vec::new(),
+            update: None,
         }
     }
 }
@@ -235,6 +298,8 @@ pub struct Jobs {
     tasks: Arc<Mutex<HashMap<i64, AbortHandle>>>,
     /// Held while a new job is accepted, so two cannot be at the same time.
     accepting: Arc<AsyncMutex<()>>,
+    /// Held while a job changes: an agent and the task of its job can speak together.
+    changing: Arc<AsyncMutex<()>>,
     changes: watch::Sender<u64>,
 }
 
@@ -246,6 +311,7 @@ impl Jobs {
             jobs: Arc::default(),
             tasks: Arc::default(),
             accepting: Arc::default(),
+            changing: Arc::default(),
             changes: watch::Sender::new(0),
         }
     }
@@ -311,7 +377,12 @@ impl Jobs {
         *lock(&self.jobs) = saved.iter().map(|job| (job.id, job.clone())).collect();
         self.forget_old().await?;
         for job in saved.into_iter().filter(|job| job.step != Step::Done) {
-            if job.step == Step::Sending {
+            if job.action == Action::Update && !job.is_given() {
+                // This can also be an old database, back with a rollback of the guest that hosts
+                // Rookery. Going on would install again what the user has just undone.
+                let end = End(JobOutcome::Failed, Some(Reason::Withdrawn), String::new());
+                self.end(job.id, end).await?;
+            } else if job.step == Step::Sending {
                 // Nobody knows if Proxmox got it. Sending it again could undo what came after.
                 let end = End(
                     JobOutcome::Unknown,
@@ -332,14 +403,14 @@ impl Jobs {
         &self,
         node_id: i64,
         asked: Asked<'_>,
-        may: impl Fn(Action) -> bool,
+        may: impl Fn(&Job) -> bool,
     ) -> Result<Job> {
         let _accepting = self.accepting.lock().await;
         self.forget_old().await?;
         let GuestId { kind, vmid } = asked.guest;
         let busy = lock(&self.jobs).values().find_map(|job| {
             let same = job.node_id == node_id && job.vmid == vmid;
-            (same && job.step != Step::Done && !may(job.action)).then_some(job.action)
+            (same && job.step != Step::Done && !may(job)).then_some(job.action)
         });
         if let Some(running) = busy {
             return Err(JobError::Busy(running).into());
@@ -361,6 +432,7 @@ impl Jobs {
             message: String::new(),
             left: asked.left,
             doing: None,
+            update: asked.update,
         };
         let insert = move |connection: &mut rusqlite::Connection| {
             let transaction = connection.transaction()?;
@@ -394,13 +466,30 @@ impl Jobs {
     }
 
     async fn change(&self, id: i64, change: impl FnOnce(&mut Job)) -> Result<()> {
+        let change = |job: &mut Job| {
+            change(job);
+            true
+        };
+        self.try_change(id, None, change).await.map(|_| ())
+    }
+
+    /// `change` answers `false` to leave the job as it is. `output` is saved with the change.
+    async fn try_change(
+        &self,
+        id: i64,
+        output: Option<String>,
+        change: impl FnOnce(&mut Job) -> bool,
+    ) -> Result<bool> {
+        let _changing = self.changing.lock().await;
         let mut job = self.get(id)?;
-        change(&mut job);
+        if !change(&mut job) {
+            return Ok(false);
+        }
         let text = serde_json::to_string(&job)?;
         self.db
             .call(move |connection| {
-                let sql = "UPDATE jobs SET data = ?1 WHERE id = ?2";
-                connection.execute(sql, params![text, id])?;
+                let sql = "UPDATE jobs SET data = ?1, output = coalesce(?3, output) WHERE id = ?2";
+                connection.execute(sql, params![text, id, output])?;
                 Ok(())
             })
             .await?;
@@ -408,7 +497,123 @@ impl Jobs {
             *old = job;
         }
         self.tell();
+        Ok(true)
+    }
+
+    /// Whether this guest, or one of this node, is being updated.
+    pub fn is_updating(&self, node_id: i64, vmid: Option<u32>) -> bool {
+        lock(&self.jobs).values().any(|job| {
+            job.action == Action::Update
+                && job.step != Step::Done
+                && job.node_id == node_id
+                && vmid.is_none_or(|vmid| job.vmid == vmid)
+        })
+    }
+
+    /// The update that the agent of this guest has to begin now: its number and its source.
+    /// It is saved as given before the agent hears it.
+    pub async fn take_update(&self, place: Place) -> Result<Option<(i64, String)>> {
+        let waits =
+            |job: &&Job| (job.node_id, job.vmid) == place && job.step == Step::WaitingForAgent;
+        let found = lock(&self.jobs).values().find(waits).map(|job| job.id);
+        let Some(id) = found else { return Ok(None) };
+        let now = self.clock.now();
+        let mut source = String::new();
+        let take = |job: &mut Job| {
+            let Some(update) = &mut job.update else {
+                return false;
+            };
+            let asked = update.asked_at.unwrap_or(0);
+            if job.step != Step::WaitingForAgent || now - asked > TAKE_LIMIT {
+                return false;
+            }
+            update.given_at = Some(now);
+            update.heard_at = Some(now);
+            source.clone_from(&update.source);
+            job.step = Step::Running;
+            true
+        };
+        let taken = self.try_change(id, None, take).await?;
+        Ok(taken.then_some((id, source)))
+    }
+
+    /// The agent is working. What is not of its present update is ignored.
+    pub async fn set_progress(&self, place: Place, id: i64, output: String) -> Result<()> {
+        let now = self.clock.now();
+        let hear = |job: &mut Job| {
+            let here = (job.node_id, job.vmid) == place && job.step == Step::Running;
+            let given = job
+                .update
+                .as_mut()
+                .filter(|update| update.given_at.is_some());
+            let Some(update) = given.filter(|_| here) else {
+                return false;
+            };
+            update.heard_at = Some(now);
+            update.parts += 1;
+            true
+        };
+        if self.get(id).is_ok() {
+            self.try_change(id, Some(output), hear).await?;
+        }
         Ok(())
+    }
+
+    /// How an update ended. The first word of the agent counts, also after a long silence.
+    pub async fn set_result(&self, place: Place, id: i64, result: UpdateResult) -> Result<()> {
+        let now = self.clock.now();
+        let UpdateResult {
+            good,
+            reason,
+            message,
+            kept,
+            output,
+        } = result;
+        let end = |job: &mut Job| {
+            let lost = job.outcome == Some(JobOutcome::Unknown)
+                && job.reason != Some(Reason::UpdateInterrupted);
+            let open = job.step == Step::Running || lost;
+            let given = job
+                .update
+                .as_mut()
+                .filter(|update| update.given_at.is_some());
+            let Some(update) = given.filter(|_| (job.node_id, job.vmid) == place && open) else {
+                return false;
+            };
+            let (outcome, reason) = match good {
+                Some(true) if kept.is_empty() => (JobOutcome::Ok, None),
+                Some(true) => (JobOutcome::Warning, Some(Reason::FilesKept)),
+                Some(false) => {
+                    let reason = match reason.as_str() {
+                        "service_missing" => Reason::ServiceMissing,
+                        "not_allowed" => Reason::NotAllowed,
+                        _ => Reason::NotVerified,
+                    };
+                    (JobOutcome::Failed, Some(reason))
+                }
+                None => (JobOutcome::Unknown, Some(Reason::UpdateInterrupted)),
+            };
+            update.heard_at = Some(now);
+            update.kept = kept;
+            tracing::info!("guest {}: update ended: {outcome:?}", job.vmid);
+            End(outcome, reason, message).write(job, now);
+            true
+        };
+        if self.get(id).is_ok() {
+            self.try_change(id, Some(output), end).await?;
+        }
+        Ok(())
+    }
+
+    /// What the agent of a guest wrote until now.
+    pub async fn output(&self, id: i64) -> Result<String> {
+        self.get(id)?;
+        let read = self.db.call(move |connection| {
+            let sql = "SELECT output FROM jobs WHERE id = ?1";
+            let output = connection.query_row(sql, [id], |row| row.get::<_, Option<String>>(0));
+            Ok(output?.unwrap_or_default())
+        });
+        read.await
     }
 
     async fn end(&self, id: i64, end: End) -> Result<()> {
@@ -568,8 +773,7 @@ pub async fn power(
 ) -> Result<Job> {
     let guest = state.guests.get(node_id, vmid)?;
     let jobs = &state.jobs;
-    // A forced stop ends a shutdown that is waiting.
-    let may = |running| command == GuestCommand::Stop && running == Action::Shutdown;
+    let may = |running: &Job| command == GuestCommand::Stop && running.gives_way_to_stop();
     if state.poller.online_node(node_id).is_none() {
         if command != GuestCommand::Start {
             return Err(JobError::NodeOff.into());
@@ -608,7 +812,7 @@ pub async fn pass(
     let guest = state.guests.get(node_id, vmid)?;
     let client = state.nodes.client(node_id).await?;
     let jobs = &state.jobs;
-    let may = |running| action == Action::Stop && running == Action::Shutdown;
+    let may = |running: &Job| action == Action::Stop && running.gives_way_to_stop();
     let mut asked = Asked::new(&guest, action);
     asked.detail = detail;
     let job = jobs.accept(node_id, asked, may);
@@ -699,6 +903,77 @@ pub enum New {
     Clone(NewClone),
 }
 
+/// Lets the agent of a guest install the updates of one source, after a snapshot if wanted.
+pub async fn install_updates(
+    state: &AppState,
+    place: Place,
+    source: &str,
+    snapshot: bool,
+) -> Result<Job> {
+    let (node_id, vmid) = place;
+    state.guests.get(node_id, vmid)?;
+    if state.poller.online_node(node_id).is_none() {
+        return Err(JobError::NodeOff.into());
+    }
+    let _ = state.poller.read_guests(node_id).await;
+    let guest = state.guests.get(node_id, vmid)?;
+    if !guest.status.running {
+        return Err(JobError::NotRunning.into());
+    }
+    let report = state.agents.report(place).map(|(_, report)| report);
+    let report = report.filter(|report| report.updates_allowed);
+    let sources = report.map(|report| report.sources).unwrap_or_default();
+    let found = sources
+        .iter()
+        .find(|one| one.name == source && one.can_update);
+    let found = found.ok_or(JobError::UpdateNotAllowed)?;
+    let now = state.clock.now();
+    let name = snapshot.then(|| snapshot_name(now));
+    let mut asked = Asked::new(&guest, Action::Update);
+    asked.detail = &found.title;
+    asked.update = Some(Update {
+        source: found.name.clone(),
+        snapshot: name.clone(),
+        asked_at: Some(now),
+        given_at: None,
+        heard_at: None,
+        parts: 0,
+        kept: Vec::new(),
+    });
+    let request = name.map(|name| Request::CreateSnapshot {
+        name,
+        description: format!("Before the updates of {source}, by Rookery"),
+        memory: false,
+    });
+    if request.is_none() {
+        asked.step = Step::WaitingForAgent;
+    }
+    let job = state.jobs.accept(node_id, asked, |_| false).await?;
+    state.jobs.spawn(state, job.id, request);
+    Ok(job)
+}
+
+/// Like "rookery-20270102-153000", in UTC.
+fn snapshot_name(now: i64) -> String {
+    let (days, seconds) = (now.div_euclid(86_400), now.rem_euclid(86_400));
+    // The years are counted from March, so the day that is not always there is the last.
+    let days = days + 719_468;
+    let era = days.div_euclid(146_097);
+    let day = days.rem_euclid(146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let date = day - (153 * month + 2) / 5 + 1;
+    let (month, next) = if month < 10 {
+        (month + 3, 0)
+    } else {
+        (month - 9, 1)
+    };
+    let year = year + era * 400 + next;
+    let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    format!("rookery-{year:04}{month:02}{date:02}-{hour:02}{minute:02}{second:02}")
+}
+
 /// Makes a guest. What fails before Proxmox gets the request leaves nothing behind. `proof`
 /// is only for what a token cannot do.
 pub async fn create(state: &AppState, node_id: i64, new: New, proof: Option<Proof>) -> Result<Job> {
@@ -770,6 +1045,7 @@ pub async fn create(state: &AppState, node_id: i64, new: New, proof: Option<Proo
         detail: "",
         step: Step::Sending,
         left,
+        update: None,
     };
     let job = state.jobs.accept(node_id, asked, |_| false).await?;
     state.jobs.spawn(state, job.id, Some(request));
@@ -920,6 +1196,9 @@ async fn run(state: &AppState, id: i64, request: Option<Request>) -> Result<()> 
     let jobs = &state.jobs;
     let job = jobs.get(id)?;
     let mut request = request;
+    if job.action == Action::Update {
+        return follow_update(state, job, request).await;
+    }
     if job.step == Step::WaitingForNode {
         match wait_for_node(state, &job).await {
             Wait::Start => {}
@@ -933,32 +1212,10 @@ async fn run(state: &AppState, id: i64, request: Option<Request>) -> Result<()> 
         }
         request = Some(Request::Power(GuestCommand::Start));
     }
-    if let Some(request) = request {
-        jobs.change(id, |job| job.step = Step::Sending).await?;
-        let guest = GuestId {
-            kind: job.kind,
-            vmid: job.vmid,
-        };
-        let Some(node) = state.poller.online_node(job.node_id) else {
-            let end = End(JobOutcome::Failed, Some(Reason::NodeOff), String::new());
-            return finish(state, id, end).await;
-        };
-        let client = state.nodes.client(job.node_id).await?;
-        let upid = match request.send(&client, &node, guest).await {
-            Ok(Some(upid)) => upid,
-            Ok(None) => return finish(state, id, End(JobOutcome::Ok, None, String::new())).await,
-            // Proxmox may have got it.
-            Err(PveError::Unreachable(message)) => {
-                let end = End(JobOutcome::Unknown, Some(Reason::NoAnswer), message);
-                return finish(state, id, end).await;
-            }
-            Err(error) => return finish(state, id, End::failed(error)).await,
-        };
-        jobs.change(id, |job| {
-            job.step = Step::Running;
-            job.upid = Some(upid);
-        })
-        .await?;
+    if let Some(request) = request
+        && let Some(end) = send(state, &job, request).await?
+    {
+        return finish(state, id, end).await;
     }
     let upid = jobs.get(id)?.upid.unwrap_or_default();
     let mut end = follow(state, job.node_id, &upid).await?;
@@ -976,6 +1233,102 @@ async fn run(state: &AppState, id: i64, request: Option<Request>) -> Result<()> 
         }
     }
     finish(state, id, end).await
+}
+
+/// Sends a request. Its task is in the job, unless it ended here.
+async fn send(state: &AppState, job: &Job, request: Request) -> Result<Option<End>> {
+    let jobs = &state.jobs;
+    jobs.change(job.id, |job| job.step = Step::Sending).await?;
+    let guest = GuestId {
+        kind: job.kind,
+        vmid: job.vmid,
+    };
+    let Some(node) = state.poller.online_node(job.node_id) else {
+        let end = End(JobOutcome::Failed, Some(Reason::NodeOff), String::new());
+        return Ok(Some(end));
+    };
+    let client = state.nodes.client(job.node_id).await?;
+    let upid = match request.send(&client, &node, guest).await {
+        Ok(Some(upid)) => upid,
+        Ok(None) => return Ok(Some(End(JobOutcome::Ok, None, String::new()))),
+        // Proxmox may have got it.
+        Err(PveError::Unreachable(message)) => {
+            let end = End(JobOutcome::Unknown, Some(Reason::NoAnswer), message);
+            return Ok(Some(end));
+        }
+        Err(error) => return Ok(Some(End::failed(error))),
+    };
+    let change = jobs.change(job.id, |job| {
+        job.step = Step::Running;
+        job.upid = Some(upid);
+    });
+    change.await?;
+    Ok(None)
+}
+
+/// Makes the snapshot, then waits for the agent. What the agent says changes the job from
+/// outside.
+async fn follow_update(state: &AppState, job: Job, request: Option<Request>) -> Result<()> {
+    let (jobs, id) = (&state.jobs, job.id);
+    if job.step != Step::WaitingForAgent && !job.is_given() {
+        let end = match request {
+            Some(request) => send(state, &job, request).await?,
+            None => None,
+        };
+        let end = match end {
+            Some(end) => end,
+            None => {
+                let upid = jobs.get(id)?.upid.unwrap_or_default();
+                follow(state, job.node_id, &upid).await?
+            }
+        };
+        if !matches!(end.0, JobOutcome::Ok | JobOutcome::Warning) {
+            let end = End(JobOutcome::Failed, Some(Reason::SnapshotFailed), end.2);
+            return jobs.end(id, end).await;
+        }
+        let now = state.clock.now();
+        let change = jobs.change(id, |job| {
+            job.step = Step::WaitingForAgent;
+            if let Some(update) = &mut job.update {
+                update.asked_at = Some(now);
+            }
+        });
+        change.await?;
+    }
+    loop {
+        let now = state.clock.now();
+        let stopped = state.poller.online_node(job.node_id).is_some()
+            && state
+                .guests
+                .get(job.node_id, job.vmid)
+                .is_ok_and(|guest| !guest.status.running);
+        let give_up = |job: &mut Job| {
+            let Some(update) = &job.update else {
+                return false;
+            };
+            let end = match (job.step, update.heard_at) {
+                (Step::WaitingForAgent, _) if now - update.asked_at.unwrap_or(0) > TAKE_LIMIT => {
+                    End(JobOutcome::Failed, Some(Reason::AgentSilent), String::new())
+                }
+                (Step::Running, Some(_)) if stopped => End(
+                    JobOutcome::Unknown,
+                    Some(Reason::GuestStopped),
+                    String::new(),
+                ),
+                (Step::Running, Some(heard)) if now - heard > INSTALL_SILENCE => {
+                    End(JobOutcome::Unknown, Some(Reason::AgentLost), String::new())
+                }
+                _ => return false,
+            };
+            end.write(job, now);
+            true
+        };
+        jobs.try_change(id, None, give_up).await?;
+        if jobs.get(id)?.step == Step::Done {
+            return Ok(());
+        }
+        tokio::time::sleep(state.config.timing.follow).await;
+    }
 }
 
 /// Does one of the steps after a clone. The job says it before it is sent.
@@ -1101,6 +1454,7 @@ async fn finish(state: &AppState, id: i64, mut end: End) -> Result<()> {
     }
     if good && job.action == Action::Delete {
         state.guests.mark_deleted(job.node_id, job.vmid).await;
+        state.agents.remove((job.node_id, job.vmid)).await?;
     }
     let limit = Duration::from_secs(10);
     let _ = tokio::time::timeout(limit, state.poller.read_guests(job.node_id)).await;
@@ -1117,4 +1471,23 @@ async fn finish(state: &AppState, id: i64, mut end: End) -> Result<()> {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshots_have_the_date() {
+        for (now, name) in [
+            (0, "rookery-19700101-000000"),
+            (951_782_399, "rookery-20000228-235959"),
+            (951_782_400, "rookery-20000229-000000"),
+            (1_798_761_599, "rookery-20261231-235959"),
+            (1_800_000_000, "rookery-20270115-080000"),
+        ] {
+            assert_eq!(snapshot_name(now), name);
+            assert!(is_snapshot_name(name));
+        }
+    }
 }

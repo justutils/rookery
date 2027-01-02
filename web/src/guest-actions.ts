@@ -69,6 +69,8 @@ export function guestWork(row: Row, store: Store): Work {
       refuse(messageOf(error));
     }
   };
+  const job = lastJob(store, node.node.id, guest.status.vmid);
+  const updating = job?.step === "running" && Boolean(job.update?.given_at);
   const lacking = lacks(node, "VM.PowerMgmt") ? t("action.lacks", { names: "VM.PowerMgmt" }) : null;
   const item = (action: GuestAction, refused = lacking, label = t(`action.${action}`)): Item => ({
     label,
@@ -80,15 +82,14 @@ export function guestWork(row: Row, store: Store): Work {
     run: () => {
       refuse(null);
       if (action === "start") void start();
-      else confirmAction(present(), action, path);
+      else confirmAction(present(), action, path, updating);
     },
   });
 
   const power: Item[] = [];
-  const job = lastJob(store, node.node.id, guest.status.vmid);
   const busy = job && job.step !== "done" ? h("span", { class: "state busy", role: "status" }, stepText(job, node.node.name)) : null;
   if (busy) {
-    if (job!.action === "shutdown") power.push(item("stop"));
+    if (job!.action === "shutdown" || updating) power.push(item("stop"));
   } else if (!guest.status.template) {
     const name = node.node.name;
     if (!isOn(node)) {
@@ -116,9 +117,11 @@ export function guestWork(row: Row, store: Store): Work {
   return { busy, power, console, notes: [...bad, refusal] };
 }
 
-function stepText(job: Job, node: string): string {
+export function stepText(job: Job, node: string): string {
   if (job.step === "waiting_for_node") return t("job.waiting_for_node", { node });
-  return t(`job.${job.action}`, { detail: job.detail });
+  if (job.step === "waiting_for_agent") return t("job.waiting_for_agent", { detail: job.detail });
+  const snapshot = job.update?.given_at === null && job.update.snapshot;
+  return snapshot ? t("job.snapshot_create", { detail: snapshot }) : t(`job.${job.action}`, { detail: job.detail });
 }
 
 function actionName(job: Job): string {
@@ -153,11 +156,16 @@ export function creations(store: Store): HTMLElement[] {
   });
 }
 
-/** An action that did not end well. It stays until someone puts it away. */
-function outcome(job: Job, id: string, refuse: (message: string) => void): HTMLElement {
+/** How an action ended, in words. */
+export function endText(job: Job): string {
   const message = [job.reason && t(`job.${job.reason}`), job.message].filter(Boolean).join(" ");
   const action = actionName(job);
-  const text = t(`job.done_${job.outcome as "warning" | "failed" | "unknown"}`, { action, message });
+  return job.outcome === "ok" ? t("job.done_ok", { action }) : t(`job.done_${job.outcome!}`, { action, message });
+}
+
+/** An action that did not end well. It stays until someone puts it away. */
+function outcome(job: Job, id: string, refuse: (message: string) => void): HTMLElement {
+  const text = endText(job);
   const dismiss = () => call("DELETE", `/jobs/${job.id}`).catch((error) => refuse(messageOf(error)));
   const failed = job.outcome === "failed";
   return h(
@@ -193,11 +201,12 @@ function confirmNode({ node, guest }: Row, path: string): void {
   });
 }
 
-function confirmAction({ node, guest }: Row, action: Exclude<GuestAction, "start">, path: string): void {
+function confirmAction({ node, guest }: Row, action: Exclude<GuestAction, "start">, path: string, updating: boolean): void {
   openDialog(t(`confirm.${action}_title`, { name: guest.status.name }), (close) => {
     const { form } = taskForm(
       [
         h("p", {}, t(`confirm.${action}`)),
+        ...(updating ? [h("p", { class: "notice" }, t("confirm.stop_update"))] : []),
         ...guest.labels.map(networkWarning),
         ...(node.node.hosts_panel ? [h("p", { class: "notice" }, t("confirm.panel"))] : []),
       ],

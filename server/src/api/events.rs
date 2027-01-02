@@ -12,6 +12,7 @@ use tokio::time::{Interval, MissedTickBehavior};
 
 use super::Admin;
 use crate::AppState;
+use crate::agents::Summary;
 use crate::auth;
 
 /// Sends everything at once, and then whatever changes.
@@ -27,6 +28,8 @@ pub async fn events(
     let mut settings = state.settings.subscribe();
     jobs.mark_changed();
     settings.mark_changed();
+    let mut agents = state.agents.subscribe();
+    agents.mark_changed();
     let mut guests = state.guests.subscribe();
     guests.mark_changed();
     nodes.mark_changed();
@@ -44,6 +47,8 @@ pub async fn events(
         dashboard,
         updates,
         guests,
+        agents,
+        sent_agents: None,
         jobs,
         settings,
         sent: HashMap::new(),
@@ -65,6 +70,8 @@ struct Page {
     dashboard: watch::Receiver<u64>,
     updates: watch::Receiver<u64>,
     guests: watch::Receiver<u64>,
+    agents: watch::Receiver<u64>,
+    sent_agents: Option<Vec<Summary>>,
     jobs: watch::Receiver<u64>,
     settings: watch::Receiver<u64>,
     /// The number of the last readings sent, for each node.
@@ -110,6 +117,10 @@ impl Page {
                         }
                     }
                 }
+                result = self.agents.changed() => {
+                    result.ok()?;
+                    self.send_agents()?;
+                }
                 result = self.jobs.changed() => {
                     result.ok()?;
                     let jobs = self.state.jobs.snapshot();
@@ -138,11 +149,23 @@ impl Page {
                     if !open.await.ok()? {
                         return None;
                     }
+                    // An agent becomes silent without an event.
+                    self.send_agents()?;
                     // The page notices a dead connection when these stop. It cannot see comments.
                     self.waiting.push_back(Event::default().event("ping").data("{}"));
                 }
             }
         }
+    }
+
+    fn send_agents(&mut self) -> Option<()> {
+        let now = self.state.agents.summaries(self.state.clock.now());
+        if self.sent_agents.as_ref() == Some(&now) {
+            return Some(());
+        }
+        self.send("guest_updates", &now)?;
+        self.sent_agents = Some(now);
+        Some(())
     }
 
     fn send(&mut self, name: &str, data: impl serde::Serialize) -> Option<()> {

@@ -36,7 +36,7 @@ export interface Fact {
 }
 
 /** What matters of all the nodes together. What is not known is left out. */
-export function summaryOf({ nodes, guests, readings, updates }: Pick<Store, "nodes" | "guests" | "readings" | "updates">): Fact[] {
+export function summaryOf({ nodes, guests, readings, updates, guestUpdates }: Pick<Store, "nodes" | "guests" | "readings" | "updates" | "guestUpdates">): Fact[] {
   const all = nodes ?? [];
   const on = all.filter(({ view }) => view.state === "online").length;
   const tone = all.some(({ view }) => view.state === "error") ? "error" : on > 0 ? "ok" : "off";
@@ -57,7 +57,7 @@ export function summaryOf({ nodes, guests, readings, updates }: Pick<Store, "nod
       facts.push({ text, href: "#/nodes", icon: "disk", tone: "error" });
     }
   }
-  const waiting = updates.filter(({ node_id }) => all.some(({ node }) => node.id === node_id)).reduce((sum, { count }) => sum + count, 0);
+  const waiting = [...updates, ...guestUpdates].filter(({ node_id }) => all.some(({ node }) => node.id === node_id)).reduce((sum, { count }) => sum + count, 0);
   if (waiting > 0) facts.push({ text: t("summary.updates", { count: counted("package", waiting) }), href: "#/updates", icon: "updates", tone: "attention" });
   return facts;
 }
