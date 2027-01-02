@@ -1192,10 +1192,10 @@ async fn run(state: &AppState, id: i64, request: Option<Request>) -> Result<()> 
         }
         request = Some(Request::Power(GuestCommand::Start));
     }
-    if let Some(request) = request {
-        if let Some(end) = send(state, &job, request).await? {
-            return finish(state, id, end).await;
-        }
+    if let Some(request) = request
+        && let Some(end) = send(state, &job, request).await?
+    {
+        return finish(state, id, end).await;
     }
     let upid = jobs.get(id)?.upid.unwrap_or_default();
     let mut end = follow(state, job.node_id, &upid).await?;

@@ -169,13 +169,14 @@ pihole_verify() {
 # Whoever can write a source becomes root with it.
 is_safe() { [ -O "$1" ] && [ -z "$(find "$1" -prune \( -perm /022 -o -type l \))" ]; }
 
-# source_do NAME FUNCTION
-source_do() {
+# source_do NAME FUNCTION. What an update makes is not private, unlike the files of the agent.
+source_do() (
+  umask 022
   case $1 in
     apt | pihole) "$1_$2" ;;
     *) is_safe "$CUSTOM" && is_safe "$CUSTOM/$1" && "$CUSTOM/$1" "$2" ;;
   esac
-}
+)
 
 sources() {
   echo apt

@@ -582,6 +582,66 @@ exit 1";
 
 const DNS: &str = "  sl  local\n   1: 00000000:0035 00000000:0000 07 0\n";
 
+/// The source of the guide to guests: it works as it is written there.
+#[tokio::test]
+async fn source_of_the_guide() {
+    let guide = include_str!("../../docs/updates-of-guests.md");
+    let (_, script) = guide.split_once("```sh\n#!/bin/sh\n").unwrap();
+    let (script, _) = script.split_once("```").unwrap();
+    let machine = Machine::new();
+    let folder = machine.path("opt/example-app");
+    let script = script.replace("/opt/example-app", folder.to_str().unwrap());
+    machine.write("opt/example-app/VERSION", "1.0\n");
+    let file = "etc/rookery/sources.d/example-app";
+    machine.write(file, &format!("#!/bin/sh\n{script}"));
+    machine.allow("etc/rookery/sources.d", 0o755);
+    machine.allow(file, 0o755);
+    machine.program("systemctl", "exit 0");
+    let all = Installing::new(machine).await;
+    // The installation of the agent needs the real `curl`, and the source another one.
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|folder| folder.join("curl"))
+        .find(|file| file.exists())
+        .unwrap();
+    all.machine.program(
+        "curl",
+        &format!(
+            "case \"$*\" in\n*example.com*VERSION*) echo 1.1 ;;\n*example.com*) cat \"$ROOT/new.tar\" > \"$3\" ;;\n*) exec {} \"$@\" ;;\nesac",
+            real.display()
+        ),
+    );
+    all.machine.write("new/VERSION", "1.1\n");
+    let made = std::process::Command::new("tar")
+        .arg("-cf")
+        .arg(all.machine.path("new.tar"))
+        .arg("-C")
+        .arg(all.machine.path("new"))
+        .arg("VERSION")
+        .status();
+    assert!(made.unwrap().success());
+    let (job, output) = all.update("example-app").await;
+    assert_eq!(how(&job), ("ok", ""), "{job} {output}");
+    assert_eq!(all.machine.read("opt/example-app/VERSION"), "1.1\n");
+}
+
+/// The agent keeps its own files to itself, but not what an update makes.
+#[tokio::test]
+async fn others_can_read_what_an_update_makes() {
+    let machine = Machine::new();
+    machine.write(
+        "upgrade",
+        "echo new > \"$ROOT/made\"\nsed -i /big-thing/!d \"$ROOT/apt-upgrade\" \"$ROOT/apt-dist-upgrade\"",
+    );
+    let all = Installing::new(machine).await;
+    all.update("apt").await;
+    let mode = |path: &str| {
+        let file = all.machine.path(path);
+        std::fs::metadata(file).unwrap().permissions().mode() & 0o777
+    };
+    assert_eq!(mode("made"), 0o644);
+    assert_eq!(mode("etc/rookery/agent/key"), 0o600);
+}
+
 #[tokio::test]
 async fn service_must_come_back() {
     let dns = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();

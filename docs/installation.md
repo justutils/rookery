@@ -194,6 +194,10 @@ This happens when the node loses power, or when the connection drops without `tm
 dpkg --configure -a
 ```
 
+## Updates of the guests
+
+A small agent in each VM or container finds its updates, and installs them if you allow it there. The [guide](updates-of-guests.md) explains how to install it, what it can do and how to add your own programs.
+
 ## Maintenance
 
 ### Configuration
@@ -265,4 +269,5 @@ pveum role delete Rookery
 | The console closes at once behind a reverse proxy | The proxy does not forward WebSocket connections, or sends the original address in neither `Host` nor `X-Forwarded-Host` |
 | A VM shows no IP address | The guest agent is not installed, not enabled or not running, or the token lacks `VM.GuestAgent.Audit` |
 | The log says that port 8006 is taken | Something else uses it on this machine. Set `api_listen` in the configuration, or `"off"` |
+| "The shell of the node did not answer" when you install the updates of a node | The message shows what the shell wrote. Open the **Shell** of the node in Proxmox as root: it must reach its prompt without a question or a menu |
 | A node does not power on | See step 9. Check also that the container is on the node's network |
