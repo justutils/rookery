@@ -8,19 +8,25 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Result;
 use rusqlite::params;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::net::{UdpSocket, lookup_host};
+use tokio::sync::watch;
 
-use self::protocol::Report;
+use self::protocol::{Item, Report, Source};
 use crate::db::Db;
 use crate::guest_store::Guests;
-use crate::guests::GuestView;
+use crate::guests::{GuestState, GuestView};
 use crate::secrets::random;
 
 /// How long a code can be used.
 pub const CODE_SECONDS: i64 = 15 * 60;
 /// Seconds between two looks at the configuration of a guest whose agent has other cards.
 const LOOK_SECONDS: i64 = 60;
+/// An agent calls every minute. After this it is silent, and what it was asked for is off.
+const SILENCE_SECONDS: i64 = 600;
+/// The version of the script that is served.
+const SCRIPT_VERSION: u32 = 1;
 
 /// A guest: its node and its ID.
 pub type Place = (i64, u32);
@@ -38,6 +44,72 @@ struct Agent {
     looked_at: i64,
     /// The last one, and when it came.
     report: Option<(i64, Report)>,
+    seen_at: i64,
+    /// When another machine used the key.
+    copy_at: Option<i64>,
+    check: Option<Asked>,
+}
+
+/// A check that the user asked for.
+#[derive(Clone, Copy)]
+struct Asked {
+    at: i64,
+    given: bool,
+}
+
+/// What the pages always know about an agent. It has no packages.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Summary {
+    pub node_id: i64,
+    pub vmid: u32,
+    /// The guest runs, and its agent does not call.
+    pub silent: bool,
+    /// Another machine uses the same key.
+    pub copy: bool,
+    /// The script is older than the one of this Rookery.
+    pub outdated: bool,
+    pub checking: bool,
+    /// Missing until the first report.
+    pub checked_at: Option<i64>,
+    pub updates_allowed: bool,
+    pub reboot: bool,
+    pub count: usize,
+    pub security: usize,
+    pub sources: Vec<SourceSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SourceSummary {
+    pub name: String,
+    pub title: String,
+    pub can_update: bool,
+    pub count: usize,
+    pub security: usize,
+    pub by_hand: usize,
+    pub error: Option<String>,
+}
+
+impl SourceSummary {
+    fn new(source: &Source) -> SourceSummary {
+        let count =
+            |wanted: fn(&Item) -> bool| source.items.iter().filter(|one| wanted(one)).count();
+        SourceSummary {
+            name: source.name.clone(),
+            title: source.title.clone(),
+            can_update: source.can_update,
+            count: source.items.len() + source.more,
+            security: count(|item| item.security),
+            by_hand: count(|item| item.by_hand),
+            error: source.error.clone(),
+        }
+    }
+}
+
+/// The only things that Rookery can tell an agent.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Task {
+    Nothing,
+    Check,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -55,11 +127,12 @@ pub struct Agents {
     /// Only in memory: after a restart the user asks for another one.
     codes: Arc<Mutex<HashMap<Place, Code>>>,
     agents: Arc<Mutex<HashMap<Place, Agent>>>,
+    changes: watch::Sender<u64>,
 }
 
 impl Agents {
-    pub async fn load(db: Db, guests: Guests) -> Result<Agents> {
-        let rows = db.call(|connection| {
+    pub async fn load(db: Db, guests: Guests, now: i64) -> Result<Agents> {
+        let rows = db.call(move |connection| {
             let sql = "SELECT node_id, vmid, identity, key_hash, report FROM agents";
             let mut statement = connection.prepare(sql)?;
             let rows = statement.query_map([], |row| {
@@ -70,6 +143,9 @@ impl Agents {
                     identity: row.get(2)?,
                     key_hash: row.get(3)?,
                     looked_at: 0,
+                    seen_at: now,
+                    copy_at: None,
+                    check: None,
                 };
                 Ok(((row.get(0)?, row.get(1)?), agent))
             })?;
@@ -78,6 +154,7 @@ impl Agents {
         Ok(Agents {
             agents: Arc::new(Mutex::new(rows.await?)),
             codes: Arc::default(),
+            changes: watch::Sender::new(0),
             db,
             guests,
         })
@@ -129,6 +206,9 @@ impl Agents {
             key_hash: sha256(&key),
             looked_at: 0,
             report: None,
+            seen_at: now,
+            copy_at: None,
+            check: None,
         };
         let (identity, key_hash) = (agent.identity, agent.key_hash.clone());
         let insert = self.db.call(move |connection| {
@@ -139,6 +219,7 @@ impl Agents {
         });
         insert.await?;
         lock(&self.agents).insert(place, agent);
+        self.tell();
         Ok(Some(key))
     }
 
@@ -171,8 +252,107 @@ impl Agents {
         update.await?;
         if let Some(agent) = lock(&self.agents).get_mut(&place) {
             agent.report = Some(report);
+            agent.check = None;
         }
+        self.tell();
         Ok(())
+    }
+
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    fn tell(&self) {
+        self.changes.send_modify(|count| *count += 1);
+    }
+
+    /// The agents of the guests that are still there. Some of this changes only with time.
+    pub fn summaries(&self, now: i64) -> Vec<Summary> {
+        let agents = lock(&self.agents);
+        let of = |(&(node_id, vmid), agent): (&Place, &Agent)| {
+            let guest = self.guests.get(node_id, vmid).ok()?;
+            let identity = self.guests.identity(node_id, vmid);
+            if identity.is_some_and(|identity| identity != agent.identity) {
+                return None;
+            }
+            // One that has just started had no time to call.
+            let runs =
+                guest.state == GuestState::Running && guest.status.uptime > SILENCE_SECONDS as u64;
+            let recent = |at: i64| now - at <= SILENCE_SECONDS;
+            let report = agent.report.as_ref();
+            let (checked_at, report) = match report {
+                Some((at, report)) => (Some(*at), report),
+                None => (None, &Report::default()),
+            };
+            let sources: Vec<_> = report.sources.iter().map(SourceSummary::new).collect();
+            Some(Summary {
+                node_id,
+                vmid,
+                silent: runs && !recent(agent.seen_at),
+                copy: agent.copy_at.is_some_and(recent),
+                outdated: checked_at.is_some() && report.agent < SCRIPT_VERSION,
+                checking: agent.check.is_some_and(|asked| recent(asked.at)),
+                checked_at,
+                updates_allowed: report.updates_allowed,
+                reboot: report.reboot,
+                count: sources.iter().map(|source| source.count).sum(),
+                security: sources.iter().map(|source| source.security).sum(),
+                sources,
+            })
+        };
+        let mut all: Vec<_> = agents.iter().filter_map(of).collect();
+        all.sort_by_key(|one| (one.node_id, one.vmid));
+        all
+    }
+
+    /// `false` if this guest has no agent.
+    pub fn ask_check(&self, place: Place, now: i64) -> bool {
+        let found = match lock(&self.agents).get_mut(&place) {
+            Some(agent) => {
+                agent.check = Some(Asked {
+                    at: now,
+                    given: false,
+                });
+                true
+            }
+            None => false,
+        };
+        self.tell();
+        found
+    }
+
+    /// What the agent has to do now. Each thing is given once.
+    pub fn take(&self, place: Place, now: i64) -> Task {
+        let mut agents = lock(&self.agents);
+        let asked = agents
+            .get_mut(&place)
+            .and_then(|agent| agent.check.as_mut());
+        match asked {
+            Some(asked) if !asked.given && now - asked.at <= SILENCE_SECONDS => {
+                asked.given = true;
+                Task::Check
+            }
+            _ => Task::Nothing,
+        }
+    }
+
+    /// The agent called.
+    pub fn saw(&self, place: Place, now: i64) {
+        let mut was_silent = false;
+        if let Some(agent) = lock(&self.agents).get_mut(&place) {
+            was_silent = now - agent.seen_at > SILENCE_SECONDS;
+            agent.seen_at = now;
+        }
+        if was_silent {
+            self.tell();
+        }
+    }
+
+    pub fn saw_copy(&self, place: Place, now: i64) {
+        if let Some(agent) = lock(&self.agents).get_mut(&place) {
+            agent.copy_at = Some(now);
+        }
+        self.tell();
     }
 
     /// Whether it is time to look again at the configuration of this guest.
@@ -196,13 +376,16 @@ impl Agents {
             connection.execute(sql, params![place.0, place.1])?;
             Ok(())
         });
-        delete.await
+        delete.await?;
+        self.tell();
+        Ok(())
     }
 
     /// The database has already dropped the agents of a removed node.
     pub fn remove_node(&self, node_id: i64) {
         lock(&self.codes).retain(|place, _| place.0 != node_id);
         lock(&self.agents).retain(|place, _| place.0 != node_id);
+        self.tell();
     }
 }
 

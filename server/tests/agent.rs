@@ -1,64 +1,13 @@
 mod support;
 
-use reqwest::{Method, Response};
+use reqwest::Method;
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use support::TestServer;
+use support::agent::{CARD, add, ask, code_of, invite, join, joined, path};
 use support::fake_pve::FakePve;
-use support::{Admin, TestServer, node_input};
 
-const CARD: &str = "02:00:00:00:01:02";
 const CONFIG: &str = "/nodes/node-a/lxc/102/config";
-
-async fn add(admin: &Admin<'_>, fake: &FakePve) -> i64 {
-    let (status, body) = admin
-        .send(Method::POST, "/api/nodes", node_input(fake))
-        .await;
-    assert_eq!(status, 201, "{body}");
-    let id = body["node"]["id"].as_i64().unwrap();
-    for _ in 0..500 {
-        if admin.server.state.guests.identity(id, 102).is_some() {
-            return id;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    panic!("no guests");
-}
-
-fn path(id: i64) -> String {
-    format!("/api/nodes/{id}/guests/102/agent")
-}
-
-async fn invite(admin: &Admin<'_>, id: i64) -> String {
-    let (status, body) = admin.send(Method::POST, &path(id), Value::Null).await;
-    assert_eq!(status, 200, "{body}");
-    body["code"].as_str().unwrap().to_owned()
-}
-
-async fn join(server: &TestServer, code: &str, cards: &str) -> Response {
-    let request = server.http.post(server.url("/agent/v1/join"));
-    let request = request.header("x-rookery-cards", cards);
-    let request = request.body(format!("code\t{code}\n"));
-    request.send().await.unwrap()
-}
-
-async fn joined(server: &TestServer, code: &str) -> String {
-    let response = join(server, code, CARD).await;
-    assert_eq!(response.status(), 200);
-    let text = response.text().await.unwrap();
-    text.trim().strip_prefix("key\t").unwrap().to_owned()
-}
-
-async fn ask(server: &TestServer, key: &str, cards: &str) -> Response {
-    let request = server.http.post(server.url("/agent/v1/ask"));
-    let request = request.bearer_auth(key).header("x-rookery-cards", cards);
-    request.send().await.unwrap()
-}
-
-async fn code_of(response: Response) -> (u16, String) {
-    let status = response.status().as_u16();
-    let body: Value = response.json().await.unwrap();
-    (status, body["error"]["code"].as_str().unwrap().to_owned())
-}
 
 #[tokio::test]
 async fn guest_joins_once() {

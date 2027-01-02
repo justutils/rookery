@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { disksOf, summaryOf } from "../src/summary.ts";
-import type { GuestView, NodeGuests, NodeView, Readings, Storage, UpdateSummary } from "../src/types.ts";
+import type { GuestUpdates, GuestView, NodeGuests, NodeView, Readings, Storage, UpdateSummary } from "../src/types.ts";
 
 const node = (id: number, state = "online") =>
   ({ node: { id, name: `node-${"ab"[id - 1]}` }, view: { state } }) as NodeView;
@@ -13,7 +13,7 @@ const readings = (root: number, storages: Storage[] | null = null) =>
   ({ root_used: root, root_total: 50, slow: storages && { storages } }) as unknown as Readings;
 const updates = (node_id: number, count: number) => ({ node_id, count }) as UpdateSummary;
 
-const base = { nodes: [node(1), node(2, "off")], guests: new Map(), readings: new Map(), updates: [] };
+const base = { nodes: [node(1), node(2, "off")], guests: new Map(), readings: new Map(), updates: [], guestUpdates: [] };
 const texts = (part: object) => summaryOf({ ...base, ...part }).map(({ text }) => text);
 
 test("nodes and guests are counted, without templates", () => {
@@ -42,4 +42,9 @@ test("alarms and updates come only when there are some", () => {
   assert.deepEqual(texts({ updates: [updates(1, 0)] }), ["1 of 2 nodes on"]);
   assert.deepEqual(texts({ updates: [updates(1, 2), updates(2, 3)] }), ["1 of 2 nodes on", "5 packages to update"]);
   assert.deepEqual(texts({ guests: new Map([[1, guests("alarm")]]) }), ["1 of 2 nodes on", "0 of 1 running", "1 alarm"]);
+});
+
+test("updates of guests count with those of their nodes", () => {
+  const agents = [{ node_id: 1, vmid: 5, count: 3 }, { node_id: 9, vmid: 5, count: 50 }] as GuestUpdates[];
+  assert.deepEqual(texts({ updates: [updates(1, 2)], guestUpdates: agents }).at(-1), "5 packages to update");
 });

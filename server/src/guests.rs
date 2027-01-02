@@ -78,6 +78,8 @@ pub struct GuestView {
     /// Tells it from others that had or will have its ID. It is empty while nobody knows, and
     /// a text because JavaScript has no numbers this large.
     pub identity: String,
+    /// Its system is, or can be, one that the agent knows.
+    pub can_have_agent: bool,
     pub state: GuestState,
     pub mode: GuestMode,
     pub labels: Vec<Label>,
@@ -92,6 +94,16 @@ pub struct NodeGuests {
     /// When the list was read. Missing if it never was.
     pub at: Option<i64>,
     pub guests: Vec<GuestView>,
+}
+
+/// Proxmox knows the distribution of a container, and only the family of a VM.
+pub fn can_have_agent(guest: &GuestStatus, system: Option<&str>) -> bool {
+    let known = match (guest.kind, system) {
+        (_, None) => true,
+        (GuestKind::Container, Some(system)) => matches!(system, "debian" | "ubuntu" | "unmanaged"),
+        (GuestKind::Vm, Some(system)) => matches!(system, "l26" | "other"),
+    };
+    known && !guest.template
 }
 
 pub fn next_state(

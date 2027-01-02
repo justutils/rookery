@@ -4,8 +4,8 @@ import { test } from "node:test";
 
 import { en } from "../src/i18n/en.ts";
 
-// The page never shows this one: it opens the login.
-const SILENT = ["login_required"];
+// The first opens the login, and only the agents see the others.
+const SILENT = ["login_required", "agent_key", "agent_code"];
 
 test("every error of the server is translated", () => {
   const folder = new URL("../../server/src/api/", import.meta.url);

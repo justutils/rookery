@@ -13,7 +13,7 @@ use crate::db::Db;
 use crate::guest_settings::listed_name;
 use crate::guests::{
     AddressProblem, GuestMode, GuestView, Label, Link, Network, NodeGuests, READINGS_BEFORE_ALARM,
-    born, is_replaced, is_same_guest, networks, next_state,
+    born, can_have_agent, is_replaced, is_same_guest, networks, next_state,
 };
 use crate::pve::{GuestConfig, GuestId, GuestKind, GuestStatus, Interface};
 use crate::secrets::random;
@@ -107,6 +107,9 @@ struct Last {
     /// When Proxmox made it, if it says so.
     #[serde(default)]
     born: Option<String>,
+    /// The system inside, as the configuration says it.
+    #[serde(default)]
+    system: Option<String>,
 }
 
 impl Entry {
@@ -123,6 +126,9 @@ impl Entry {
         let born = born(config);
         self.unsaved |= last.born != born;
         last.born = born;
+        let system = config.values.get("ostype").cloned();
+        self.unsaved |= last.system != system;
+        last.system = system;
     }
 
     fn new(status: GuestStatus, at: i64) -> Entry {
@@ -136,6 +142,7 @@ impl Entry {
                 networks: Vec::new(),
                 address_problem: None,
                 born: None,
+                system: None,
             },
             stopped_readings: 0,
             next_addresses: None,
@@ -164,8 +171,9 @@ impl Entry {
             .any(|one| !one.addresses.is_empty());
         GuestView {
             state: next_state(online, status.running, mode, stopped, self.stopped_readings),
-            status,
             identity: self.identity().map_or(String::new(), |one| one.to_string()),
+            can_have_agent: can_have_agent(&status, self.last.system.as_deref()),
+            status,
             mode,
             labels: self.choices.labels.clone(),
             links: self.choices.links.clone(),
@@ -649,7 +657,7 @@ impl Guests {
         }
     }
 
-    async fn save(&self, node_id: i64) -> Result<()> {
+    pub(crate) async fn save(&self, node_id: i64) -> Result<()> {
         let books = self.books.clone();
         // The rows are taken with the database in hand, so an older copy never comes later.
         let write = move |connection: &mut rusqlite::Connection| {

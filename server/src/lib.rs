@@ -141,7 +141,7 @@ impl AppState {
         let nodes = NodeStore::new(db.clone(), secrets.clone());
         let upgrades = Upgrades::load(&nodes).await?;
         let guests = Guests::new(db.clone());
-        let agents = Agents::load(db.clone(), guests.clone()).await?;
+        let agents = Agents::load(db.clone(), guests.clone(), clock.now()).await?;
         let timing = config.timing.clone();
         let poller = Poller::new(nodes.clone(), guests.clone(), clock.clone(), timing);
         Ok(AppState {

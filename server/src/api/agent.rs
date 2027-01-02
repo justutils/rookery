@@ -13,11 +13,12 @@ use super::auth::begin_attempt;
 use super::{Admin, ApiError};
 use crate::AppState;
 use crate::agents::protocol::read_report;
-use crate::agents::{Place, Unknown, has_card, own_address};
+use crate::agents::{Place, Task, Unknown, has_card, own_address};
 
 /// Every network card of the machine, in each call. A copy of a guest has the key too, and
 /// other cards.
 const CARDS: &str = "x-rookery-cards";
+const OTHER_MACHINE: &str = "agent_other_machine";
 
 /// Proof that the request comes from the agent of this guest.
 pub struct Agent(pub Place);
@@ -31,9 +32,17 @@ impl FromRequestParts<AppState> for Agent {
         let key = key.and_then(|value| value.strip_prefix("Bearer "));
         let key = key.unwrap_or_default();
         let place = find(state, key)?;
-        check_cards(state, place, &parts.headers).await?;
+        let now = state.clock.now();
+        if let Err(error) = check_cards(state, place, &parts.headers).await {
+            if error.code == OTHER_MACHINE {
+                state.agents.saw_copy(place, now);
+            }
+            return Err(error);
+        }
         // That look may have found another guest in its place.
-        Ok(Agent(find(state, key)?))
+        let place = find(state, key)?;
+        state.agents.saw(place, now);
+        Ok(Agent(place))
     }
 }
 
@@ -69,11 +78,7 @@ async fn check_cards(state: &AppState, place: Place, headers: &HeaderMap) -> Res
         None => Err(wait()),
         Some(false) => {
             let text = "This machine is not the guest that the code or the key was made for";
-            Err(ApiError::new(
-                StatusCode::FORBIDDEN,
-                "agent_other_machine",
-                text,
-            ))
+            Err(ApiError::new(StatusCode::FORBIDDEN, OTHER_MACHINE, text))
         }
     }
 }
@@ -122,8 +127,11 @@ pub async fn script() -> &'static str {
     include_str!("../../../agent/rookery-agent")
 }
 
-pub async fn ask(Agent(_): Agent) -> String {
-    "nothing\n".to_owned()
+pub async fn ask(State(state): State<AppState>, Agent(place): Agent) -> String {
+    match state.agents.take(place, state.clock.now()) {
+        Task::Nothing => "nothing\n".to_owned(),
+        Task::Check => "check\n".to_owned(),
+    }
 }
 
 #[derive(Serialize)]
@@ -142,9 +150,19 @@ pub async fn invite(
     Path((id, vmid)): Path<(i64, u32)>,
 ) -> Result<Json<Invitation>, ApiError> {
     let guest = state.guests.get(id, vmid)?;
+    if !guest.can_have_agent {
+        let text = "The agent works on Debian and Ubuntu";
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "agent_not_supported",
+            text,
+        ));
+    }
     if state.guests.identity(id, vmid).is_none() {
         state.poller.read_addresses_of(id, &guest.status).await;
     }
+    // After a restart the guest must have the same identity, or its key would end.
+    state.guests.save(id).await?;
     let invited = state.agents.invite((id, vmid), state.clock.now())?;
     let (code, expires) = invited.ok_or_else(wait)?;
     let served = state.served.get().ok_or_else(wait)?;

@@ -6,12 +6,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Output;
 
-use reqwest::Method;
 use rookery::agents::protocol::{Item, Report, Source};
 use rookery::guests::Label;
 use serde_json::{Value, json};
+use support::TestServer;
+use support::agent::{CARD, add, invitation as invited};
 use support::fake_pve::FakePve;
-use support::{Admin, TestServer, node_input};
 use tempfile::TempDir;
 use tokio::process::Command;
 
@@ -19,7 +19,6 @@ const SCRIPT: &str = include_str!("../../agent/rookery-agent");
 const UPGRADE: &str = include_str!("fixtures/agent/apt-upgrade.txt");
 const DIST_UPGRADE: &str = include_str!("fixtures/agent/apt-dist-upgrade.txt");
 const VERSIONS: &str = include_str!("fixtures/agent/pihole-versions");
-const CARD: &str = "02:00:00:00:01:02";
 
 /// A guest with programs that answer what was recorded.
 struct Machine {
@@ -132,35 +131,13 @@ fn text(output: &Output) -> String {
     String::from_utf8(all).unwrap()
 }
 
-async fn add(admin: &Admin<'_>, fake: &FakePve) -> i64 {
-    let (status, body) = admin
-        .send(Method::POST, "/api/nodes", node_input(fake))
-        .await;
-    assert_eq!(status, 201, "{body}");
-    let id = body["node"]["id"].as_i64().unwrap();
-    for _ in 0..500 {
-        if admin.server.state.guests.identity(id, 102).is_some() {
-            return id;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    panic!("no guests");
-}
-
-async fn invite(admin: &Admin<'_>, id: i64) -> Value {
-    let path = format!("/api/nodes/{id}/guests/102/agent");
-    let (status, body) = admin.send(Method::POST, &path, Value::Null).await;
-    assert_eq!(status, 200, "{body}");
-    body
-}
-
 /// Installs the agent and gives back its first report.
 async fn first_report(machine: &Machine, updates: &str) -> Report {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let admin = server.set_up().await;
     let id = add(&admin, &fake).await;
     let done = machine
-        .install(&invite(&admin, id).await, &server, updates)
+        .install(&invited(&admin, id).await, &server, updates)
         .await;
     assert!(done.status.success(), "{}", text(&done));
     server.state.agents.report((id, 102)).expect("a report").1
@@ -188,7 +165,7 @@ async fn script_joins_and_reports() {
     let id = add(&admin, &fake).await;
     let machine = Machine::new();
     machine.write("run/reboot-required", "");
-    let invitation = invite(&admin, id).await;
+    let invitation = invited(&admin, id).await;
     let done = machine.install(&invitation, &server, "no").await;
     assert!(done.status.success(), "{}", text(&done));
     let (_, report) = server.state.agents.report((id, 102)).unwrap();
@@ -261,7 +238,7 @@ async fn other_key_gets_nothing() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let admin = server.set_up().await;
     let id = add(&admin, &fake).await;
-    let mut invitation = invite(&admin, id).await;
+    let mut invitation = invited(&admin, id).await;
     let good = invitation["pin"].clone();
     invitation["pin"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
     let machine = Machine::new();
@@ -287,7 +264,7 @@ async fn wrong_code_writes_nothing() {
     let (server, fake) = (TestServer::start().await, FakePve::start().await);
     let admin = server.set_up().await;
     let id = add(&admin, &fake).await;
-    let mut invitation = invite(&admin, id).await;
+    let mut invitation = invited(&admin, id).await;
     invitation["code"] = json!("wrong");
     let machine = Machine::new();
     let refused = machine.install(&invitation, &server, "no").await;

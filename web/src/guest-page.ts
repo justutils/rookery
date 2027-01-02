@@ -12,6 +12,7 @@ import { bytes, duration, language, percent, t } from "./i18n.ts";
 import { ICONS } from "./icons.ts";
 import { itemButton, menuButton } from "./menu.ts";
 import { privilegeHint } from "./privilege.ts";
+import { guestUpdatesSection } from "./guest-updates.ts";
 import { linksCard } from "./links-card.ts";
 import type { Page } from "./shell.ts";
 import { snapshotsSection } from "./snapshots.ts";
@@ -20,7 +21,7 @@ import type { Store } from "./store.ts";
 import { tabBar } from "./tabs.ts";
 import type { GuestView, Label, Mode } from "./types.ts";
 
-const TABS = ["overview", "config", "snapshots", "tasks", "options"] as const;
+const TABS = ["overview", "config", "updates", "snapshots", "tasks", "options"] as const;
 
 interface Choices {
   mode: Mode;
@@ -72,6 +73,7 @@ export function guestPage(store: Store, node: number, vmid: number, query = ""):
 
   const drawn = new Map<string, { element: HTMLElement; content: string }>();
   const snapshots = snapshotsSection(store, path);
+  const updates = guestUpdatesSection(store, path);
   const config = configSection(store, path);
   const tasks = tasksSection(store, node, vmid);
   const draw = (name: string, fresh: HTMLElement | null): HTMLElement[] => {
@@ -88,6 +90,7 @@ export function guestPage(store: Store, node: number, vmid: number, query = ""):
     parent.replaceChildren(...wanted);
   };
   tabs.panels.config.append(config.element);
+  tabs.panels.updates.append(updates.element);
   tabs.panels.snapshots.append(snapshots.element);
   tabs.panels.tasks.append(tasks.element);
   let seen: string | null = null;
@@ -118,6 +121,7 @@ export function guestPage(store: Store, node: number, vmid: number, query = ""):
     put(gone, []);
     tabs.element.hidden = false;
     snapshots.show(row);
+    updates.show(row);
     config.show(row);
     tasks.show(row);
     if (seen === null) {
@@ -132,6 +136,7 @@ export function guestPage(store: Store, node: number, vmid: number, query = ""):
       ...draw("links", template ? null : linksCard(row, store, path)),
     ]);
     tabs.show("snapshots", !template);
+    tabs.show("updates", !template);
     put(tabs.panels.options, [
       ...draw("options", template ? null : optionsPart(wanted ?? row.guest, choose, failure)),
       ...draw("delete", deleteCard(row, store, path, `${guestKey(node, vmid)}-delete`)),

@@ -134,6 +134,8 @@ export interface GuestView {
   state: GuestState;
   mode: Mode;
   labels: Label[];
+  /** Its system is, or can be, one that the agent knows. */
+  can_have_agent: boolean;
   links: Link[];
   networks: Network[];
   /** Why no address is known. */
@@ -372,6 +374,47 @@ export interface Package {
 
 export interface NodeUpdates extends Omit<UpdateSummary, "count" | "check" | "upgrade"> {
   packages: Package[];
+}
+
+/** What the pages always know about the agent of a guest. */
+export interface GuestUpdates {
+  node_id: number;
+  vmid: number;
+  /** The guest runs, and its agent does not call. */
+  silent: boolean;
+  /** Another machine uses its key. */
+  copy: boolean;
+  outdated: boolean;
+  checking: boolean;
+  checked_at: number | null;
+  /** The guest lets Rookery install updates. */
+  updates_allowed: boolean;
+  reboot: boolean;
+  count: number;
+  security: number;
+  sources: GuestSource[];
+}
+
+export interface GuestSource {
+  name: string;
+  title: string;
+  can_update: boolean;
+  count: number;
+  security: number;
+  by_hand: number;
+  error: string | null;
+}
+
+export interface GuestItem {
+  name: string;
+  old: string | null;
+  new: string;
+  security: boolean;
+  by_hand: boolean;
+}
+
+export interface GuestReport {
+  sources: { name: string; title: string; can_update: boolean; items: GuestItem[]; more: number; error: string | null }[];
 }
 
 export interface Task {

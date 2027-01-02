@@ -10,6 +10,7 @@ mod create;
 mod dashboard;
 mod error;
 mod events;
+mod guest_updates;
 mod guests;
 mod jobs;
 mod logs;
@@ -43,6 +44,7 @@ pub fn router(state: AppState) -> Router {
         .route("/logout", post(auth::logout))
         .route("/events", get(events::events))
         .route("/updates", get(updates::list))
+        .route("/guest-updates", get(guest_updates::list))
         .route("/dashboard", get(dashboard::get).put(dashboard::save))
         .route("/nodes", get(nodes::list).post(nodes::create))
         .route("/nodes/probe", post(nodes::probe))
@@ -64,6 +66,11 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/nodes/{id}/guests/{vmid}/agent",
             post(agent::invite).delete(agent::remove),
+        )
+        .route("/nodes/{id}/guests/{vmid}/updates", get(guest_updates::get))
+        .route(
+            "/nodes/{id}/guests/{vmid}/updates/check",
+            post(guest_updates::check),
         )
         .route("/nodes/{id}/guests/{vmid}/start", post(jobs::start))
         .route("/nodes/{id}/guests/{vmid}/shutdown", post(jobs::shutdown))
