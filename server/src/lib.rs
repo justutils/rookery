@@ -89,13 +89,15 @@ impl AppState {
 
     /// The last installation of updates on a node.
     pub fn upgrade_of(&self, node_id: i64) -> Option<UpgradeState> {
-        self.upgrades.state(node_id, self.poller.booted_at(node_id))
+        let booted = self.poller.booted_at(node_id);
+        self.upgrades.state(&self.nodes, node_id, booted)
     }
 
     /// Whether the node installs updates now, or can still do it without Rookery.
     pub fn is_upgrading(&self, node_id: i64) -> bool {
         let last = self.upgrade_of(node_id);
-        last.is_some_and(|last| matches!(last.outcome, None | Some(Outcome::Interrupted)))
+        self.checks.is_installing(node_id)
+            || last.is_some_and(|last| matches!(last.outcome, None | Some(Outcome::Interrupted)))
     }
 
     pub async fn open_with(config: Config, clock: Arc<dyn Clock>) -> Result<AppState> {

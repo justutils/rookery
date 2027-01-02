@@ -323,6 +323,53 @@ async fn long_changes_are_cut() {
     assert!(text.starts_with("0123456789\n") && text.ends_with("end"));
 }
 
+/// A node can say anything, and every page gets it.
+#[tokio::test]
+async fn long_texts_of_a_node_are_cut() {
+    let (server, fake) = (TestServer::start().await, node_with("9.2.31").await);
+    let admin = server.set_up().await;
+    let_root_check(&fake);
+    let long = "\u{e8}".repeat(100_000);
+    let changed =
+        json!({ "package": long, "action": long, "old-version": long, "new-version": long });
+    let entry = json!({ "package": "a", "version": long, "date": long, "distributions": "x", "changes": "y".repeat(60_000) });
+    let source =
+        json!({ "source": long, "packages": [changed], "entries": [entry], "error": long });
+    fake.respond("GET", TRANSACTION, 200, json!(vec![source; 9]));
+    let many = vec![json!({ "source": "a", "packages": [], "entries": [entry_of(60_000)] }); 100];
+    let run = json!({ "start-time": 1_799_990_000, "command-line": long, "error": long, "packages": [changed] });
+    fake.respond("GET", "/nodes/node-a/apt/history", 200, json!([run]));
+    let package = json!({ "Package": long, "Title": long, "OldVersion": long, "Version": long, "Origin": long });
+    fake.respond("GET", PENDING, 200, json!([package]));
+    let failed = json!({ "status": "stopped", "exitstatus": long });
+    fake.respond("root GET", REFRESHED, 200, failed);
+    let id = add(&admin, &fake).await;
+    wait_for(&admin, |list| list[0].is_object()).await;
+    let size = |body: &Value| body.to_string().len();
+    let base = format!("/api/nodes/{id}/update-history");
+    let list = admin.get("/api/updates").await.1;
+    assert!(size(&list) < 30_000, "{}", size(&list));
+    let history = admin.get(&base).await.1;
+    assert!(size(&history) < 30_000, "{}", size(&history));
+    let path = format!("{base}/1799990000/1/changes");
+    let changes = admin.get(&path).await.1;
+    assert!(size(&changes) < 9 * 100_000, "{}", size(&changes));
+    fake.respond("GET", TRANSACTION, 200, json!(many));
+    let changes = admin.get(&path).await.1;
+    assert!(size(&changes) < 5 * 1024 * 1024, "{}", size(&changes));
+    assert_eq!(changes.as_array().unwrap().len(), 100);
+    assert_eq!(changes[0]["cut"], false);
+    assert_eq!(changes[99]["cut"], true);
+    let mut events = admin.events().await;
+    assert_eq!(check(&admin, id, proof()).await.0, 202);
+    let done = event(&mut events, |node| node["check"]["state"] == "failed").await;
+    assert!(size(&done) < 5_000, "{}", size(&done));
+}
+
+fn entry_of(length: usize) -> Value {
+    json!({ "package": "a", "version": "1", "distributions": "x", "changes": "y".repeat(length) })
+}
+
 const REFRESH: &str = "UPID:node-a:0000000A:00000001:6B49D200:aptupdate::root@pam:";
 const REFRESHED: &str =
     "/nodes/node-a/tasks/UPID:node-a:0000000A:00000001:6B49D200:aptupdate::root@pam:/status";

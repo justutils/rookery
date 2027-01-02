@@ -16,7 +16,7 @@ pub use client::{
 pub use console::{Console, FRAME, NodeSocket, Screen};
 pub use fingerprint::read_fingerprint;
 pub use journal::{LogPage, LogQuery};
-pub use packages::{ChangeEntry, Changed, Changes, HISTORY, Output, Transaction};
+pub use packages::{ChangeEntry, Changed, Changes, HISTORY, Output, Transaction, shorten};
 pub(crate) use types::into_config;
 pub use types::{
     Bridge, Factors, Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Holds, Interface, Level,

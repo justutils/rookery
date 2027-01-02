@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::fingerprint::Pin;
 use super::journal::{self, LogPage, LogQuery};
+use super::packages::shorten_packages;
 use super::types::{
     self, AgentAnswer, BridgeEntry, ClusterEntry, FeatureEntry, GuestEntry, InterfaceEntry,
     JournalRecord, LineEntry, LoginEntry, PendingEntry, SnapshotEntry, StorageEntry, TaskEntry,
@@ -415,7 +416,9 @@ impl PveClient {
 
     /// From the list that the node downloaded by itself.
     pub async fn pending_updates(&self, node: &str) -> Result<Vec<Package>, PveError> {
-        self.get_slow(&format!("/nodes/{node}/apt/update")).await
+        let mut list = self.get_slow(&format!("/nodes/{node}/apt/update")).await?;
+        shorten_packages(&mut list);
+        Ok(list)
     }
 
     /// The kernel that a reboot would start, if it is newer than the running one.

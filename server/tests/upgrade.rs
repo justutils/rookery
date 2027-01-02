@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use reqwest::Method;
+use rookery::upgrade::Upgrades;
 use serde_json::{Value, json};
 use support::client::Client;
 use support::fake_console::Tmux;
@@ -101,8 +102,10 @@ impl Page {
 
     /// The next thing that Rookery says, after the output. Nothing when it closes.
     async fn said(&mut self) -> Option<Value> {
+        // A ping is not an answer, so the limit is for all of it.
+        let limit = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
-            let next = tokio::time::timeout(Duration::from_secs(5), self.socket.next());
+            let next = tokio::time::timeout_at(limit, self.socket.next());
             match next.await.expect("silence")?.ok()? {
                 Message::Text(text) => return Some(serde_json::from_str(&text).unwrap()),
                 Message::Binary(data) => self.shown += std::str::from_utf8(&data).unwrap(),
@@ -598,9 +601,125 @@ async fn reboot_ends_what_tmux_kept() {
     fake.respond("GET", "/nodes/node-a/status", 200, status);
     for _ in 0..500 {
         if !server.state.is_upgrading(id) {
-            return;
+            break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("still there");
+    assert!(!server.state.is_upgrading(id));
+    let saved = async || {
+        let upgrades = Upgrades::load(&server.state.nodes).await.unwrap();
+        upgrades.state(&server.state.nodes, id, None).is_some()
+    };
+    for _ in 0..500 {
+        if !saved().await {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // The node is off when Rookery starts again, and nothing is left to find.
+    fake.stop();
+    let server = server.restart().await;
+    assert!(!server.state.is_upgrading(id));
+}
+
+/// The password is accepted and the shell of root does not answer yet.
+#[tokio::test]
+async fn node_that_opens_an_installation_is_not_shut_down() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake, 60).await;
+    fake.consoles().set_tmux(Tmux::Broken);
+    let others = async {
+        fake.consoles().wait_for_open(1).await;
+        let mut codes = Vec::new();
+        for (method, path) in [
+            (Method::POST, format!("/api/nodes/{id}/shutdown")),
+            (Method::POST, format!("/api/nodes/{id}/reboot")),
+            (Method::DELETE, format!("/api/nodes/{id}")),
+        ] {
+            let (status, body) = admin.send(method, &path, json!({})).await;
+            codes.push((status, body["error"]["code"].clone()));
+        }
+        codes
+    };
+    let (_, codes) = tokio::join!(upgrade(&admin, id), others);
+    assert_eq!(codes, vec![(409, json!("node_updating")); 3]);
+    let path = format!("/api/nodes/{id}");
+    assert_eq!(admin.send(Method::DELETE, &path, json!({})).await.0, 204);
+}
+
+/// Without `tmux` the work is lost with Rookery, so the terminal says what to do.
+#[tokio::test]
+async fn after_a_restart_the_terminal_says_what_to_do() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let cookie = admin.cookie.clone();
+    let id = add(&admin, &fake, 60).await;
+    upgrade(&admin, id).await;
+    let server = server.restart().await;
+    let answer = ask(&server, id, &cookie, &server.origin()).await;
+    let body: Value = serde_json::from_str(&answer.text().await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "upgrade_unknown");
+}
+
+#[tokio::test]
+async fn logout_leaves_the_installation() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake, 60).await;
+    upgrade(&admin, id).await;
+    let mut page = Page::open(&server, &admin, id).await;
+    page.shows("Starting system upgrade").await;
+    let (status, _) = admin.send(Method::POST, "/api/logout", Value::Null).await;
+    assert_eq!(status, 204);
+    assert!(page.said().await.is_none());
+    // Long enough for the next looks at the terminal.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(server.state.upgrades.is_running(id));
+    fake.consoles().wait_for_open(1).await;
+}
+
+#[tokio::test]
+async fn too_long_a_message_never_reaches_the_node() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake, 60).await;
+    upgrade(&admin, id).await;
+    let mut page = Page::open(&server, &admin, id).await;
+    page.types(&"x".repeat(1024 * 1024)).await;
+    assert!(page.said().await.is_none());
+    assert!(server.state.upgrades.is_running(id));
+    assert!(
+        fake.consoles()
+            .frames()
+            .iter()
+            .all(|one| one.len() < 1024 * 1024)
+    );
+}
+
+/// When the service stops, it waits for the work that would stop with it.
+#[tokio::test]
+async fn rookery_waits_before_it_stops() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    let id = add(&admin, &fake, 60).await;
+    let wait = async |limit: u64| {
+        let started = std::time::Instant::now();
+        let limit = Duration::from_millis(limit);
+        server.state.upgrades.wait(limit).await;
+        started.elapsed()
+    };
+    assert!(wait(5000).await < Duration::from_millis(500));
+    upgrade(&admin, id).await;
+    assert!(wait(600).await >= Duration::from_millis(600));
+    let end = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        fake.consoles().close_all();
+    };
+    let (waited, ()) = tokio::join!(wait(10_000), end);
+    assert!(waited >= Duration::from_millis(300) && waited < Duration::from_secs(5));
+    // The node goes on without Rookery.
+    fake.consoles().set_tmux(Tmux::Empty);
+    assert_eq!(upgrade(&admin, id).await, (201, json!(true)));
+    assert!(wait(5000).await < Duration::from_millis(500));
 }

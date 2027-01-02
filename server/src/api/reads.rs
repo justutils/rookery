@@ -14,12 +14,11 @@ use super::{Admin, ApiError};
 use crate::AppState;
 use crate::cache::What;
 use crate::nodes::SaveError;
-use crate::pve::{LOG_LEVELS, Level, PveClient, PveError, Range, Sample, Version};
+use crate::pve::{LOG_LEVELS, Level, PveClient, PveError, Range, Sample, Version, shorten};
 use crate::state::View;
 
 const TASKS: u32 = 50;
 const MESSAGES: u32 = 100;
-const MESSAGE_LENGTH: usize = 2000;
 
 #[derive(Deserialize)]
 pub struct HistoryQuery {
@@ -146,13 +145,6 @@ fn json_bytes(data: &impl Serialize) -> Result<Bytes, ApiError> {
 
 fn json_response(bytes: Bytes) -> Response {
     ([(header::CONTENT_TYPE, "application/json")], bytes).into_response()
-}
-
-pub(super) fn shorten(message: &mut String) {
-    if let Some((end, _)) = message.char_indices().nth(MESSAGE_LENGTH) {
-        message.truncate(end);
-        message.push('…');
-    }
 }
 
 /// The length of a slot. It gives about 240 rows, or one for each row that Proxmox has.
