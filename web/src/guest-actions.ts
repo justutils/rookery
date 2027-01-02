@@ -36,6 +36,13 @@ export function lastJob(store: Store, node: number, vmid: number): Job | undefin
   return store.jobs.filter((job) => job.node_id === node && job.vmid === vmid).at(-1);
 }
 
+/** A part that looks the same is not drawn again, so what it knew can be old. */
+export function presentRow({ node, guest }: Row, store: Store): Row {
+  const view = store.nodes?.find((view) => view.node.id === node.node.id) ?? node;
+  const guests = store.guests.get(node.node.id)?.guests;
+  return { node: view, guest: guests?.find(({ status }) => status.vmid === guest.status.vmid) ?? guest };
+}
+
 export interface Work {
   /** What is being done to it. */
   busy: HTMLElement | null;
@@ -62,12 +69,7 @@ export function guestWork(row: Row, store: Store): Work {
     }
   };
 
-  // A part that looks the same is not drawn again, so what it knew can be old.
-  const present = (): Row => {
-    const view = store.nodes?.find((view) => view.node.id === node.node.id) ?? node;
-    const guests = store.guests.get(node.node.id)?.guests;
-    return { node: view, guest: guests?.find(({ status }) => status.vmid === guest.status.vmid) ?? guest };
-  };
+  const present = () => presentRow(row, store);
   /** What nobody has to confirm. */
   const now = async (action: "resume") => {
     try {

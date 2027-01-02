@@ -2,7 +2,7 @@ import { call, messageOf } from "./api.ts";
 import { deleteCard } from "./delete-dialog.ts";
 import { h, icon } from "./dom.ts";
 import { restoreFocus } from "./form.ts";
-import { guestAddress, guestKey, guestWork, jobOfAbsent, lastJob } from "./guest-actions.ts";
+import { guestAddress, guestKey, guestWork, jobOfAbsent, lastJob, presentRow } from "./guest-actions.ts";
 import { configSection } from "./guest-form.ts";
 import { kindIcon, memoryShare, meter } from "./guest-row.ts";
 import { tasksSection } from "./guest-tasks.ts";
@@ -183,7 +183,7 @@ function heading(row: Row, store: Store): HTMLElement {
       { class: "actions" },
       console && itemButton({ ...console, tone: "primary" }),
       ...near.map(itemButton),
-      apart.length > 0 && menuButton(t("app.actions_of", { name: status.name }), `${key}-more`, () => apart),
+      apart.length > 0 && menuButton(t("app.actions_of", { name: status.name }), `${key}-more`, () => guestWork(presentRow(row, store), store).power.filter(isApart)),
     ),
     h(
       "div",

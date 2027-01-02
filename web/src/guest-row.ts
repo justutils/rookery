@@ -1,5 +1,5 @@
 import { h, icon } from "./dom.ts";
-import { guestAddress, guestKey, guestWork } from "./guest-actions.ts";
+import { guestAddress, guestKey, guestWork, presentRow } from "./guest-actions.ts";
 import { describeGuest, type Row } from "./guest-state.ts";
 import { ICONS } from "./icons.ts";
 import { percent, t } from "./i18n.ts";
@@ -41,7 +41,7 @@ export function guestRow(row: Row, store: Store, extra?: Extra): HTMLElement {
   const live = guest.state === "running" && !status.template;
   const { busy, console, notes } = guestWork(row, store);
   const items = (): Item[] => {
-    const now = guestWork(row, store);
+    const now = guestWork(presentRow(row, store), store);
     return [
       ...(now.console ? [now.console] : []),
       ...(extra ? now.power : []),
