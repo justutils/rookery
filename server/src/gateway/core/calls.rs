@@ -3,7 +3,7 @@
 use axum::http::Method;
 
 use super::super::Privilege;
-use crate::pve::{GuestCommand, GuestKind};
+use crate::pve::{GuestCommand, GuestKind, Many};
 use Privilege::*;
 
 pub struct Call {
@@ -59,6 +59,7 @@ pub(in crate::gateway) enum Work {
     Tasks,
     Task,
     Power(GuestCommand),
+    Many(Many),
     CreateSnapshot,
     RollBack,
     DeleteSnapshot,
@@ -95,6 +96,10 @@ const fn change(
 
 const fn power(path: &'static str, params: &'static [&'static str], command: GuestCommand) -> Call {
     change(Method::POST, path, POWER, params, Work::Power(command))
+}
+
+const fn many(path: &'static str, params: &'static [&'static str], what: Many) -> Call {
+    change(Method::POST, path, Need::Nothing, params, Work::Many(what))
 }
 
 const POWER: Need = Need::Guest(&[VmPowerMgmt]);
@@ -475,6 +480,22 @@ pub const ONE_NODE: &[Call] = &[
     get("/cluster/status", SEE_NODE, &[], Work::Pass),
     // The first free ID. It says something about the guests.
     get("/cluster/nextid", Need::Node(&[VmAudit]), &[], Work::Pass),
+    // Their need is for each guest in `vms`, so it is checked there.
+    many(
+        "/cluster/bulk-action/guest/start",
+        &["max-workers", "timeout", "vms"],
+        Many::Start,
+    ),
+    many(
+        "/cluster/bulk-action/guest/shutdown",
+        &["force-stop", "max-workers", "timeout", "vms"],
+        Many::Shutdown,
+    ),
+    many(
+        "/cluster/bulk-action/guest/suspend",
+        &["max-workers", "vms"],
+        Many::Hibernate,
+    ),
 ];
 
 /// The privilege for one option of a guest. Those without one are not served.

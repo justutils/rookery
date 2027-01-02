@@ -3,8 +3,8 @@ mod support;
 use std::time::{Duration, Instant};
 
 use rookery::pve::{
-    GuestCommand, GuestId, GuestKind, Holds, Level, NodeCommand, Outcome, Permissions, PveClient,
-    PveError, Range, TaskState, read_fingerprint,
+    GuestCommand, GuestId, GuestKind, Holds, How, Level, Many, NodeCommand, Outcome, Permissions,
+    PveClient, PveError, Range, TaskState, read_fingerprint,
 };
 use serde_json::json;
 use support::fake_pve::{FakePve, SECRET};
@@ -421,6 +421,25 @@ async fn power_commands_give_the_task() {
         assert_eq!(task.unwrap(), "UPID:x");
         assert_eq!(last_change(&fake), ("POST".into(), path, body.into()));
     }
+}
+
+#[tokio::test]
+async fn many_guests_are_one_request() {
+    let fake = FakePve::start().await;
+    let path = "/cluster/bulk-action/guest/shutdown";
+    fake.respond("POST", path, 200, json!("UPID:x"));
+    let how = How {
+        force_stop: Some(true),
+        timeout: Some(60),
+        max_workers: Some(2),
+    };
+    let task = client(&fake).many(Many::Shutdown, &[101, 102], how).await;
+    assert_eq!(task.unwrap(), "UPID:x");
+    let body = "vms=101&vms=102&force-stop=1&timeout=60&max-workers=2";
+    assert_eq!(
+        last_change(&fake),
+        ("POST".into(), path.into(), body.into())
+    );
 }
 
 #[tokio::test]

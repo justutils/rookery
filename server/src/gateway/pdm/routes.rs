@@ -401,4 +401,19 @@ pub const ROUTES: &[Route] = &[
         ],
         Shape::Done,
     ),
+    post(
+        "/pve/remotes/{remote}/bulk-action/guest/start",
+        "/cluster/bulk-action/guest/start",
+        &["max-workers", "vms"],
+    ),
+    post(
+        "/pve/remotes/{remote}/bulk-action/guest/shutdown",
+        "/cluster/bulk-action/guest/shutdown",
+        &["force-stop", "max-workers", "timeout", "vms"],
+    ),
+    post(
+        "/pve/remotes/{remote}/bulk-action/guest/hibernate",
+        "/cluster/bulk-action/guest/suspend",
+        &["max-workers", "vms"],
+    ),
 ];

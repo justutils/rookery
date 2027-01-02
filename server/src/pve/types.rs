@@ -119,6 +119,11 @@ pub struct GuestStatus {
 }
 
 impl GuestStatus {
+    /// Its RAM is on the disk, and a start takes it up again.
+    pub fn is_hibernated(&self) -> bool {
+        self.kind == GuestKind::Vm && !self.running && self.lock.as_deref() == Some("suspended")
+    }
+
     pub fn id(&self) -> GuestId {
         GuestId {
             kind: self.kind,

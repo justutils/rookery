@@ -5,16 +5,19 @@ use serde_json::{Map as Object, Value, json};
 
 use super::calls::{self, Work};
 use super::{Ask, Fault, Privilege, Target, Where, internal, read};
-use crate::jobs::{self, Action, ApiRequest, JobError};
+use crate::jobs::{self, Action, ApiRequest, Held, JobError, Others, Wanted};
 use crate::nodes::Node;
 use crate::power::{self, PowerError};
-use crate::pve::{GuestCommand, GuestId, GuestKind, NodeCommand, PveError, guest_path};
+use crate::pve::{GuestCommand, GuestId, GuestKind, How, Many, NodeCommand, PveError, guest_path};
 
 impl Ask<'_> {
     /// Does what the call asks. Nothing is ever sent twice.
     pub(super) async fn act(&self, node: &Node) -> Result<Value, Fault> {
         if self.call.work == Work::NodeCommand {
             return self.node_command(node).await;
+        }
+        if let Work::Many(what) = self.call.work {
+            return self.many(node, what).await;
         }
         let Some(guest) = self.guest else {
             return Err(internal("this action is about a guest"));
@@ -192,13 +195,88 @@ impl Ask<'_> {
             Some(PowerError::GuestUpdating) => return Err(Fault::GuestUpdating),
             _ => {}
         }
-        Err(match error.downcast_ref() {
-            Some(PveError::Api { status, message }) => Fault::node(*status, message),
-            Some(PveError::Forbidden(message)) => Fault::node(403, message),
-            Some(PveError::Unauthorized) => Fault::NodeToken,
-            Some(PveError::Unreachable(_)) => Fault::lost(596, "Connection reset by peer"),
-            _ => error.into(),
-        })
+        Err(of_node(error))
+    }
+
+    /// One task for the guests in `vms`. Each of them needs the permission.
+    async fn many(&self, node: &Node, what: Many) -> Result<Value, Fault> {
+        let mut vmids = Vec::new();
+        for (_, text) in self.params.iter().filter(|(name, _)| name == "vms") {
+            let vmid = text.parse().ok().filter(|vmid: &u32| *vmid >= 100);
+            vmids.push(vmid.ok_or_else(|| Fault::wrong("vms", "value does not look like a VMID"))?);
+        }
+        // For Proxmox an empty list is every guest, and here nobody said that.
+        if vmids.is_empty() {
+            return Err(Fault::wrong(
+                "vms",
+                "property is missing and it is not optional",
+            ));
+        }
+        let number = |name| match self.param(name) {
+            None => Ok(None),
+            Some(text) => text
+                .parse::<u32>()
+                .map(Some)
+                .map_err(|_| Fault::wrong(name, "type check ('integer') failed")),
+        };
+        let how = How {
+            force_stop: self.param("force-stop").map(|_| self.is_on("force-stop")),
+            timeout: number("timeout")?,
+            max_workers: number("max-workers")?,
+        };
+        let needed = match what {
+            Many::Start | Many::Shutdown => &[Privilege::VmPowerMgmt][..],
+            Many::Hibernate => &[
+                Privilege::VmPowerMgmt,
+                Privilege::VmConfigDisk,
+                Privilege::DatastoreAllocateSpace,
+            ],
+        };
+        let check = |vmid: u32| {
+            let target = Target::Guest(node.id, vmid);
+            let missed = needed.iter().find(|one| !self.may(**one, target));
+            missed.map_or(Ok(()), |one| Err(missing(*one)))
+        };
+        // First what is known here, so that nobody learns which guests there are.
+        vmids.iter().try_for_each(|vmid| check(*vmid))?;
+        if self.is_off(node) {
+            return Err(Fault::Off);
+        }
+        if let Err(error) = self.state.poller.read_guests(node.id).await {
+            tracing::warn!("server {}: cannot read its guests: {error}", node.id);
+            return Err(Fault::lost(595, "Connection timed out"));
+        }
+        for vmid in &vmids {
+            let guest = self.state.guests.get(node.id, *vmid);
+            let guest = guest.map_err(|_| Fault::NoGuest)?;
+            self.confirm(node, guest.status.id()).await?;
+            check(*vmid)?;
+        }
+        let wanted = vmids.into_iter().map(|vmid| Wanted {
+            vmid,
+            identity: None,
+        });
+        let wanted = wanted.collect();
+        let sent = jobs::many(self.state, node.id, what, wanted, how, Others::Send).await;
+        match sent {
+            Ok(accepted) => match accepted.upid {
+                Some(upid) => Ok(json!({ "data": upid })),
+                None => Err(Fault::lost(596, "Connection reset by peer")),
+            },
+            Err(error) => Err(match error.downcast_ref() {
+                Some(Held { guest, running }) => Fault::Locked {
+                    guest: *guest,
+                    running: *running,
+                },
+                None => match error.downcast_ref() {
+                    Some(JobError::NodeOff) => Fault::Off,
+                    Some(JobError::NoBulkActions | JobError::Lacks(_)) => {
+                        Fault::node(501, &error.to_string())
+                    }
+                    _ => of_node(error),
+                },
+            }),
+        }
     }
 
     /// Whether Proxmox reads it as a yes, or does not know it and says so.
@@ -211,6 +289,16 @@ impl Ask<'_> {
         let mut params = self.params.iter();
         let found = params.find(|(name, _)| name == wanted);
         found.map(|(_, value)| value.as_str())
+    }
+}
+
+fn of_node(error: anyhow::Error) -> Fault {
+    match error.downcast_ref() {
+        Some(PveError::Api { status, message }) => Fault::node(*status, message),
+        Some(PveError::Forbidden(message)) => Fault::node(403, message),
+        Some(PveError::Unauthorized) => Fault::NodeToken,
+        Some(PveError::Unreachable(_)) => Fault::lost(596, "Connection reset by peer"),
+        _ => error.into(),
     }
 }
 

@@ -317,7 +317,7 @@ impl Found {
             }
             Fault::NodeToken => "the node does not accept the token of Rookery".to_owned(),
             Fault::Locked { guest, running } => {
-                of_node(500, &locked(guest, running, self.place("vmid")))
+                of_node(500, &locked(guest, running, &guest.vmid.to_string()))
             }
             Fault::Updating => "the node is installing updates".to_owned(),
             Fault::GuestUpdating => "a guest is installing updates".to_owned(),

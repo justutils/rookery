@@ -76,6 +76,7 @@ pub fn router(state: AppState) -> Router {
             "/nodes/{id}/guests/{vmid}/updates/install",
             post(guest_updates::install),
         )
+        .route("/nodes/{id}/many", post(jobs::many))
         .route("/nodes/{id}/guests/{vmid}/start", post(jobs::start))
         .route("/nodes/{id}/guests/{vmid}/shutdown", post(jobs::shutdown))
         .route("/nodes/{id}/guests/{vmid}/stop", post(jobs::stop))

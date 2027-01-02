@@ -264,4 +264,7 @@ The answer is `pve:node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/pve:node-a!U
 | `POST /pve/remotes/{remote}/TYPE/{vmid}/snapshot` | `VM.Snapshot` |
 | `DELETE /pve/remotes/{remote}/TYPE/{vmid}/snapshot/{snapname}` | `VM.Snapshot` |
 | `POST /pve/remotes/{remote}/TYPE/{vmid}/snapshot/{snapname}/rollback` | As in the other format |
+| `POST /pve/remotes/{remote}/bulk-action/guest/start` | `VM.PowerMgmt` on each guest in `vms` |
+| `POST /pve/remotes/{remote}/bulk-action/guest/shutdown` | `VM.PowerMgmt` on each guest in `vms` |
+| `POST /pve/remotes/{remote}/bulk-action/guest/hibernate` | `VM.PowerMgmt`, `VM.Config.Disk` and `Datastore.AllocateSpace` on each guest in `vms` |
 | `PUT /pve/remotes/{remote}/TYPE/{vmid}/config` | One for each option, as in the other format |

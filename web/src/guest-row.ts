@@ -29,6 +29,8 @@ interface Extra {
   tags: HTMLElement | null;
   /** Below everything. */
   below: HTMLElement | null;
+  /** In place of the icon, while many are chosen. */
+  pick: HTMLElement | null;
 }
 
 /** One guest in a list. Without `extra` it is the short one, which starts and stops nothing. */
@@ -63,7 +65,7 @@ export function guestRow(row: Row, store: Store, extra?: Extra): HTMLElement {
       "data-focus": `${key}-card`,
       tabindex: -1,
     },
-    kindIcon(status, live ? "on" : ""),
+    extra?.pick ?? kindIcon(status, live ? "on" : ""),
     h(
       "div",
       { class: "guest-name" },

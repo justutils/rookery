@@ -10,8 +10,8 @@ mod types;
 pub(crate) use client::guest_path;
 pub(crate) use client::task_path;
 pub use client::{
-    GuestCommand, NOT_CONNECTED, NodeCommand, PveClient, Raw, RawError, is_snapshot_name,
-    is_storage_name,
+    GuestCommand, How, Many, NOT_CONNECTED, NodeCommand, PveClient, Raw, RawError,
+    is_snapshot_name, is_storage_name,
 };
 pub use console::{Console, FRAME, NodeSocket, Screen};
 pub use fingerprint::read_fingerprint;
@@ -26,6 +26,9 @@ pub use types::{
 
 /// The first version whose journal has levels.
 pub const LOG_LEVELS: &[u32] = &[9, 2, 4];
+
+/// The first version that acts on many guests in the way that PDM needs.
+pub const BULK_ACTIONS: &[u32] = &[9, 0, 13];
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Missing {

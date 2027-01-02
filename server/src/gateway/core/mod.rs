@@ -170,7 +170,7 @@ impl<'a> Ask<'a> {
 
     /// Asks the node who has the ID now, when a permission is for that guest alone. Another
     /// guest can have taken it since the last list.
-    async fn confirm(&self, node: &Node, guest: GuestId) -> Result<(), Fault> {
+    pub(super) async fn confirm(&self, node: &Node, guest: GuestId) -> Result<(), Fault> {
         if !self.token.names(node.id, guest.vmid) {
             return Ok(());
         }
@@ -227,6 +227,7 @@ impl<'a> Ask<'a> {
                 self.pass(node, &self.params).await
             }
             Work::Power(_)
+            | Work::Many(_)
             | Work::CreateSnapshot
             | Work::RollBack
             | Work::DeleteSnapshot

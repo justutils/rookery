@@ -158,6 +158,8 @@ async fn privileges_are_the_same() {
     let (_fake, _) = one(&server, &admin, false).await;
     let mut tried = 0;
     let mut routes: Vec<_> = ROUTES.iter().filter(|one| one.method != "GET").collect();
+    // These have a permission for each guest of their list, and tests of their own.
+    routes.retain(|route| !route.path.contains("/bulk-action/"));
     // After this one the node is on its way down.
     routes.sort_by_key(|route| route.path.contains("{node}"));
     for route in routes {
@@ -367,4 +369,153 @@ async fn record_holds_no_values() {
         assert!(!message.contains("value-"), "{message}");
         assert!(message.chars().count() <= 500, "{}", message.len());
     }
+}
+
+const BULK: &str = "/pve/remotes/node-a/bulk-action/guest";
+
+fn bulk(fake: &FakePve, name: &str) -> String {
+    let upid = format!("UPID:node-a:0000000A:00000001:6B49D200:bulk{name}::user@pve!panel:");
+    let path = format!("/cluster/bulk-action/guest/{name}");
+    fake.respond("POST", &path, 200, json!(upid));
+    let status = json!({ "status": "stopped", "exitstatus": "OK" });
+    fake.respond(
+        "GET",
+        &format!("/nodes/node-a/tasks/{upid}/status"),
+        200,
+        status,
+    );
+    upid
+}
+
+#[tokio::test]
+async fn many_guests_are_one_task() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let (fake, _) = one(&server, &admin, false).await;
+    let pdm = Client::full(&server, &admin).await.pdm();
+    for (name, real, body, form) in [
+        (
+            "start",
+            "start",
+            json!({ "vms": [101, 102] }),
+            "vms=101&vms=102",
+        ),
+        (
+            "shutdown",
+            "shutdown",
+            json!({ "vms": [101, 102], "force-stop": false, "timeout": 60, "max-workers": 2 }),
+            "vms=101&vms=102&force-stop=0&timeout=60&max-workers=2",
+        ),
+        // What PDM leaves out has the default of Proxmox.
+        ("shutdown", "shutdown", json!({ "vms": [102] }), "vms=102"),
+        (
+            "hibernate",
+            "suspend",
+            json!({ "vms": [101] }),
+            "vms=101&to-disk=1",
+        ),
+    ] {
+        idle(&server).await;
+        let upid = bulk(&fake, real);
+        fake.forget_requests();
+        let reply = pdm
+            .json(Method::POST, &format!("{BULK}/{name}"), body)
+            .await;
+        assert_eq!(*reply.data(), format!("pve:node-a!{upid}"));
+        let wanted = format!("POST /cluster/bulk-action/guest/{real} {form}");
+        assert_eq!(sent(&fake), [wanted]);
+    }
+}
+
+#[tokio::test]
+async fn many_need_the_permission_on_each() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let (fake, id) = one(&server, &admin, false).await;
+    bulk(&fake, "shutdown");
+    bulk(&fake, "suspend");
+    fake.forget_requests();
+    let on = |vmid: u32| json!([{ "node_id": id, "vmid": vmid, "privileges": ["VM.PowerMgmt"] }]);
+    let client = Client::with(&server, &admin, "one", on(102)).await.pdm();
+    let path = format!("{BULK}/shutdown");
+    for ids in [json!([101, 102]), json!([101]), json!([999])] {
+        let reply = client
+            .json(Method::POST, &path, json!({ "vms": ids }))
+            .await;
+        assert_eq!(reply.plain(), (403, "permission check failed"));
+    }
+    assert!(nothing_sent(&fake));
+    client
+        .json(Method::POST, &path, json!({ "vms": [102] }))
+        .await
+        .data();
+    fake.forget_requests();
+
+    let path = format!("{BULK}/hibernate");
+    let all = ["VM.PowerMgmt", "VM.Config.Disk", "Datastore.AllocateSpace"];
+    for without in 0..all.len() {
+        let mut few = all.to_vec();
+        few.remove(without);
+        let grants = json!([{ "privileges": few }]);
+        let client = Client::with(&server, &admin, &format!("w{without}"), grants)
+            .await
+            .pdm();
+        let reply = client
+            .json(Method::POST, &path, json!({ "vms": [101] }))
+            .await;
+        assert_eq!(reply.status, 403, "{few:?}");
+    }
+    assert!(nothing_sent(&fake));
+    let client = Client::with(&server, &admin, "three", json!([{ "privileges": all }])).await;
+    let reply = client
+        .pdm()
+        .json(Method::POST, &path, json!({ "vms": [101] }))
+        .await;
+    reply.data();
+}
+
+#[tokio::test]
+async fn many_says_what_is_wrong() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let (fake, _) = one(&server, &admin, true).await;
+    bulk(&fake, "shutdown");
+    let client = Client::full(&server, &admin).await;
+    let pdm = client.pdm();
+    let path = format!("{BULK}/shutdown");
+    // An empty list must never become every guest.
+    for body in [
+        json!({}),
+        json!({ "vms": [] }),
+        json!({ "vms": [5] }),
+        json!({ "vms": ["x"] }),
+    ] {
+        let reply = pdm.json(Method::POST, &path, body.clone()).await;
+        assert_eq!(reply.status, 400, "{body}");
+    }
+    let reply = pdm
+        .json(Method::POST, &path, json!({ "vms": [102, 555] }))
+        .await;
+    assert_eq!(reply.plain(), (404, "no such vmid"));
+    assert!(nothing_sent(&fake));
+    client
+        .post("/nodes/node-a/lxc/1000102/status/reboot", &[])
+        .await
+        .data();
+    fake.forget_requests();
+    let reply = pdm
+        .json(Method::POST, &path, json!({ "vms": [101, 102] }))
+        .await;
+    assert_eq!(reply.status, 400);
+    assert!(
+        reply.text.contains("lock-102") || reply.text.contains("pve-config-102"),
+        "{}",
+        reply.text
+    );
+    assert!(nothing_sent(&fake));
+    // The format of Proxmox cannot say which node.
+    let reply = client
+        .post("/cluster/bulk-action/guest/shutdown", &[("vms", "1000102")])
+        .await;
+    assert_eq!(reply.status, 501);
 }

@@ -2,6 +2,9 @@ import { h } from "./dom.ts";
 import { t } from "./i18n.ts";
 import type { NodeView } from "./types.ts";
 
+/** What the token needs to keep the RAM of a VM on a storage. */
+export const TO_HIBERNATE = ["VM.PowerMgmt", "VM.Config.Disk", "Datastore.AllocateSpace"];
+
 /** Names what the token cannot read, and how to allow it. Null when it can, unless it was just `refused`. */
 export function privilegeHint(view: NodeView, privilege?: string | string[], refused = false): HTMLElement | null {
   const wanted = privilege === undefined ? null : [privilege].flat();

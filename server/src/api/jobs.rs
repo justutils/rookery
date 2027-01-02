@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use super::{Admin, ApiError, Body};
 use crate::AppState;
 use crate::create::Wrong;
-use crate::jobs::{self, Job, JobError};
-use crate::pve::GuestCommand;
+use crate::jobs::{self, Job, JobError, Others, Wanted};
+use crate::pve::{GuestCommand, How, Many};
 use crate::settings::Settings;
 
 type Guest = Path<(i64, u32)>;
@@ -67,6 +67,55 @@ async fn power(
     // It goes on when the page closes, so an accepted job is never left without its task.
     let action = async move { jobs::power(&state, id, vmid, command, turn_on_node).await };
     accepted(tokio::spawn(action).await)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum What {
+    Start,
+    Shutdown,
+    Hibernate,
+}
+
+#[derive(Deserialize)]
+struct Chosen {
+    vmid: u32,
+    identity: String,
+}
+
+#[derive(Deserialize)]
+pub struct Together {
+    action: What,
+    guests: Vec<Chosen>,
+}
+
+/// One action on many guests of a node. The answer says who does not take part.
+pub async fn many(
+    _: Admin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Body(Together { action, guests }): Body<Together>,
+) -> Result<(StatusCode, Json<jobs::Accepted>), ApiError> {
+    let what = match action {
+        What::Start => Many::Start,
+        What::Shutdown => Many::Shutdown,
+        What::Hibernate => Many::Hibernate,
+    };
+    let guests = guests.into_iter().map(|Chosen { vmid, identity }| Wanted {
+        vmid,
+        identity: Some(identity),
+    });
+    let guests = guests.collect();
+    let how = How {
+        // Only a button that says so stops by force.
+        force_stop: (action == What::Shutdown).then_some(false),
+        ..How::default()
+    };
+    // It goes on when the page closes, like the action on one guest.
+    let action = async move { jobs::many(&state, id, what, guests, how, Others::Skip).await };
+    let result = tokio::spawn(action).await;
+    let accepted = result.map_err(anyhow::Error::from)??;
+    Ok((StatusCode::ACCEPTED, Json(accepted)))
 }
 
 pub(super) fn accepted(result: Result<anyhow::Result<Job>, tokio::task::JoinError>) -> Accepted {
@@ -146,6 +195,7 @@ impl From<&JobError> for ApiError {
             JobError::Paused => (StatusCode::CONFLICT, "guest_paused"),
             JobError::NotPaused => (StatusCode::CONFLICT, "guest_not_paused"),
             JobError::OnlyForVms => (StatusCode::UNPROCESSABLE_ENTITY, "only_for_vms"),
+            JobError::NoBulkActions => (StatusCode::CONFLICT, "bulk_needs_9_0_13"),
             JobError::Lacks(_) => (StatusCode::FORBIDDEN, "missing_privilege"),
             JobError::UpdateNotAllowed => (StatusCode::CONFLICT, "update_not_allowed"),
             JobError::NodeOff => (StatusCode::CONFLICT, "node_off"),

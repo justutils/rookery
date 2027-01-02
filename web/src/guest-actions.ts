@@ -6,7 +6,7 @@ import { type Key, t } from "./i18n.ts";
 import type { IconName } from "./icons.ts";
 import type { Item } from "./menu.ts";
 import { networkWarning } from "./power-dialog.ts";
-import { lacks } from "./privilege.ts";
+import { lacks, TO_HIBERNATE } from "./privilege.ts";
 import type { Store } from "./store.ts";
 import { openTaskLog } from "./task-log.ts";
 import type { GuestAction, Job } from "./types.ts";
@@ -24,9 +24,6 @@ export function guestAddress(node: number, vmid: number): string {
 const ICON: Record<GuestAction, IconName> = {
   start: "power", shutdown: "power", reboot: "reboot", stop: "problem", reset: "problem", pause: "pause", resume: "play", hibernate: "sleep",
 };
-
-/** What the token needs to keep the RAM of a VM on a storage. */
-export const TO_HIBERNATE = ["VM.PowerMgmt", "VM.Config.Disk", "Datastore.AllocateSpace"];
 
 /** Refusals of the last click, so that a row that is drawn again still shows them. */
 const refusals = new Map<string, string>();

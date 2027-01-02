@@ -53,6 +53,22 @@ pub enum NodeCommand {
     Reboot,
 }
 
+/// What one task can do to many guests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Many {
+    Start,
+    Shutdown,
+    Hibernate,
+}
+
+/// What nobody says is left to Proxmox.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct How {
+    pub force_stop: Option<bool>,
+    pub timeout: Option<u32>,
+    pub max_workers: Option<u32>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GuestCommand {
     Start,
@@ -470,6 +486,30 @@ impl PveClient {
         };
         let path = format!("{}/status/{name}", guest_path(node, guest));
         self.change(Method::POST, &path, form).await
+    }
+
+    /// One task for all of them. With an empty list Proxmox would take every guest that it has.
+    pub async fn many(&self, what: Many, guests: &[u32], how: How) -> Result<String, PveError> {
+        assert!(!guests.is_empty(), "nobody is everybody");
+        let (name, to_disk) = match what {
+            Many::Start => ("start", None),
+            Many::Shutdown => ("shutdown", None),
+            Many::Hibernate => ("suspend", Some(1)),
+        };
+        let options = [
+            ("to-disk", to_disk),
+            ("force-stop", how.force_stop.map(u32::from)),
+            ("timeout", how.timeout),
+            ("max-workers", how.max_workers),
+        ];
+        let given = options.into_iter();
+        let given = given.filter_map(|(name, value)| Some((name, value?)));
+        let guests = guests.iter().map(|vmid| ("vms", *vmid));
+        let form = guests.chain(given);
+        let form: Vec<_> = form.map(|(name, n)| (name, n.to_string())).collect();
+        let form: Vec<_> = form.iter().map(|(name, n)| (*name, n.as_str())).collect();
+        let path = format!("/cluster/bulk-action/guest/{name}");
+        self.change(Method::POST, &path, &form).await
     }
 
     pub async fn guest_config(&self, node: &str, guest: GuestId) -> Result<GuestConfig, PveError> {
