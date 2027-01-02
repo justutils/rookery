@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Admin, ApiError, Body};
 use crate::AppState;
@@ -68,6 +68,21 @@ pub async fn dismiss(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Serialize)]
+pub struct Output {
+    text: String,
+}
+
+/// What an agent wrote while it installed.
+pub async fn output(
+    _: Admin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Output>, ApiError> {
+    let text = state.jobs.output(id).await?;
+    Ok(Json(Output { text }))
+}
+
 pub async fn settings(_: Admin, State(state): State<AppState>) -> Result<Json<Settings>, ApiError> {
     Ok(Json(state.settings.get().await?))
 }
@@ -112,6 +127,7 @@ impl From<&JobError> for ApiError {
             JobError::Busy(_) => (StatusCode::CONFLICT, "guest_busy"),
             JobError::AlreadyRunning => (StatusCode::CONFLICT, "already_running"),
             JobError::NotRunning => (StatusCode::CONFLICT, "not_running"),
+            JobError::UpdateNotAllowed => (StatusCode::CONFLICT, "update_not_allowed"),
             JobError::NodeOff => (StatusCode::CONFLICT, "node_off"),
             JobError::SnapshotName => (StatusCode::UNPROCESSABLE_ENTITY, "snapshot_name"),
             JobError::NotFound => (StatusCode::NOT_FOUND, "job_not_found"),

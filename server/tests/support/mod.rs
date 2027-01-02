@@ -259,7 +259,7 @@ pub fn downgrade(connection: &rusqlite::Connection, version: u32) {
          ALTER TABLE guests DROP COLUMN identity;",
         "DROP TABLE api_tasks;",
         "DROP TABLE upgrades;",
-        "DROP TABLE agents;",
+        "DROP TABLE agents; ALTER TABLE jobs DROP COLUMN output;",
     ];
     for sql in undo[version as usize - 1..].iter().rev() {
         connection.execute_batch(sql).unwrap();

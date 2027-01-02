@@ -8,6 +8,7 @@ use crate::guests::Label;
 const MOST_SOURCES: usize = 20;
 const MOST_ITEMS: usize = 2000;
 const MOST_CHARS: usize = 200;
+const MOST_KEPT: usize = 200;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
@@ -107,20 +108,84 @@ pub fn read_report(text: &str) -> Report {
     report
 }
 
+/// How an update ended.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UpdateResult {
+    /// Missing if nobody knows, because the agent was interrupted.
+    pub good: Option<bool>,
+    pub reason: String,
+    pub message: String,
+    /// New configuration files that did not take the place of the present ones.
+    pub kept: Vec<String>,
+    pub output: String,
+}
+
+/// The facts, an empty line, and what the update wrote.
+pub fn read_result(text: &str) -> UpdateResult {
+    let (facts, output) = text.split_once("\n\n").unwrap_or((text, ""));
+    let mut result = UpdateResult {
+        output: clean_output(output),
+        ..UpdateResult::default()
+    };
+    for line in facts.lines() {
+        let Some((name, value)) = line.split_once('\t') else {
+            continue;
+        };
+        let value = plain(value);
+        match (name, value.as_str()) {
+            ("outcome", "good") => result.good = Some(true),
+            ("outcome", "bad") => result.good = Some(false),
+            ("reason", _) => result.reason = value,
+            ("message", _) => result.message = value,
+            ("kept", _) if result.kept.len() < MOST_KEPT => result.kept.push(value),
+            _ => {}
+        }
+    }
+    result
+}
+
+/// What a terminal would show in the end: no colors, and no lines that were written over.
+pub fn clean_output(text: &str) -> String {
+    let mut clean = String::with_capacity(text.len());
+    let mut start = 0;
+    let mut chars = text.chars().peekable();
+    while let Some(one) = chars.next() {
+        match one {
+            '\n' => {
+                clean.push('\n');
+                start = clean.len();
+            }
+            '\r' if chars.peek() != Some(&'\n') => clean.truncate(start),
+            '\u{1b}' => {
+                if chars.next_if_eq(&'[').is_some() {
+                    let inside = |one: &char| !('@'..='~').contains(one);
+                    while chars.next_if(inside).is_some() {}
+                }
+                chars.next();
+            }
+            '\t' => clean.push('\t'),
+            one if is_hidden(one) => {}
+            one => clean.push(one),
+        }
+    }
+    clean
+}
+
 /// Names of sources go back to the guest, so they have only these characters.
 pub fn is_source_name(name: &str) -> bool {
     let plain = |byte: u8| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-');
     (1..=32).contains(&name.len()) && name.bytes().all(plain)
 }
 
+fn is_hidden(one: char) -> bool {
+    one.is_control() || matches!(one, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Without what could move the cursor or turn the text around.
 fn plain(field: &str) -> String {
-    let hidden = |one: char| {
-        one.is_control() || matches!(one, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    };
     let text = field.chars().take(MOST_CHARS);
     let text: String = text
-        .map(|one| if hidden(one) { ' ' } else { one })
+        .map(|one| if is_hidden(one) { ' ' } else { one })
         .collect();
     text.trim().to_owned()
 }
@@ -131,6 +196,18 @@ mod tests {
 
     fn source(name: &str) -> String {
         format!("source\t{name}\tTitle\tyes\n")
+    }
+
+    #[test]
+    fn output_is_what_a_terminal_shows() {
+        for (text, shown) in [
+            ("a\r\nb\n", "a\nb\n"),
+            ("10%\r20%\rdone\nnext", "done\nnext"),
+            ("\u{1b}[1;32mgreen\u{1b}[0m\r\u{1b}[Kok", "ok"),
+            ("a\tb\u{202e}c\u{7}\u{1b}", "a\tbc"),
+        ] {
+            assert_eq!(clean_output(text), shown);
+        }
     }
 
     #[test]

@@ -72,6 +72,10 @@ pub fn router(state: AppState) -> Router {
             "/nodes/{id}/guests/{vmid}/updates/check",
             post(guest_updates::check),
         )
+        .route(
+            "/nodes/{id}/guests/{vmid}/updates/install",
+            post(guest_updates::install),
+        )
         .route("/nodes/{id}/guests/{vmid}/start", post(jobs::start))
         .route("/nodes/{id}/guests/{vmid}/shutdown", post(jobs::shutdown))
         .route("/nodes/{id}/guests/{vmid}/stop", post(jobs::stop))
@@ -116,6 +120,7 @@ pub fn router(state: AppState) -> Router {
             put(config::save_devices),
         )
         .route("/jobs/{id}", delete(jobs::dismiss))
+        .route("/jobs/{id}/output", get(jobs::output))
         .route("/nodes/{id}/task-list", get(logs::tasks))
         .route("/nodes/{id}/task-log", get(logs::task_text))
         .route("/nodes/{id}/journal", get(logs::journal))
@@ -153,6 +158,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/join", post(agent::join))
         .route("/v1/ask", post(agent::ask))
         .route("/v1/report", post(agent::report))
+        .route("/v1/progress/{number}", post(agent::progress))
+        .route("/v1/result/{number}", post(agent::result))
         .route("/install", get(agent::script))
         .fallback(unknown)
         .layer(DefaultBodyLimit::max(512 * 1024));

@@ -88,6 +88,7 @@ INSERT INTO api_tasks (token_id, node_id, upid)
   node_id INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE, vmid INTEGER NOT NULL,
   identity INTEGER NOT NULL, key_hash BLOB NOT NULL, joined_at INTEGER NOT NULL,
   report TEXT, PRIMARY KEY (node_id, vmid));
+ALTER TABLE jobs ADD COLUMN output TEXT;
 ",
 ];
 

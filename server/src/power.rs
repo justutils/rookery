@@ -20,6 +20,8 @@ pub enum PowerError {
     AlreadyOn,
     #[error("This server is installing updates. Turning it off now could damage it")]
     Updating,
+    #[error("A guest of this server is installing updates. Wait for its end")]
+    GuestUpdating,
     #[error("Add the MAC address of this server to turn it on from here")]
     NoMac,
     #[error("Cannot send the wake-up packet: {0}")]
@@ -72,6 +74,9 @@ pub async fn stop(
     let node = acting.node().clone();
     if state.is_upgrading(node.id) {
         return Err(PowerError::Updating.into());
+    }
+    if state.jobs.is_updating(node.id, None) {
+        return Err(PowerError::GuestUpdating.into());
     }
     let client = state.nodes.client(node.id).await?;
     let request = Event::Requested(match command {

@@ -79,3 +79,9 @@ pub async fn report(server: &TestServer, key: &str, text: &str) {
     let answer = call(server, key, CARD, "report", text).await;
     assert_eq!(answer.status(), 204);
 }
+
+/// What an agent says at the end of an update.
+pub async fn result(server: &TestServer, key: &str, number: i64, text: &str) -> u16 {
+    let what = format!("result/{number}");
+    call(server, key, CARD, &what, text).await.status().as_u16()
+}

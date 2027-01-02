@@ -12,8 +12,9 @@ use serde::Serialize;
 use super::auth::begin_attempt;
 use super::{Admin, ApiError};
 use crate::AppState;
-use crate::agents::protocol::read_report;
+use crate::agents::protocol::{clean_output, read_report, read_result};
 use crate::agents::{Place, Task, Unknown, has_card, own_address};
+use crate::jobs::{Action, JobError};
 
 /// Every network card of the machine, in each call. A copy of a guest has the key too, and
 /// other cards.
@@ -127,11 +128,37 @@ pub async fn script() -> &'static str {
     include_str!("../../../agent/rookery-agent")
 }
 
-pub async fn ask(State(state): State<AppState>, Agent(place): Agent) -> String {
-    match state.agents.take(place, state.clock.now()) {
+pub async fn ask(State(state): State<AppState>, Agent(place): Agent) -> Result<String, ApiError> {
+    if let Some((number, source)) = state.jobs.take_update(place).await? {
+        return Ok(format!("update {number} {source}\n"));
+    }
+    Ok(match state.agents.take(place, state.clock.now()) {
         Task::Nothing => "nothing\n".to_owned(),
         Task::Check => "check\n".to_owned(),
-    }
+    })
+}
+
+pub async fn progress(
+    State(state): State<AppState>,
+    Path(number): Path<i64>,
+    Agent(place): Agent,
+    body: Bytes,
+) -> Result<StatusCode, ApiError> {
+    let output = clean_output(&String::from_utf8_lossy(&body));
+    state.jobs.set_progress(place, number, output).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Also what nobody waits for is accepted, or the agent would send it for ever.
+pub async fn result(
+    State(state): State<AppState>,
+    Path(number): Path<i64>,
+    Agent(place): Agent,
+    body: Bytes,
+) -> Result<StatusCode, ApiError> {
+    let result = read_result(&String::from_utf8_lossy(&body));
+    state.jobs.set_result(place, number, result).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Serialize)]
@@ -185,6 +212,9 @@ pub async fn remove(
     State(state): State<AppState>,
     Path((id, vmid)): Path<(i64, u32)>,
 ) -> Result<StatusCode, ApiError> {
+    if state.jobs.is_updating(id, Some(vmid)) {
+        return Err((&JobError::Busy(Action::Update)).into());
+    }
     state.agents.remove((id, vmid)).await?;
     Ok(StatusCode::NO_CONTENT)
 }

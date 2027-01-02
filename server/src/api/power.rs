@@ -113,6 +113,7 @@ impl From<&PowerError> for ApiError {
             PowerError::Busy => (StatusCode::CONFLICT, "busy"),
             PowerError::AlreadyOn => (StatusCode::CONFLICT, "already_on"),
             PowerError::Updating => (StatusCode::CONFLICT, "node_updating"),
+            PowerError::GuestUpdating => (StatusCode::CONFLICT, "guest_updating"),
             PowerError::NoMac => (StatusCode::UNPROCESSABLE_ENTITY, "no_mac"),
             PowerError::Network(_) => (StatusCode::BAD_GATEWAY, "wake_failed"),
         };

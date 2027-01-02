@@ -3,13 +3,14 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use super::{Admin, ApiError};
+use super::jobs::{Accepted, accepted};
+use super::{Admin, ApiError, Body};
 use crate::AppState;
 use crate::agents::Summary;
 use crate::agents::protocol::Report;
-use crate::jobs::JobError;
+use crate::jobs::{self, JobError};
 
 pub async fn list(_: Admin, State(state): State<AppState>) -> Json<Vec<Summary>> {
     Json(state.agents.summaries(state.clock.now()))
@@ -53,4 +54,21 @@ pub async fn check(
         return Err(no_agent());
     }
     Ok(StatusCode::ACCEPTED)
+}
+
+#[derive(Deserialize)]
+pub struct Install {
+    source: String,
+    snapshot: bool,
+}
+
+pub async fn install(
+    _: Admin,
+    State(state): State<AppState>,
+    Path(place): Path<(i64, u32)>,
+    Body(Install { source, snapshot }): Body<Install>,
+) -> Accepted {
+    // It goes on when the page closes.
+    let action = async move { jobs::install_updates(&state, place, &source, snapshot).await };
+    accepted(tokio::spawn(action).await)
 }
