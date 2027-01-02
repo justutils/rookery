@@ -4,6 +4,8 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.1] - 2027-01-02
+
 ### Fixed
 
 - In a narrow or short widget of a node, the last line no longer covers the charts, and the texts stay inside their tile.
