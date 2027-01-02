@@ -94,6 +94,9 @@ pub struct GuestStatus {
     pub name: String,
     pub kind: GuestKind,
     pub running: bool,
+    /// It is in the RAM and does nothing. Only a VM can be.
+    #[serde(default)]
+    pub paused: bool,
     #[serde(default)]
     pub template: bool,
     #[serde(default)]
@@ -116,6 +119,11 @@ pub struct GuestStatus {
 }
 
 impl GuestStatus {
+    /// Its RAM is on the disk, and a start takes it up again.
+    pub fn is_hibernated(&self) -> bool {
+        self.kind == GuestKind::Vm && !self.running && self.lock.as_deref() == Some("suspended")
+    }
+
     pub fn id(&self) -> GuestId {
         GuestId {
             kind: self.kind,
@@ -298,6 +306,14 @@ impl Outcome {
     }
 }
 
+/// What someone wrote about a node. All of it can be missing.
+#[derive(Debug, Deserialize)]
+pub struct NodeNotes {
+    #[serde(default)]
+    pub description: String,
+    pub digest: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Task {
     pub upid: String,
@@ -444,6 +460,8 @@ pub(super) struct GuestEntry {
     #[serde(default)]
     pub name: Option<String>,
     pub status: String,
+    #[serde(default)]
+    qmpstatus: Option<String>,
     #[serde(default, deserialize_with = "perl_bool")]
     template: bool,
     #[serde(default)]
@@ -469,6 +487,10 @@ impl GuestEntry {
             name: self.name.unwrap_or_default(),
             kind,
             running: self.status == "running",
+            paused: matches!(
+                self.qmpstatus.as_deref(),
+                Some("paused" | "suspended" | "prelaunch")
+            ),
             template: self.template,
             uptime: self.uptime,
             cpu: self.cpu,
@@ -664,7 +686,11 @@ impl From<TaskEntry> for Task {
             user: entry.user,
             started: entry.starttime,
             ended: entry.endtime,
-            outcome: Outcome::of(&message),
+            // A node can leave the state of a running task out.
+            outcome: match entry.endtime {
+                None if message.is_empty() => Outcome::Running,
+                _ => Outcome::of(&message),
+            },
             message,
         }
     }

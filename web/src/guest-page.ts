@@ -2,7 +2,7 @@ import { call, messageOf } from "./api.ts";
 import { deleteCard } from "./delete-dialog.ts";
 import { h, icon } from "./dom.ts";
 import { restoreFocus } from "./form.ts";
-import { guestAddress, guestKey, guestWork, jobOfAbsent, lastJob } from "./guest-actions.ts";
+import { guestAddress, guestKey, guestWork, jobOfAbsent, lastJob, presentRow } from "./guest-actions.ts";
 import { configSection } from "./guest-form.ts";
 import { kindIcon, memoryShare, meter } from "./guest-row.ts";
 import { tasksSection } from "./guest-tasks.ts";
@@ -10,7 +10,7 @@ import { describeGuest, type Row } from "./guest-state.ts";
 import { copier, networkList, sayOnList } from "./guests-page.ts";
 import { bytes, duration, language, percent, t } from "./i18n.ts";
 import { ICONS } from "./icons.ts";
-import { itemButton, menuButton } from "./menu.ts";
+import { type Item, itemButton, menuButton } from "./menu.ts";
 import { privilegeHint } from "./privilege.ts";
 import { agentOf, guestUpdatesSection } from "./guest-updates.ts";
 import { linksCard } from "./links-card.ts";
@@ -158,8 +158,9 @@ function heading(row: Row, store: Store): HTMLElement {
   const key = guestKey(node.node.id, status.vmid);
   const { busy, power, console, notes } = guestWork(row, store);
   // What is dangerous is one step further, unless it is all there is.
-  const [apart, near] = power.length > 1 ? [power.filter((item) => item.tone === "danger"), power.filter((item) => item.tone !== "danger")] : [[], power];
-  const reasons = [...new Set([...power, ...(console ? [console] : [])].map(({ refused }) => refused).filter((one) => !!one))];
+  const isApart = ({ tone, apart }: Item) => tone === "danger" || apart === true;
+  const [apart, near] = power.length > 1 ? [power.filter(isApart), power.filter((item) => !isApart(item))] : [[], power];
+  const reasons = [...new Set([...near, ...(console ? [console] : [])].map(({ refused }) => refused).filter((one) => !!one))];
   return h(
     "div",
     { class: "who", "data-focus": `${key}-card`, tabindex: -1 },
@@ -182,7 +183,7 @@ function heading(row: Row, store: Store): HTMLElement {
       { class: "actions" },
       console && itemButton({ ...console, tone: "primary" }),
       ...near.map(itemButton),
-      apart.length > 0 && menuButton(t("app.actions_of", { name: status.name }), `${key}-more`, () => apart),
+      apart.length > 0 && menuButton(t("app.actions_of", { name: status.name }), `${key}-more`, () => guestWork(presentRow(row, store), store).power.filter(isApart)),
     ),
     h(
       "div",

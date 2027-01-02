@@ -35,6 +35,8 @@ pub struct Node {
     pub api_prefix: u16,
     /// Its name in the API, when the one of Proxmox is not good.
     pub api_name: Option<String>,
+    /// The group exists as long as a node has it.
+    pub group: Option<String>,
 }
 
 impl Node {
@@ -63,8 +65,14 @@ pub enum SaveError {
     NotFound,
 }
 
+/// A group is one folder of PDM, so its name is not a path.
+pub fn is_group(name: &str) -> bool {
+    let wrong = |c: char| c == '/' || c.is_control();
+    !name.is_empty() && name.trim() == name && name.chars().count() <= 60 && !name.contains(wrong)
+}
+
 const COLUMNS: &str = "id, name, host, port, pve_node, fingerprint, token_id, mode, mac, \
-                       broadcast, hosts_panel, api_prefix, api_name";
+                       broadcast, hosts_panel, api_prefix, api_name, grouped";
 
 impl NodeStore {
     pub fn new(db: Db, secrets: SecretBox) -> NodeStore {
@@ -100,8 +108,9 @@ impl NodeStore {
                 let result = transaction.execute(
                     "INSERT INTO nodes (name, host, port, pve_node, fingerprint, token_id, mode,
                                         mac, broadcast, hosts_panel, api_prefix, api_name,
-                                        token_secret)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, x'')",
+                                        grouped, token_secret)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+                             x'')",
                     params![
                         node.name,
                         node.host,
@@ -115,6 +124,7 @@ impl NodeStore {
                         node.hosts_panel,
                         node.api_prefix,
                         node.api_name,
+                        node.group,
                     ],
                 );
                 result.map_err(taken)?;
@@ -139,8 +149,8 @@ impl NodeStore {
                     "UPDATE nodes SET name = ?1, host = ?2, port = ?3, pve_node = ?4,
                                       fingerprint = ?5, token_id = ?6, mode = ?7, mac = ?8,
                                       broadcast = ?9, hosts_panel = ?10,
-                                      api_prefix = ?11, api_name = ?12
-                     WHERE id = ?13",
+                                      api_prefix = ?11, api_name = ?12, grouped = ?13
+                     WHERE id = ?14",
                     params![
                         node.name,
                         node.host,
@@ -154,6 +164,7 @@ impl NodeStore {
                         node.hosts_panel,
                         node.api_prefix,
                         node.api_name,
+                        node.group,
                         node.id,
                     ],
                 );
@@ -266,6 +277,7 @@ fn read_node(row: &Row<'_>) -> rusqlite::Result<Node> {
         hosts_panel: row.get(10)?,
         api_prefix: row.get(11)?,
         api_name: row.get(12)?,
+        group: row.get(13)?,
     })
 }
 

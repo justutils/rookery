@@ -90,6 +90,11 @@ INSERT INTO api_tasks (token_id, node_id, upid)
   report TEXT, PRIMARY KEY (node_id, vmid));
 ALTER TABLE jobs ADD COLUMN output TEXT;
 ",
+    "ALTER TABLE nodes ADD COLUMN grouped TEXT;",
+    "CREATE TABLE views (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, page TEXT NOT NULL,
+  query TEXT NOT NULL);
+",
 ];
 
 #[derive(Clone)]

@@ -85,7 +85,7 @@ export function tokensPage(store: Store): Page {
         "div",
         { class: "notice outcome" },
         h("p", {}, what),
-        h("div", { class: "actions" }, h("button", { "data-focus": `${node.id}-double`, onclick: () => editNode(node, false) }, fix)),
+        h("div", { class: "actions" }, h("button", { "data-focus": `${node.id}-double`, onclick: () => editNode(store, node, false) }, fix)),
       );
     doubles.replaceChildren(
       ...same.map((node) => notice(node, t("token.double", { node: node.name, name: nameInApi(node) }), t("token.double_fix"))),

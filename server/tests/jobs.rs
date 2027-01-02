@@ -1065,3 +1065,142 @@ async fn deleted_guest_leaves_the_list_at_once() {
     assert!(server.state.guests.get(id, 102).is_err());
     assert_eq!(changes(&fake), ["DELETE /lxc/102 "]);
 }
+
+/// Makes VM 101 look so, and every action on it give the same task.
+fn vm(fake: &FakePve, status: &str, qmp: &str, lock: &str) {
+    let list = json!([{ "vmid": 101, "name": "guest-101", "status": status, "qmpstatus": qmp,
+        "lock": lock, "uptime": 5 }]);
+    // Without `full` nobody says whether it is paused.
+    fake.respond("GET", "/nodes/node-a/qemu?full=1", 200, list);
+    for action in ["start", "suspend", "resume", "reset", "shutdown"] {
+        let path = format!("/nodes/node-a/qemu/101/status/{action}");
+        fake.respond("POST", &path, 200, json!(UPID));
+    }
+}
+
+async fn act_on_vm(admin: &Admin<'_>, id: i64, action: &str) -> (u16, Value) {
+    let path = format!("/api/nodes/{id}/guests/101/{action}");
+    admin.send(Method::POST, &path, json!({})).await
+}
+
+fn view(server: &TestServer, id: i64, vmid: u32) -> Value {
+    json!(server.state.guests.get(id, vmid).unwrap())
+}
+
+#[tokio::test]
+async fn vm_is_paused_and_resumed() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    guest(&fake, "running");
+    vm(&fake, "running", "running", "");
+    task(&fake, ended("OK"));
+    let id = add(&server, &admin, &fake, None).await;
+    assert_eq!(view(&server, id, 101)["status"]["paused"], false);
+    let (status, body) = act_on_vm(&admin, id, "resume").await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (409, &json!("guest_not_paused"))
+    );
+
+    fake.forget_requests();
+    vm(&fake, "running", "running", "");
+    let (status, job) = act_on_vm(&admin, id, "pause").await;
+    assert_eq!((status, &job["action"]), (202, &json!("pause")), "{job}");
+    vm(&fake, "running", "paused", "");
+    wait(&server, job["id"].as_i64().unwrap(), step("done")).await;
+    assert_eq!(view(&server, id, 101)["status"]["paused"], true);
+    assert_eq!(view(&server, id, 101)["state"], "running");
+    for action in ["pause", "hibernate"] {
+        let (status, body) = act_on_vm(&admin, id, action).await;
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (409, &json!("guest_paused"))
+        );
+    }
+    // A reset is for a VM that does not answer, also a paused one.
+    for action in ["reset", "resume"] {
+        let (status, job) = act_on_vm(&admin, id, action).await;
+        assert_eq!(status, 202, "{job}");
+        wait(&server, job["id"].as_i64().unwrap(), step("done")).await;
+    }
+    assert_eq!(sent(&fake), ["suspend", "reset", "resume"]);
+}
+
+#[tokio::test]
+async fn hibernated_vm_is_no_alarm() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    guest(&fake, "running");
+    vm(&fake, "running", "running", "");
+    task(&fake, ended("OK"));
+    let id = add(&server, &admin, &fake, None).await;
+    let path = format!("/api/nodes/{id}/guests/101");
+    let (status, _) = admin
+        .send(
+            Method::PUT,
+            &path,
+            json!({ "mode": "always", "chosen": {} }),
+        )
+        .await;
+    assert_eq!(status, 200);
+    fake.forget_requests();
+    let (status, job) = act_on_vm(&admin, id, "hibernate").await;
+    assert_eq!(status, 202, "{job}");
+    vm(&fake, "stopped", "stopped", "suspended");
+    wait(&server, job["id"].as_i64().unwrap(), step("done")).await;
+    for _ in 0..5 {
+        server.state.poller.read_guests(id).await.unwrap();
+        assert_eq!(view(&server, id, 101)["state"], "stopped_by_user");
+    }
+    let mut asked = fake.requests().into_iter();
+    let asked = asked.find(|one| one.method == "POST").unwrap();
+    assert_eq!(
+        (asked.path.as_str(), asked.body.as_str()),
+        ("/nodes/node-a/qemu/101/status/suspend", "todisk=1")
+    );
+    let (status, job) = act_on_vm(&admin, id, "start").await;
+    assert_eq!(status, 202, "{job}");
+}
+
+#[tokio::test]
+async fn containers_have_no_pause() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    guest(&fake, "running");
+    let id = add(&server, &admin, &fake, None).await;
+    fake.forget_requests();
+    for action in ["pause", "resume", "hibernate", "reset"] {
+        let (status, body) = act(&admin, id, action, json!({})).await;
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (422, &json!("only_for_vms"))
+        );
+    }
+    assert!(sent(&fake).is_empty());
+}
+
+#[tokio::test]
+async fn missing_disk_privilege() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    let admin = server.set_up().await;
+    guest(&fake, "running");
+    vm(&fake, "running", "running", "");
+    let few =
+        json!({ "/": { "Sys.Audit": 1, "VM.Audit": 1, "VM.PowerMgmt": 1, "VM.Config.Disk": 1 } });
+    fake.respond("GET", "/access/permissions", 200, few);
+    let id = add(&server, &admin, &fake, None).await;
+    admin
+        .wait_for(id, |entry| entry["missing_privileges"] != json!([]))
+        .await;
+    fake.forget_requests();
+    let (status, body) = act_on_vm(&admin, id, "hibernate").await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (403, &json!("missing_privilege"))
+    );
+    assert!(
+        body.to_string().contains("Datastore.AllocateSpace"),
+        "{body}"
+    );
+    assert!(sent(&fake).is_empty());
+}

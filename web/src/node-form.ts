@@ -2,6 +2,7 @@ import { call, messageOf } from "./api.ts";
 import { checkbox, field, h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
 import { t } from "./i18n.ts";
+import { groupsOf } from "./node-scope.ts";
 import { addServerWidget, wantsWidget } from "./server-widget.ts";
 import type { Store } from "./store.ts";
 import { TOKEN_COMMANDS } from "./token-commands.ts";
@@ -23,7 +24,7 @@ export function addNode(store: Store): void {
       t("form.continue"),
       async () => {
         const probe = await call<Probe>("POST", "/nodes/probe", { host: host.value });
-        body.replaceChildren(details(null, probe, close, false, wantsWidget(store.dashboard?.widgets)));
+        body.replaceChildren(details(null, probe, groupsOf(store.nodes ?? []), close, false, wantsWidget(store.dashboard?.widgets)));
         body.querySelector<HTMLInputElement>("input[type=checkbox]")?.focus();
       },
       [cancelButton(close)],
@@ -34,10 +35,10 @@ export function addNode(store: Store): void {
 }
 
 /** Edits a node. `newCertificate` starts from the check of its changed certificate. */
-export function editNode(node: PveNode, newCertificate: boolean): void {
+export function editNode(store: Store, node: PveNode, newCertificate: boolean): void {
   openDialog(t("form.edit_title", { name: node.name }), (close) => {
     const body = h("div");
-    body.append(details(node, null, close, newCertificate));
+    body.append(details(node, null, groupsOf(store.nodes ?? []), close, newCertificate));
     return [body];
   });
 }
@@ -62,6 +63,7 @@ export function addressOf({ host, port }: { host: string; port: number }): strin
 function details(
   node: PveNode | null,
   found: Probe | null,
+  groups: string[],
   close: () => void,
   newCertificate = false,
   /** Whether to offer a widget for the new server. */
@@ -71,6 +73,9 @@ function details(
     h("input", { type: "text", autocomplete: "off", spellcheck: "false", value, ...props });
   const host = hostInput(addressOf(node ?? found!));
   const name = text(node?.name, { required: true, maxlength: 60 });
+  // The list of the browser takes any other text too.
+  const group = text(node?.group ?? "", { maxlength: 60, list: "groups" });
+  const known = h("datalist", { id: "groups" }, ...groups.map((value) => h("option", { value })));
   const tokenId = text(node?.token_id, {
     required: true, placeholder: "rookery@pve!panel", autocapitalize: "none",
   });
@@ -139,6 +144,8 @@ function details(
       field(t("form.host"), host, node ? undefined : t("form.host_hint")),
       certificate,
       field(t("form.name"), name),
+      field(t("form.group"), group, t("form.group_hint")),
+      known,
       h(
         "details",
         { class: "help" },
@@ -183,6 +190,7 @@ function details(
         hosts_panel: hostsPanel.checked,
         api_prefix: prefix.value ? Number(prefix.value) : undefined,
         api_name: apiName.value.trim(),
+        group: group.value,
       };
       const result = node
         ? await call<SavedNode>("PUT", `/nodes/${node.id}`, input)

@@ -26,7 +26,7 @@ export function t(key: Key, values: Values = {}): string {
 }
 
 /** "1 server", "2 servers". Both languages have only these two forms. */
-export function counted(what: "server" | "package" | "guest" | "alarm", count: number): string {
+export function counted(what: "server" | "package" | "guest" | "alarm" | "chosen", count: number): string {
   return t(`count.${what}.${count === 1 ? "one" : "other"}`, { count });
 }
 

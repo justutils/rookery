@@ -316,3 +316,85 @@ test("a storage without snapshots says so", async ({ page }) => {
   await expect(card).toContainText("does not support snapshots");
   await expect(card.getByRole("button", { name: "New snapshot" })).toHaveCount(0);
 });
+
+const VM_UPID = "UPID:node-a:0000000A:00000001:6B49D200:qmsuspend:101:user@pve!panel:";
+const vm = (status: string, qmpstatus: string, lock = "") =>
+  command(`answer 0 /qemu?full=1 ${JSON.stringify([{ vmid: 101, name: "files", status, qmpstatus, lock, uptime: 90, cpus: 2, maxmem: 536870912 }])}`);
+
+test("a VM is paused, resumed and hibernated", async ({ page }) => {
+  await setUp(page);
+  for (const action of ["suspend", "resume", "reset", "start"]) await command(`accept 0 /qemu/101/status/${action} ${VM_UPID}`);
+  await command(`answer 0 /tasks/${VM_UPID}/status {"status":"stopped","exitstatus":"OK"}`);
+  await vm("running", "running");
+  await add(page, 0, "node-a");
+  await open(page);
+  // A container has none of them.
+  await row(page, "guest-102").getByRole("button", { name: "Actions of guest-102" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Console", "Shut down", "Reboot", "Force stop", "Details"]);
+  await page.keyboard.press("Escape");
+  const item = row(page, "files");
+  await item.getByRole("button", { name: "Actions of files" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Console", "Shut down", "Reboot", "Pause", "Hibernate", "Reset", "Force stop", "Details"]);
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "files" }).click();
+  await tab(page, "Options");
+  await page.getByLabel("DNS").check();
+  const dialog = page.getByRole("dialog");
+  await choose(page, page, "Pause");
+  await expect(dialog).toContainText("answers nobody until you resume it");
+  await expect(dialog).toContainText("It provides DNS to the network");
+  await dialog.getByRole("button", { name: "Pause" }).click();
+  await expect(dialog).toBeHidden();
+  await vm("running", "paused");
+  const main = page.getByRole("main");
+  await expect(main.getByText("paused", { exact: true })).toBeVisible();
+  const resume = page.getByRole("button", { name: "Resume", exact: true });
+  await expect(resume).toHaveClass(/primary/);
+  await expect(page.getByRole("button", { name: "Shut down" })).toHaveCount(0);
+  const asked = page.waitForResponse(/\/resume$/);
+  await resume.click();
+  expect((await asked).status()).toBe(202);
+  await vm("running", "running");
+  await expect(page.getByRole("button", { name: "Shut down" })).toBeVisible();
+  await choose(page, page, "Hibernate");
+  await expect(dialog).toContainText("as much free space as its RAM");
+  await expect(dialog).toContainText("It provides DNS to the network");
+  await dialog.getByRole("button", { name: "Hibernate" }).click();
+  await expect(dialog).toBeHidden();
+  await vm("stopped", "stopped", "suspended");
+  await expect(main.getByText("hibernated", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start", exact: true })).toBeVisible();
+});
+
+test("a VM is reset after a yes", async ({ page }) => {
+  await setUp(page);
+  await vm("running", "running");
+  await add(page, 0, "node-a", { hostsPanel: true });
+  await open(page);
+  await command("accept 0 /qemu/101/status/reset not-a-task");
+  await choose(page, row(page, "files"), "Reset");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Data that is not saved is lost");
+  await expect(dialog).toContainText("If Rookery runs in it");
+  await dialog.getByRole("button", { name: "Reset" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(row(page, "files").locator(".outcome, .busy").first()).toBeVisible();
+});
+
+test("hibernate says what the token lacks", async ({ page }) => {
+  await setUp(page);
+  await vm("running", "running");
+  await add(page, 0, "node-a");
+  await open(page);
+  await command('answer 0 //access/permissions {"/":{"Sys.Audit":1,"VM.Audit":1,"VM.PowerMgmt":1,"VM.Console":1}}');
+  const hibernate = page.getByRole("menuitem", { name: /^Hibernate/ });
+  // The menu is as it was when it opened.
+  await expect(async () => {
+    await row(page, "files").getByRole("button", { name: "Actions of files" }).click();
+    const text = await hibernate.textContent();
+    if (!text!.includes("lacks")) await page.keyboard.press("Escape");
+    expect(text).toContain("The token lacks VM.Config.Disk, Datastore.AllocateSpace.");
+  }).toPass({ timeout: 15_000 });
+  await expect(hibernate).toBeDisabled();
+  await expect(page.getByRole("menuitem", { name: "Pause", exact: true })).toBeEnabled();
+});

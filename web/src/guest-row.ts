@@ -1,5 +1,5 @@
 import { h, icon } from "./dom.ts";
-import { guestAddress, guestKey, guestWork } from "./guest-actions.ts";
+import { guestAddress, guestKey, guestWork, presentRow } from "./guest-actions.ts";
 import { describeGuest, type Row } from "./guest-state.ts";
 import { ICONS } from "./icons.ts";
 import { percent, t } from "./i18n.ts";
@@ -29,6 +29,8 @@ interface Extra {
   tags: HTMLElement | null;
   /** Below everything. */
   below: HTMLElement | null;
+  /** In place of the icon, while many are chosen. */
+  pick: HTMLElement | null;
 }
 
 /** One guest in a list. Without `extra` it is the short one, which starts and stops nothing. */
@@ -41,7 +43,7 @@ export function guestRow(row: Row, store: Store, extra?: Extra): HTMLElement {
   const live = guest.state === "running" && !status.template;
   const { busy, console, notes } = guestWork(row, store);
   const items = (): Item[] => {
-    const now = guestWork(row, store);
+    const now = guestWork(presentRow(row, store), store);
     return [
       ...(now.console ? [now.console] : []),
       ...(extra ? now.power : []),
@@ -63,7 +65,7 @@ export function guestRow(row: Row, store: Store, extra?: Extra): HTMLElement {
       "data-focus": `${key}-card`,
       tabindex: -1,
     },
-    kindIcon(status, live ? "on" : ""),
+    extra?.pick ?? kindIcon(status, live ? "on" : ""),
     h(
       "div",
       { class: "guest-name" },

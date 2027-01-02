@@ -1,5 +1,7 @@
 //! Actions on guests. Each is sent once and followed to its end.
 
+mod many;
+
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -27,6 +29,7 @@ use crate::pve::{
 use crate::root::{Proof, RootError};
 use crate::settings::NodeOff;
 use crate::state::View;
+pub use many::{Accepted, Held, LeftOut, Others, Skipped, Wanted, many};
 
 /// Seconds allowed for a node to turn on.
 const NODE_LIMIT: i64 = 300;
@@ -43,6 +46,8 @@ const MOST_ERRORS: u32 = 3;
 const TAKE_LIMIT: i64 = 300;
 /// Seconds without a word of an agent that installs.
 const INSTALL_SILENCE: i64 = 1800;
+/// For the last look at the guests, before an action ends.
+const READING_LIMIT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -51,6 +56,10 @@ pub enum Action {
     Shutdown,
     Stop,
     Reboot,
+    Reset,
+    Pause,
+    Resume,
+    Hibernate,
     SnapshotCreate,
     SnapshotRollback,
     SnapshotDelete,
@@ -111,6 +120,10 @@ impl From<GuestCommand> for Action {
             GuestCommand::Shutdown => Action::Shutdown,
             GuestCommand::Stop => Action::Stop,
             GuestCommand::Reboot => Action::Reboot,
+            GuestCommand::Reset => Action::Reset,
+            GuestCommand::Pause => Action::Pause,
+            GuestCommand::Resume => Action::Resume,
+            GuestCommand::Hibernate => Action::Hibernate,
         }
     }
 }
@@ -199,6 +212,9 @@ pub struct Job {
     pub doing: Option<Left>,
     #[serde(default)]
     pub update: Option<Update>,
+    /// Its task is also of other guests.
+    #[serde(default)]
+    pub together: bool,
 }
 
 impl Job {
@@ -240,6 +256,16 @@ pub enum JobError {
     AlreadyRunning,
     #[error("This guest is not running")]
     NotRunning,
+    #[error("This VM is paused")]
+    Paused,
+    #[error("This VM is not paused")]
+    NotPaused,
+    #[error("Only a VM can do this")]
+    OnlyForVms,
+    #[error("This node needs Proxmox VE 9.0.13 or later")]
+    NoBulkActions,
+    #[error("The token of this server lacks {0}")]
+    Lacks(&'static str),
     #[error("The server is not on")]
     NodeOff,
     #[error("This snapshot name is not valid")]
@@ -274,6 +300,7 @@ struct Asked<'a> {
     step: Step,
     left: Vec<Left>,
     update: Option<Update>,
+    together: bool,
 }
 
 impl<'a> Asked<'a> {
@@ -286,6 +313,7 @@ impl<'a> Asked<'a> {
             step: Step::Sending,
             left: Vec::new(),
             update: None,
+            together: false,
         }
     }
 }
@@ -376,6 +404,7 @@ impl Jobs {
         let saved: Vec<Job> = saved.collect();
         *lock(&self.jobs) = saved.iter().map(|job| (job.id, job.clone())).collect();
         self.forget_old().await?;
+        self.resume_many(state, &saved);
         for job in saved.into_iter().filter(|job| job.step != Step::Done) {
             if job.action == Action::Update && !job.is_given() {
                 // This can also be an old database, back with a rollback of the guest that hosts
@@ -390,7 +419,7 @@ impl Jobs {
                     String::new(),
                 );
                 self.end(job.id, end).await?;
-            } else {
+            } else if !job.together {
                 self.spawn(state, job.id, None);
             }
         }
@@ -407,14 +436,23 @@ impl Jobs {
     ) -> Result<Job> {
         let _accepting = self.accepting.lock().await;
         self.forget_old().await?;
-        let GuestId { kind, vmid } = asked.guest;
-        let busy = lock(&self.jobs).values().find_map(|job| {
-            let same = job.node_id == node_id && job.vmid == vmid;
-            (same && job.step != Step::Done && !may(job)).then_some(job.action)
-        });
-        if let Some(running) = busy {
+        if let Some(running) = self.running_on(node_id, asked.guest.vmid, may) {
             return Err(JobError::Busy(running).into());
         }
+        self.insert(node_id, asked).await
+    }
+
+    /// What is being done to a guest, without what `may` says that does not matter.
+    fn running_on(&self, node_id: i64, vmid: u32, may: impl Fn(&Job) -> bool) -> Option<Action> {
+        lock(&self.jobs).values().find_map(|job| {
+            let same = job.node_id == node_id && job.vmid == vmid;
+            (same && job.step != Step::Done && !may(job)).then_some(job.action)
+        })
+    }
+
+    /// The caller holds `accepting`.
+    async fn insert(&self, node_id: i64, asked: Asked<'_>) -> Result<Job> {
+        let GuestId { kind, vmid } = asked.guest;
         let mut job = Job {
             id: 0,
             node_id,
@@ -433,6 +471,7 @@ impl Jobs {
             left: asked.left,
             doing: None,
             update: asked.update,
+            together: asked.together,
         };
         let insert = move |connection: &mut rusqlite::Connection| {
             let transaction = connection.transaction()?;
@@ -763,6 +802,23 @@ pub enum DiskChange {
     Grow(Grow),
 }
 
+/// What Proxmox asks for, to keep the RAM of a VM on a storage.
+pub const TO_HIBERNATE: &[&str] = &["VM.PowerMgmt", "VM.Config.Disk", "Datastore.AllocateSpace"];
+
+fn is_for_vms(command: GuestCommand) -> bool {
+    use GuestCommand::*;
+    matches!(command, Reset | Pause | Resume | Hibernate)
+}
+
+/// The first of these privileges that the token of the node does not have.
+fn lacks(state: &AppState, node_id: i64, needed: &[&str]) -> Option<&'static str> {
+    let mut views = state.poller.snapshot().into_iter();
+    let view = views.find(|view| view.node.id == node_id)?;
+    let mut missing = view.missing_privileges.into_iter();
+    let found = missing.find(|missing| needed.contains(&missing.privilege));
+    found.map(|missing| missing.privilege)
+}
+
 /// Starts or stops a guest. `turn_on_node` is the user's yes to turning on its node too.
 pub async fn power(
     state: &AppState,
@@ -780,6 +836,14 @@ pub async fn power(
         }
         return start_with_node(state, node_id, &guest, turn_on_node).await;
     }
+    if guest.status.kind != GuestKind::Vm && is_for_vms(command) {
+        return Err(JobError::OnlyForVms.into());
+    }
+    if command == GuestCommand::Hibernate
+        && let Some(lacking) = lacks(state, node_id, TO_HIBERNATE)
+    {
+        return Err(JobError::Lacks(lacking).into());
+    }
     // Someone may have changed it a moment ago in Proxmox. If this fails, Proxmox decides.
     let _ = state.poller.read_guests(node_id).await;
     let guest = state.guests.get(node_id, vmid)?;
@@ -787,6 +851,10 @@ pub async fn power(
         GuestCommand::Start if guest.status.running => Err(JobError::AlreadyRunning)?,
         GuestCommand::Start => {}
         _ if !guest.status.running => Err(JobError::NotRunning)?,
+        GuestCommand::Resume if !guest.status.paused => Err(JobError::NotPaused)?,
+        GuestCommand::Pause | GuestCommand::Hibernate if guest.status.paused => {
+            Err(JobError::Paused)?
+        }
         _ => {}
     }
     let job = jobs.accept(node_id, Asked::new(&guest, command.into()), may);
@@ -1046,6 +1114,7 @@ pub async fn create(state: &AppState, node_id: i64, new: New, proof: Option<Proo
         step: Step::Sending,
         left,
         update: None,
+        together: false,
     };
     let job = state.jobs.accept(node_id, asked, |_| false).await?;
     state.jobs.spawn(state, job.id, Some(request));
@@ -1449,15 +1518,19 @@ async fn follow(state: &AppState, node_id: i64, upid: &str) -> Result<End> {
 async fn finish(state: &AppState, id: i64, mut end: End) -> Result<()> {
     let job = state.jobs.get(id)?;
     let good = matches!(end.0, JobOutcome::Ok | JobOutcome::Warning);
-    if good && matches!(job.action, Action::Shutdown | Action::Stop) {
+    if good
+        && matches!(
+            job.action,
+            Action::Shutdown | Action::Stop | Action::Hibernate
+        )
+    {
         state.guests.mark_stopped(job.node_id, job.vmid).await;
     }
     if good && job.action == Action::Delete {
         state.guests.mark_deleted(job.node_id, job.vmid).await;
         state.agents.remove((job.node_id, job.vmid)).await?;
     }
-    let limit = Duration::from_secs(10);
-    let _ = tokio::time::timeout(limit, state.poller.read_guests(job.node_id)).await;
+    let _ = tokio::time::timeout(READING_LIMIT, state.poller.read_guests(job.node_id)).await;
     let guest = state.guests.get(job.node_id, job.vmid);
     let running = guest.is_ok_and(|guest| guest.status.running);
     // It started by itself between the check and the request.

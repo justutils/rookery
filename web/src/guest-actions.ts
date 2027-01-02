@@ -3,9 +3,10 @@ import { h } from "./dom.ts";
 import { cancelButton, openDialog, taskForm } from "./form.ts";
 import type { Row } from "./guest-state.ts";
 import { type Key, t } from "./i18n.ts";
+import type { IconName } from "./icons.ts";
 import type { Item } from "./menu.ts";
 import { networkWarning } from "./power-dialog.ts";
-import { lacks } from "./privilege.ts";
+import { lacks, TO_HIBERNATE } from "./privilege.ts";
 import type { Store } from "./store.ts";
 import { openTaskLog } from "./task-log.ts";
 import type { GuestAction, Job } from "./types.ts";
@@ -20,12 +21,23 @@ export function guestAddress(node: number, vmid: number): string {
   return `#/guests/${node}/${vmid}`;
 }
 
+const ICON: Record<GuestAction, IconName> = {
+  start: "power", shutdown: "power", reboot: "reboot", stop: "problem", reset: "problem", pause: "pause", resume: "play", hibernate: "sleep",
+};
+
 /** Refusals of the last click, so that a row that is drawn again still shows them. */
 const refusals = new Map<string, string>();
 
 /** The last thing that Rookery did to a guest. The older ones no longer matter. */
 export function lastJob(store: Store, node: number, vmid: number): Job | undefined {
   return store.jobs.filter((job) => job.node_id === node && job.vmid === vmid).at(-1);
+}
+
+/** A part that looks the same is not drawn again, so what it knew can be old. */
+export function presentRow({ node, guest }: Row, store: Store): Row {
+  const view = store.nodes?.find((view) => view.node.id === node.node.id) ?? node;
+  const guests = store.guests.get(node.node.id)?.guests;
+  return { node: view, guest: guests?.find(({ status }) => status.vmid === guest.status.vmid) ?? guest };
 }
 
 export interface Work {
@@ -54,11 +66,14 @@ export function guestWork(row: Row, store: Store): Work {
     }
   };
 
-  // A part that looks the same is not drawn again, so what it knew can be old.
-  const present = (): Row => {
-    const view = store.nodes?.find((view) => view.node.id === node.node.id) ?? node;
-    const guests = store.guests.get(node.node.id)?.guests;
-    return { node: view, guest: guests?.find(({ status }) => status.vmid === guest.status.vmid) ?? guest };
+  const present = () => presentRow(row, store);
+  /** What nobody has to confirm. */
+  const now = async (action: "resume") => {
+    try {
+      await call("POST", `${path}/${action}`);
+    } catch (error) {
+      refuse(messageOf(error));
+    }
   };
   const start = async () => {
     const row = present();
@@ -71,17 +86,23 @@ export function guestWork(row: Row, store: Store): Work {
   };
   const job = lastJob(store, node.node.id, guest.status.vmid);
   const updating = job?.step === "running" && Boolean(job.update?.given_at);
-  const lacking = lacks(node, "VM.PowerMgmt") ? t("action.lacks", { names: "VM.PowerMgmt" }) : null;
+  const without = (names: string[]) => {
+    const missing = names.filter((name) => lacks(node, name));
+    return missing.length > 0 ? t("action.lacks", { names: missing.join(", ") }) : null;
+  };
+  const lacking = without(["VM.PowerMgmt"]);
   const item = (action: GuestAction, refused = lacking, label = t(`action.${action}`)): Item => ({
     label,
-    icon: action === "reboot" ? "reboot" : action === "stop" ? "problem" : "power",
+    icon: ICON[action],
     focus: `${id}-${action}`,
     refused,
-    ...(action === "stop" && { tone: "danger" }),
-    ...(action === "start" && { tone: "primary" }),
+    ...((action === "stop" || action === "reset") && { tone: "danger" }),
+    ...((action === "start" || action === "resume") && { tone: "primary" }),
+    ...((action === "pause" || action === "hibernate") && { apart: true }),
     run: () => {
       refuse(null);
       if (action === "start") void start();
+      else if (action === "resume") void now(action);
       else confirmAction(present(), action, path, updating);
     },
   });
@@ -97,8 +118,13 @@ export function guestWork(row: Row, store: Store): Work {
       const refused = choice === "never" ? t("action.node_off", { node: name }) : node.node.mac ? null : t("action.no_mac", { node: name });
       const label = choice === "automatic" && refused === null ? t("action.start_with", { node: name }) : undefined;
       power.push(item("start", refused ?? lacking, label));
+    } else if (guest.status.running && guest.status.paused) {
+      power.push(item("resume"), item("reset"), item("stop"));
     } else if (guest.status.running) {
-      power.push(item("shutdown"), item("reboot"), item("stop"));
+      const vm = guest.status.kind === "vm";
+      power.push(item("shutdown"), item("reboot"));
+      if (vm) power.push(item("pause"), item("hibernate", without(TO_HIBERNATE)), item("reset"));
+      power.push(item("stop"));
     } else {
       power.push(item("start"));
     }
@@ -125,7 +151,7 @@ export function stepText(job: Job, node: string): string {
 }
 
 function actionName(job: Job): string {
-  const power = ["start", "shutdown", "stop", "reboot"].includes(job.action);
+  const power = job.action in ICON;
   const key: Key = power ? `action.${job.action as GuestAction}` : `job.${job.action}`;
   return t(key, { detail: job.detail });
 }
@@ -201,7 +227,7 @@ function confirmNode({ node, guest }: Row, path: string): void {
   });
 }
 
-function confirmAction({ node, guest }: Row, action: Exclude<GuestAction, "start">, path: string, updating: boolean): void {
+function confirmAction({ node, guest }: Row, action: Exclude<GuestAction, "start" | "resume">, path: string, updating: boolean): void {
   openDialog(t(`confirm.${action}_title`, { name: guest.status.name }), (close) => {
     const { form } = taskForm(
       [

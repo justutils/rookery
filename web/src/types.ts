@@ -16,6 +16,7 @@ export interface PveNode {
   api_prefix: number;
   /** Null when it is the one of Proxmox. */
   api_name: string | null;
+  group: string | null;
 }
 
 export interface ApiPrivilege {
@@ -91,6 +92,8 @@ export interface Storage {
 
 export interface GuestStatus extends Guest {
   running: boolean;
+  /** It is in the RAM and does nothing. Only a VM can be. */
+  paused: boolean;
   template: boolean;
   uptime: number;
   /** From 0 to 1, over its cores. */
@@ -145,7 +148,7 @@ export interface GuestView {
   address_problem: "no_agent" | "agent_silent" | "missing_privilege" | "never_seen" | null;
 }
 
-export type GuestAction = "start" | "shutdown" | "stop" | "reboot";
+export type GuestAction = "start" | "shutdown" | "stop" | "reboot" | "reset" | "pause" | "resume" | "hibernate";
 
 /** Something that Rookery asked Proxmox to do to a guest. */
 export interface Job {
@@ -454,7 +457,8 @@ export interface Log {
   entries: LogEntry[];
 }
 
-export type Kind = "server" | "guests" | "links" | "updates" | "tasks" | "log";
+export type Metric = "cpu" | "memory";
+export type Kind = "server" | "guests" | "busiest" | "links" | "updates" | "tasks" | "log";
 /** How a server is drawn. With `auto` the width decides. */
 export type Style = "auto" | "lines" | "rings";
 export type Part = "cpu" | "memory" | "network" | "disks" | "guests" | "updates" | "version";
@@ -470,15 +474,27 @@ export interface Widget {
   title: string;
   /** Null for all the servers. */
   node: number | null;
+  /** Only the servers of this group. Never together with `node`. */
+  group: string | null;
   range: Range;
   level: Level;
   style: Style;
+  /** What the widget of the busiest compares. */
+  metric: Metric;
   /** What the widget of a server leaves out. */
   hidden: Part[];
   x: number;
   y: number;
   w: number;
   h: number;
+}
+
+/** The filters of a page, saved with a name. */
+export interface SavedView {
+  id: number;
+  name: string;
+  page: "guests" | "logs";
+  query: string;
 }
 
 export interface Dashboard {

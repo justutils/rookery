@@ -1,15 +1,15 @@
 import type { Key } from "./i18n/en.ts";
 import { moment, t } from "./i18n.ts";
+import { isIn, type Scope } from "./node-scope.ts";
 import type { Tone } from "./status.ts";
-import type { Address, GuestState, GuestView, NodeView } from "./types.ts";
+import type { Address, GuestState, GuestStatus, GuestView, NodeView } from "./types.ts";
 
 export interface Row {
   node: NodeView;
   guest: GuestView;
 }
 
-export interface Filter {
-  node: number | null;
+export interface Filter extends Scope {
   kind: "vm" | "container" | null;
   state: GuestState | null;
   /** Running, or anything else. */
@@ -29,10 +29,11 @@ export function matches({ node, guest }: Row, filter: Filter): boolean {
   const words = [
     status.name,
     String(status.vmid),
+    ...status.tags,
     ...guest.networks.flatMap((card) => [card.mac ?? "", ...card.addresses.map(({ ip }) => ip)]),
   ];
   return (
-    (filter.node === null || node.node.id === filter.node) &&
+    isIn(node.node, filter) &&
     (filter.kind === null || status.kind === filter.kind) &&
     (filter.state === null || guest.state === filter.state) &&
     (filter.on === null || (guest.state === "running") === filter.on) &&
@@ -50,6 +51,7 @@ export function filterOf(query: string): Filter {
   const state = values.get("state") as GuestState;
   return {
     node: Number.isInteger(node) ? node : null,
+    group: Number.isInteger(node) ? null : values.get("group") || null,
     kind: kind === "vm" || kind === "container" ? kind : null,
     state: STATES.includes(state) ? state : null,
     on: { true: true, false: false }[values.get("on") ?? ""] ?? null,
@@ -83,8 +85,13 @@ export function grouped(rows: Row[]): Row[][] {
   return [...groups.values()];
 }
 
+/** Its RAM is on the disk, and a start takes it up again. */
+export const isHibernated = ({ kind, running, lock }: GuestStatus) => kind === "vm" && !running && lock === "suspended";
+
 export function describeGuest({ status, state }: GuestView): { label: Key; tone: Tone } {
   if (status.template) return { label: "guest.template", tone: "off" };
+  if (state === "running" && status.paused) return { label: "guest.paused", tone: "off" };
+  if (state.startsWith("stopped") && isHibernated(status)) return { label: "guest.hibernated", tone: "off" };
   switch (state) {
     case "running":
       return { label: "guests.running", tone: "ok" };

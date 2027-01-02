@@ -2,7 +2,9 @@
 //! keep their ID.
 
 mod routes;
+mod search;
 mod shapes;
+mod top;
 mod types;
 
 pub use routes::{ROUTES, Route};
@@ -21,6 +23,7 @@ use super::{Named, Params, Token};
 use crate::AppState;
 use crate::nodes::Node;
 use crate::pve::NOT_CONNECTED;
+use routes::Shape;
 use types::Described;
 
 /// Some parameters are lists here, and one text in Proxmox VE.
@@ -31,7 +34,14 @@ const LISTS: &[(&str, &str)] = &[
     ("tags", ";"),
 ];
 /// What a parameter is for PDM alone.
-const OURS: &[&str] = &["kind", "max-age", "resource-type", "wait"];
+const OURS: &[&str] = &[
+    "folder",
+    "kind",
+    "max-age",
+    "resource-type",
+    "search",
+    "wait",
+];
 
 /// A served call, with what its address names.
 pub struct Found {
@@ -57,6 +67,15 @@ pub fn is_remote_name(name: &str) -> bool {
     (2..=32).contains(&name.len())
         && name.starts_with(plain)
         && name.chars().all(|c| plain(c) || c == '.' || c == '-')
+}
+
+/// A group with another name is a folder that PDM cannot have, so its nodes have none.
+fn folder_of(node: &Node) -> Option<&str> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let good = |name: &&str| {
+        name.starts_with(plain) && name.chars().all(|c| plain(c) || c == '.' || c == '-')
+    };
+    node.group.as_deref().filter(good)
 }
 
 impl Found {
@@ -185,7 +204,13 @@ impl Found {
             seen.push(name.clone());
             let name = name.as_str();
             let list = LISTS.iter().find(|(list, _)| *list == name);
-            if name == "node" {
+            if matches!(self.route.shape, Shape::AllTasks | Shape::Top) {
+                // These can be there more than once.
+                let list = ["statusfilter", "leaderboard-type"].contains(&name);
+                let old = read.ours.remove(name).filter(|_| list);
+                let value = old.map_or(value.clone(), |old| format!("{old},{value}"));
+                read.ours.insert(name.to_owned(), value);
+            } else if name == "node" {
                 self.check_node(&value, &mut read.wrong);
             } else if name == "state" {
                 match value.as_str() {
@@ -317,7 +342,7 @@ impl Found {
             }
             Fault::NodeToken => "the node does not accept the token of Rookery".to_owned(),
             Fault::Locked { guest, running } => {
-                of_node(500, &locked(guest, running, self.place("vmid")))
+                of_node(500, &locked(guest, running, &guest.vmid.to_string()))
             }
             Fault::Updating => "the node is installing updates".to_owned(),
             Fault::GuestUpdating => "a guest is installing updates".to_owned(),

@@ -53,7 +53,7 @@ The fourth command shows the token's secret. Proxmox does not show it again.
 | `Sys.Syslog` | Reading the node's log |
 | `VM.Audit` | Listing the VMs and containers |
 | `Datastore.Audit` | Reading the used space of each storage |
-| `VM.PowerMgmt` | Starting and stopping guests |
+| `VM.PowerMgmt` | Starting, stopping and pausing guests |
 | `VM.Snapshot` | Creating, deleting and rolling back snapshots |
 | `VM.Console` | Opening the console of a guest |
 | `VM.GuestAgent.Audit` | Reading the IP addresses of VMs, through their guest agent |
@@ -62,9 +62,9 @@ The fourth command shows the token's secret. Proxmox does not show it again.
 | `VM.Config.Network` | Changing the name of a container, and the network cards of every guest |
 | `VM.Allocate` | Creating and deleting guests |
 | `VM.Clone` | Creating a VM from a template |
-| `VM.Config.Disk` | Adding and growing disks |
+| `VM.Config.Disk` | Adding and growing disks, and hibernating VMs |
 | `VM.Config.HWType`, `VM.Config.Cloudinit` | Creating VMs, and setting the user, SSH key and address of a clone |
-| `Datastore.AllocateSpace` | Making disks on the storages |
+| `Datastore.AllocateSpace` | Making disks on the storages, and hibernating VMs |
 | `Datastore.AllocateTemplate` | Downloading the official container templates |
 | `SDN.Use` | Connecting guests to the bridges |
 
@@ -90,6 +90,10 @@ From then on Rookery talks only to a node with that certificate. If you renew it
 
 For **When it is off**, choose whether a node that is off is an error or not.
 
+A **Group** keeps nodes together, such as those of one place. Write its name in the form of each node. The pages and the widgets can then show only that group.
+
+**Notes**, in the menu of a node, shows what Proxmox has in its own notes of the node. Proxmox lets only root change them, so Rookery asks for that password each time and does not keep it.
+
 ## 6. Arrange the dashboard
 
 The first page has a widget for every node until you change it. Choose **Edit** to add, move, resize and remove widgets, then **Save**. There is one dashboard for all your devices. When you add a node later, the form offers to add its widget too. When you remove a node, its widgets go with it.
@@ -100,6 +104,7 @@ The first page has a widget for every node until you change it. Choose **Edit** 
 | Node: network | `Sys.Audit` | Every minute |
 | Node: disks | `Datastore.Audit` | Every minute |
 | VMs and containers | `VM.Audit` | Every 10 seconds |
+| Busiest VMs and containers | `VM.Audit` | Every 10 seconds |
 | Links | None | Nothing: you write them in the page of each guest |
 | Updates | `Sys.Audit` | Every hour, and when the node comes back on |
 | Recent tasks | `Sys.Audit` | Every 15 seconds |
@@ -114,11 +119,17 @@ Charts, tasks and logs are read only while someone looks at them. When a privile
 - **A node that is off** keeps its last values, in grey and with their time. Rookery saves them every 10 minutes, and as soon as the node stops answering.
 - **Totals** add up only the nodes that are on.
 - **Log levels** need Proxmox VE 9.2.4 or newer. Older nodes show all their messages.
+- **The busiest** are the ten guests that use the most CPU or RAM now, among those that run on nodes that are on.
 - **Updates** are those that Proxmox found at its last check, which it does every day. The page of the updates can check and install, as in [Updates of the nodes](#updates-of-the-nodes). Proxmox does not tell which updates are for security, so Rookery does not either. For their security notes, see the node's **Updates** page in Proxmox and the [Debian security tracker](https://security-tracker.debian.org/).
 
 ## 7. Manage the guests
 
 **VMs and containers** lists every guest of every node. The name opens its page.
+
+- **Many at once:** choose **Select**, mark the guests, and start, shut down or hibernate them together. Rookery first lists who takes part and who does not. Each node needs Proxmox VE 9.0.13. Nothing is forced: a guest that does not shut down stays on and is named.
+- **Hibernate** writes the RAM of a VM on a storage and turns it off. The next start goes on from there. **Pause** keeps it in the RAM, so it is lost if the node stops.
+- **Views:** save the filters that you use often with a name. They are on the pages of the guests and of the logs.
+- **Find:** the button at the top, or the key `/`, finds a node or a guest by name, ID, address or tag.
 
 - **When it is off:** choose for each guest, in the **Options** tab of its page. At the start a stopped guest is not an alarm. If you switch the alarm on it is one, after three readings in a row. A guest that you stop from Rookery is not an alarm until it runs again.
 - **Labels:** in the same tab, mark the guests that give DNS or DHCP to your network. Before you turn one off, Rookery says what stops working.
@@ -127,7 +138,7 @@ Charts, tasks and logs are read only while someone looks at them. When a privile
 - **Snapshots:** some storages cannot make them, and the page says so. Rolling back loses everything written after the snapshot.
 - **Configuration:** some changes wait for a restart of the guest. The page names them and can cancel them.
 - **Links:** save the web pages of a guest and open them from its page or from a widget. Rookery can look for one on the usual ports.
-- **Logs:** the whole list of tasks and the system log of each node, with filters.
+- **Logs:** the tasks of all the nodes in one list, and the system log of each node, with filters. The list of many nodes has the newest 1000 tasks. Choose one node to go further back.
 
 An action that goes wrong stays on the page until you put it away. Rookery never repeats an action by itself.
 

@@ -7,7 +7,7 @@ use support::fake_pve::FakePve;
 use support::{Admin, TestServer};
 
 fn widget(id: &str, x: u8, y: u16) -> Value {
-    json!({ "id": id, "kind": "server", "title": "", "node": null, "style": "auto", "hidden": [],
+    json!({ "id": id, "kind": "server", "title": "", "node": null, "group": null, "style": "auto", "hidden": [], "metric": "cpu",
             "range": "hour", "level": "warning", "x": x, "y": y, "w": 4, "h": 2 })
 }
 
@@ -76,6 +76,12 @@ async fn wrong_layouts_are_refused() {
         ("too tall", with("h", json!(13))),
         ("too low", with("y", json!(1001))),
         ("long title", with("title", json!("x".repeat(61)))),
+        ("group", with("group", json!("a/b"))),
+        (
+            "a node and a group",
+            json!([{ "id": "a", "kind": "log", "title": "", "node": 1, "group": "home",
+                     "range": "hour", "level": "warning", "x": 0, "y": 0, "w": 4, "h": 2 }]),
+        ),
         ("id", with("id", json!("A b"))),
         ("empty id", with("id", json!(""))),
     ] {

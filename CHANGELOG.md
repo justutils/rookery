@@ -4,6 +4,25 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-02
+
+### Added
+
+- Choose many guests in the list, and start, shut down or hibernate them together. Before it happens you see which ones take part and why the others do not. Proxmox does it in the order of their startup, so the node needs Proxmox VE 9.0.13.
+- Reset, pause, resume and hibernate a VM. A paused or hibernated VM says so.
+- Groups of nodes. The pages and the widgets can show one group.
+- Save the filters of the guests and of the logs with a name.
+- Find a node or a guest from every page, with the button at the top or the key `/`.
+- The tasks of all the nodes in one list, with only the errors or only what is running.
+- A widget with the guests that use the most CPU or RAM.
+- The notes of a node. They are those of Proxmox, so changing them asks for the password of `root@pam`.
+- In the API, reset, pause and hibernate in both formats, and the configuration of a node. In the one of PDM also the actions on many guests, the folders, the search, the tasks of every node and the lists of the busiest.
+
+### Changed
+
+- The text filter of the guests finds tags too.
+- The page of the logs opens with the tasks of all the nodes.
+
 ## [0.7.0] - 2027-01-02
 
 ### Added

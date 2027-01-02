@@ -15,6 +15,7 @@ use crate::power::PowerError;
 use crate::pve::PveError;
 use crate::root::RootError;
 use crate::upgrade::UpgradeError;
+use crate::views::ViewError;
 
 /// Every API error reaches the browser as `{"error": {"code", "message"}}`.
 #[derive(Clone, Debug)]
@@ -57,6 +58,9 @@ impl From<anyhow::Error> for ApiError {
             return error.into();
         }
         if let Some(error) = error.downcast_ref::<DashboardError>() {
+            return error.into();
+        }
+        if let Some(error) = error.downcast_ref::<ViewError>() {
             return error.into();
         }
         if let Some(error) = error.downcast_ref::<SaveError>() {

@@ -136,6 +136,7 @@ A node that is off stays in the lists as `offline`, and its guests as `unknown`.
 | `GET /cluster/resources` | None. The list holds what the token can read |
 | `GET /cluster/status` | `Sys.Audit` on every node |
 | `GET /nodes/{node}/status` | `Sys.Audit` |
+| `GET /nodes/{node}/config` | `Sys.Audit`. The notes of the node are its `description` |
 | `GET /nodes/{node}/rrddata` | `Sys.Audit` |
 | `GET /nodes/{node}/apt/update` | `Sys.Audit` |
 | `GET /nodes/{node}/apt/versions` | `Sys.Audit` |
@@ -168,6 +169,9 @@ A node that is off stays in the lists as `offline`, and its guests as `unknown`.
 | `POST /nodes/{node}/TYPE/{vmid}/status/shutdown` | `VM.PowerMgmt` |
 | `POST /nodes/{node}/TYPE/{vmid}/status/stop` | `VM.PowerMgmt` |
 | `POST /nodes/{node}/TYPE/{vmid}/status/reboot` | `VM.PowerMgmt` |
+| `POST /nodes/{node}/qemu/{vmid}/status/reset` | `VM.PowerMgmt` |
+| `POST /nodes/{node}/qemu/{vmid}/status/suspend` | `VM.PowerMgmt`. With `todisk` also `VM.Config.Disk` and `Datastore.AllocateSpace` |
+| `POST /nodes/{node}/qemu/{vmid}/status/resume` | `VM.PowerMgmt` |
 | `POST /nodes/{node}/TYPE/{vmid}/snapshot` | `VM.Snapshot` |
 | `DELETE /nodes/{node}/TYPE/{vmid}/snapshot/{snapname}` | `VM.Snapshot` |
 | `POST /nodes/{node}/TYPE/{vmid}/snapshot/{snapname}/rollback` | `VM.Snapshot` or `VM.Snapshot.Rollback`. Also `VM.PowerMgmt` when it stops or starts the guest |
@@ -202,8 +206,14 @@ The answer is `pve:node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/pve:node-a!U
 - When a node does not send a field that PDM always gives, the answer is an error that names the field.
 - `/access/permissions` names a privilege of PDM only if the token has all those of Proxmox VE that it stands for.
 - The summary of the updates is what Rookery last read, so it asks nothing to the nodes. It has no `repository-status`, and a node that lists its updates only to root is an `error` until somebody checks it from the page of the updates.
+- The folders are the groups of the nodes. PDM has a narrower rule for their names: letters, digits, `.`, `-` and `_`, with no space. A node in a group with another name has no folder in this format. The folders change only from the pages of Rookery.
+- `search` of `/resources/list` has the terms of PDM, such as `+type:lxc +tag:web`, without `view:`. A node that is off stays in the answer with its `error`, unless the search asks for another remote.
+- `/resources/top-entities` orders ten entries by their history, and the busiest is the last one, as in PDM. Rookery keeps the history for a minute. What has none is left out. The lists of network, disks and storages answer 400.
+- No call changes the notes of a node, because only root can.
 - No call checks for updates or installs them. The node lets only root do it, and Rookery asks for that password on its pages.
-- Of the parameters, these are not served: `search`, `view` and `folder` of `/resources/list`, `view`, `folder` and `include-kernel` of `/remotes/updates/summary`, `path` and `auth-id` of `/access/permissions`.
+- `/remotes/tasks/list` has the newest 1000 tasks of the nodes together. Beyond that it answers 400, and `limit=0` stops there. A node that does not answer is left out. `vmid` needs `remote`, as in PDM.
+- The saved views of Rookery are only for its pages. They join their filters with "and" and can have a text and a state, while PDM joins its rules with "or", so some would show other guests there. For this reason `/config/views` answers 501 and the parameter `view` answers 400.
+- Of the parameters, these are not served: `view` of every call, `folder` and `include-kernel` of `/remotes/updates/summary`, `path` and `auth-id` of `/access/permissions`.
 
 ## Calls in the format of PDM
 
@@ -216,6 +226,7 @@ The answer is `pve:node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/pve:node-a!U
 | `GET /ping` | None |
 | `GET /version` | None. It is the version of PDM that Rookery follows |
 | `GET /access/permissions` | None |
+| `GET /config/folders` | None. The list holds the groups with a node that the token reaches |
 | `GET /remotes/remote` | None. The list holds the nodes with `Sys.Audit` |
 | `GET /remotes/remote/{id}/config` | `Sys.Audit` |
 | `GET /remotes/remote/{id}/version` | `Sys.Audit`. It is the version of the node |
@@ -226,6 +237,7 @@ The answer is `pve:node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/pve:node-a!U
 | `GET /pve/remotes/{remote}/cluster-status` | `Sys.Audit` |
 | `GET /pve/remotes/{remote}/nodes` | None |
 | `GET /pve/remotes/{remote}/nodes/{node}/status` | `Sys.Audit` |
+| `GET /pve/remotes/{remote}/nodes/{node}/config` | `Sys.Audit`. The notes of the node are its `description` |
 | `GET /pve/remotes/{remote}/nodes/{node}/rrddata` | `Sys.Audit` |
 | `GET /pve/remotes/{remote}/nodes/{node}/storage` | `Datastore.Audit` |
 | `GET /pve/remotes/{remote}/nodes/{node}/apt/update` | `Sys.Audit` |
@@ -236,6 +248,8 @@ The answer is `pve:node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/pve:node-a!U
 | `GET /pve/remotes/{remote}/nodes/{node}/apt/repositories` | `Sys.Audit` |
 | `GET /pve/remotes/{remote}/updates` | `Sys.Audit` |
 | `GET /remotes/updates/summary` | None. The list holds the nodes with `Sys.Audit` |
+| `GET /resources/top-entities` | None. The lists hold what the token can read. Only those of CPU and memory |
+| `GET /remotes/tasks/list` | `Sys.Audit` on each node. Without it, only the tasks that the token started there |
 | `GET /pve/remotes/{remote}/tasks` | `Sys.Audit`. Without it, only the tasks that the token started |
 | `GET /pve/remotes/{remote}/tasks/{upid}/status` | `Sys.Audit`, or the token started it |
 | `GET /pve/remotes/{remote}/tasks/{upid}/log` | `Sys.Audit`, or the token started it |
@@ -255,7 +269,13 @@ The answer is `pve:node-a!UPID:...`. Ask `/pve/remotes/node-a/tasks/pve:node-a!U
 | `POST /pve/remotes/{remote}/TYPE/{vmid}/shutdown` | `VM.PowerMgmt` |
 | `POST /pve/remotes/{remote}/TYPE/{vmid}/stop` | `VM.PowerMgmt` |
 | `POST /pve/remotes/{remote}/TYPE/{vmid}/reboot` | `VM.PowerMgmt` |
+| `POST /pve/remotes/{remote}/qemu/{vmid}/reset` | `VM.PowerMgmt` |
+| `POST /pve/remotes/{remote}/qemu/{vmid}/suspend` | `VM.PowerMgmt`. With `todisk` also `VM.Config.Disk` and `Datastore.AllocateSpace` |
+| `POST /pve/remotes/{remote}/qemu/{vmid}/resume` | `VM.PowerMgmt` |
 | `POST /pve/remotes/{remote}/TYPE/{vmid}/snapshot` | `VM.Snapshot` |
 | `DELETE /pve/remotes/{remote}/TYPE/{vmid}/snapshot/{snapname}` | `VM.Snapshot` |
 | `POST /pve/remotes/{remote}/TYPE/{vmid}/snapshot/{snapname}/rollback` | As in the other format |
+| `POST /pve/remotes/{remote}/bulk-action/guest/start` | `VM.PowerMgmt` on each guest in `vms` |
+| `POST /pve/remotes/{remote}/bulk-action/guest/shutdown` | `VM.PowerMgmt` on each guest in `vms` |
+| `POST /pve/remotes/{remote}/bulk-action/guest/hibernate` | `VM.PowerMgmt`, `VM.Config.Disk` and `Datastore.AllocateSpace` on each guest in `vms` |
 | `PUT /pve/remotes/{remote}/TYPE/{vmid}/config` | One for each option, as in the other format |

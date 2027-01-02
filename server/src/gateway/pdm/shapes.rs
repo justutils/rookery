@@ -1,6 +1,9 @@
 //! From the results of the core to the answers of PDM.
 
-use std::collections::HashMap;
+use super::super::core::user_of;
+use crate::tasks::{self, TaskFilter, When};
+use futures_util::future::join_all;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use serde_json::{Map as Object, Value, json};
@@ -8,9 +11,10 @@ use serde_json::{Map as Object, Value, json};
 use super::super::answer::Answer;
 use super::super::core::{Ask, Fault};
 use super::super::{Privilege, Target};
-use super::Found;
 use super::routes::Shape;
+use super::search::{Entry, Search};
 use super::types;
+use super::{Found, folder_of};
 use crate::nodes::Node;
 
 /// How often PDM looks at a task that it waits for.
@@ -45,7 +49,10 @@ const HISTORY: &[(&str, &str)] = &[
 const OF_GUEST: &[(&str, &[Privilege])] = &[
     ("Resource.Audit", &[Privilege::VmAudit]),
     ("Resource.PowerManagement", &[Privilege::VmPowerMgmt]),
-    ("Resource.Manage", &[Privilege::VmSnapshot]),
+    (
+        "Resource.Manage",
+        &[Privilege::VmSnapshot, Privilege::VmPowerMgmt],
+    ),
     (
         "Resource.Modify",
         &[
@@ -90,8 +97,20 @@ impl Found {
             Shape::Permissions => Answer::data(self.permissions(ask)),
             Shape::Remotes => {
                 let seen = |node: &&Node| ask.may(Privilege::SysAudit, Target::Node(node.id));
-                let nodes = self.nodes.iter().filter(seen);
+                let folder = ours.get("folder").map(String::as_str);
+                let Some(nodes) = self.in_folder(ask, folder) else {
+                    return Ok(no_folder(folder));
+                };
+                let nodes = nodes.into_iter().filter(seen);
                 Answer::data(nodes.map(remote).collect())
+            }
+            Shape::Folders => {
+                let nodes = self.nodes.iter().filter(|node| ask.reaches(Some(node)));
+                let folders: BTreeSet<_> = nodes.filter_map(folder_of).collect();
+                let folders = folders.into_iter();
+                let folders =
+                    folders.map(|folder| json!({ "folder": folder, "ancestor-only": false }));
+                Answer::data(folders.collect())
             }
             Shape::Remote => Answer::data(remote(self.node.as_ref().ok_or(Fault::NoNode)?)),
             Shape::RemoteNames => {
@@ -100,6 +119,8 @@ impl Found {
                 Answer::data(names.collect())
             }
             Shape::AllResources => self.all_resources(ask, ours).await?,
+            Shape::AllTasks => self.all_tasks(ask, ours).await?,
+            Shape::Top => self.top(ask, ours).await?,
             Shape::Resources => self.resources(ask, ours).await?,
             Shape::Nodes => self.cast(json!({ "data": self.each(ask).await? })),
             Shape::Updates => Answer::data(match &self.node {
@@ -175,6 +196,16 @@ impl Found {
         Ok(Answer::data(json!(list)))
     }
 
+    /// The nodes of the asked folder. Nobody learns of one that the token does not reach.
+    fn in_folder(&self, ask: &Ask<'_>, folder: Option<&str>) -> Option<Vec<&Node>> {
+        let Some(wanted) = folder else {
+            return Some(self.nodes.iter().collect());
+        };
+        let of_it = |node: &&Node| folder_of(node) == Some(wanted) && ask.reaches(Some(node));
+        let nodes: Vec<_> = self.nodes.iter().filter(of_it).collect();
+        (!nodes.is_empty()).then_some(nodes)
+    }
+
     async fn all_resources(
         &self,
         ask: &Ask<'_>,
@@ -185,16 +216,43 @@ impl Found {
         if wanted.is_some_and(|wanted| !known.contains(&wanted)) {
             return Err(not_in_list("resource-type"));
         }
-        let nodes = self.nodes.iter().filter(|node| ask.reaches(Some(node)));
+        let mut search = Search::read(ours.get("search").map_or("", String::as_str));
+        if !search.take("view").is_empty() {
+            return Err(Fault::wrong("search", "Rookery has no views of PDM"));
+        }
+        let mut folders = search.take("folder");
+        let only_here = folders.len() == usize::from(!folders.is_empty());
+        if !only_here || (!folders.is_empty() && ours.contains_key("folder")) {
+            return Err(Fault::wrong("search", "a search can select one folder"));
+        }
+        folders.extend(ours.get("folder").cloned());
+        let folder = folders.first().map(String::as_str);
+        let Some(nodes) = self.in_folder(ask, folder) else {
+            return Ok(no_folder(folder));
+        };
+        let nodes = nodes.into_iter().filter(|node| ask.reaches(Some(node)));
         let mut remotes = Vec::new();
         for (node, entries) in ask.each(nodes).await {
             let name = node.name_in_api();
             let Some(entries) = entries else {
-                remotes.push(json!({ "remote": name, "error": OFF }));
+                if search.can_match(name) {
+                    remotes.push(json!({ "remote": name, "error": OFF }));
+                }
                 continue;
+            };
+            let found = |resource: Option<&Value>| {
+                let entry = Entry {
+                    remote: name,
+                    resource,
+                };
+                search.matches(&entry)
             };
             let mut list = resources(ask, node, entries);
             list.retain(|entry| wanted.is_none_or(|wanted| entry["type"] == wanted));
+            list.retain(|entry| found(Some(entry)));
+            if list.is_empty() && !found(None) {
+                continue;
+            }
             for entry in &mut list {
                 let kind = entry["type"].as_str().unwrap_or_default();
                 entry["type"] = json!(format!("pve-{kind}"));
@@ -202,6 +260,58 @@ impl Found {
             remotes.push(json!({ "remote": name, "resources": list }));
         }
         Ok(Answer::data(json!(remotes)))
+    }
+
+    async fn all_tasks(
+        &self,
+        ask: &Ask<'_>,
+        ours: &HashMap<String, String>,
+    ) -> Result<Answer, Fault> {
+        let (filter, start, limit) = task_filter(ours)?;
+        let folder = ours.get("folder").map(String::as_str);
+        let Some(nodes) = self.in_folder(ask, folder) else {
+            return Ok(no_folder(folder));
+        };
+        let mut nodes: Vec<_> = nodes.into_iter().filter(|n| ask.reaches(Some(n))).collect();
+        if let Some(remote) = ours.get("remote") {
+            // The same words for a remote that the token does not reach.
+            let all = self.nodes.iter().filter(|node| ask.reaches(Some(node)));
+            if !all.into_iter().any(|node| node.name_in_api() == remote) {
+                return Ok(Answer::plain(404, &format!("no such remote '{remote}'")));
+            }
+            nodes.retain(|node| node.name_in_api() == remote);
+        }
+        if let Some(name) = ours.get("node") {
+            nodes.retain(|node| node.pve_node == *name);
+        }
+        let asked = nodes.iter().map(async |node| {
+            let tasks = ask.tasks_of(node, &filter, start + limit).await;
+            Some((node.id, tasks?))
+        });
+        let lists = join_all(asked).await.into_iter().flatten().collect();
+        let seconds = |value: &Value| {
+            let text = value.as_str().and_then(|text| text.parse().ok());
+            value.as_i64().or(text)
+        };
+        let when = |task: &Value| When {
+            started: seconds(&task["starttime"]).unwrap_or_default(),
+            ended: seconds(&task["endtime"]),
+        };
+        let page = tasks::join(lists, when, start, limit).into_iter();
+        let page = page.filter_map(|(id, mut task)| {
+            let node = nodes.iter().find(|node| node.id == id)?;
+            let upid = task["upid"].as_str()?.to_owned();
+            task["user"] = json!(user_of(&upid));
+            task["upid"] = json!(format!("pve:{}!{upid}", node.name_in_api()));
+            task["worker_type"] = task["type"].take();
+            task["worker_id"] = task["id"].take();
+            let task = task.as_object_mut()?;
+            if !task.contains_key("endtime") {
+                task.remove("status");
+            }
+            Some(json!(task))
+        });
+        Ok(self.cast(json!({ "data": page.collect::<Vec<_>>() })))
     }
 
     /// Only what holds for the whole place. A privilege for a part of it is not here.
@@ -262,11 +372,63 @@ fn updates(ask: &Ask<'_>, node: &Node) -> Value {
     json!({ "remote-type": "pve", "status": "success", "nodes": { &node.pve_node: summary } })
 }
 
-fn not_in_list(name: &str) -> Fault {
+/// What is asked, and the page of it.
+fn task_filter(ours: &HashMap<String, String>) -> Result<(TaskFilter, usize, usize), Fault> {
+    let number = |name: &str| ours.get(name).and_then(|value| value.parse::<i64>().ok());
+    let size = |name: &str, usual: i64| {
+        let value = number(name).unwrap_or(usual);
+        usize::try_from(value).map_err(|_| Fault::wrong(name, "value must have a minimum of 0"))
+    };
+    let is_set = |name: &str| ours.get(name).is_some_and(|value| value == "1");
+    let (start, limit) = (size("start", 0)?, size("limit", 50)?);
+    // 0 is everything, and that is as far as the list goes.
+    let limit = match limit {
+        0 => tasks::DEEPEST.saturating_sub(start),
+        limit => limit,
+    };
+    if start.saturating_add(limit) > tasks::DEEPEST {
+        let text = format!("the list has only the newest {} tasks", tasks::DEEPEST);
+        return Err(Fault::wrong("start", &text));
+    }
+    let vmid = match number("vmid").map(u32::try_from) {
+        None => None,
+        Some(Ok(vmid)) if vmid > 0 => Some(vmid),
+        Some(_) => return Err(Fault::wrong("vmid", "value must have a minimum of 1")),
+    };
+    if vmid.is_some() && !ours.contains_key("remote") {
+        return Err(Fault::wrong("vmid", "a guest ID needs a remote"));
+    }
+    let status = ours.get("statusfilter").map_or("", String::as_str);
+    let status: Vec<_> = status.split(',').filter(|one| !one.is_empty()).collect();
+    if !status
+        .iter()
+        .all(|one| ["ok", "warning", "error", "unknown"].contains(one))
+    {
+        return Err(not_in_list("statusfilter"));
+    }
+    let filter = TaskFilter {
+        vmid,
+        errors: is_set("errors"),
+        running: is_set("running"),
+        since: number("since"),
+        until: number("until"),
+        kind: ours.get("typefilter").cloned(),
+        user: ours.get("userfilter").cloned(),
+        status: status.into_iter().map(str::to_owned).collect(),
+    };
+    Ok((filter, start, limit))
+}
+
+pub(super) fn not_in_list(name: &str) -> Fault {
     Fault::wrong(name, "value is not defined in the enumeration.")
 }
 
 /// A node as a remote. PDM never shows the secret, and leaves its place empty.
+fn no_folder(name: Option<&str>) -> Answer {
+    let name = name.unwrap_or_default();
+    Answer::plain(404, &format!("no such folder '{name}'"))
+}
+
 fn remote(node: &Node) -> Value {
     let host = if node.host.contains(':') && !node.host.starts_with('[') {
         format!("[{}]", node.host)
@@ -277,10 +439,14 @@ fn remote(node: &Node) -> Value {
         "hostname={host}:{},fingerprint={}",
         node.port, node.fingerprint
     );
-    json!({
+    let mut remote = json!({
         "id": node.name_in_api(), "type": "pve", "nodes": [address], "authid": node.token_id,
         "token": "",
-    })
+    });
+    if let Some(folder) = folder_of(node) {
+        remote["folder"] = json!(folder);
+    }
+    remote
 }
 
 fn history(points: &Value) -> Value {
@@ -294,7 +460,7 @@ fn history(points: &Value) -> Value {
     json!({ "data": points.collect::<Vec<_>>() })
 }
 
-fn resources(ask: &Ask<'_>, node: &Node, entries: Vec<Value>) -> Vec<Value> {
+pub(super) fn resources(ask: &Ask<'_>, node: &Node, entries: Vec<Value>) -> Vec<Value> {
     let entries = entries.into_iter();
     // Without the privilege its numbers are missing, and PDM has no place to say so.
     let seen = |entry: &Value| {

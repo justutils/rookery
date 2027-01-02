@@ -97,7 +97,7 @@ test("closed privileges cannot be chosen", async ({ page }) => {
   await add(page, 0, "node-a");
   await open(page);
   await tokens(page).getByRole("button", { name: "New token" }).click();
-  await dialog(page).getByText("Not available yet (34)").click();
+  await dialog(page).getByText("Not available yet (32)").click();
   await expect(dialog(page).getByLabel("VM.Allocate")).toBeDisabled();
   await expect(dialog(page).getByLabel("Permissions.Modify")).toBeDisabled();
   // For one guest, what is not of a guest closes too.

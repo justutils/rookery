@@ -24,16 +24,18 @@ fn privileges_are_those_of_proxmox() {
 }
 
 #[test]
-fn thirteen_are_open() {
+fn some_are_open() {
     let open = Privilege::ALL.iter().filter(|one| one.is_open());
     let open: BTreeSet<_> = open.map(|one| one.name()).collect();
     let expected = [
+        "Datastore.AllocateSpace",
         "Datastore.Audit",
         "Sys.Audit",
         "Sys.PowerMgmt",
         "Sys.Syslog",
         "VM.Audit",
         "VM.Config.CPU",
+        "VM.Config.Disk",
         "VM.Config.Memory",
         "VM.Config.Network",
         "VM.Config.Options",
@@ -59,6 +61,9 @@ const FOR_ALL: &[&str] = &[
     "GET /version",
 ];
 
+/// Proxmox asks the privilege for its whole cluster, which here is the one node of the address.
+const OF_THE_NODE: &[&str] = &["GET /nodes/{node}/config"];
+
 #[test]
 fn calls_have_the_privilege_of_proxmox() {
     let census = census();
@@ -76,8 +81,13 @@ fn calls_have_the_privilege_of_proxmox() {
             assert!(FOR_ALL.contains(&&*name), "{name}");
             assert!(ours.is_empty(), "{name}");
         } else {
+            let mut place = json!(call.need.path());
+            if OF_THE_NODE.contains(&&*name) {
+                assert_eq!(place, "/nodes/{node}", "{name}");
+                place = json!("/");
+            }
             assert_eq!(
-                json!([call.need.path(), ours]),
+                json!([place, ours]),
                 json!([found["check"][1], found["check"][2]]),
                 "{name}"
             );

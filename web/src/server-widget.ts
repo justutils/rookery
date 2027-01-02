@@ -14,7 +14,7 @@ const ofServer = ({ kind }: Widget) => kind === "server";
  */
 export function wantsWidget(widgets: Widget[] | null | undefined): boolean {
   const servers = widgets?.filter(ofServer) ?? [];
-  return servers.length > 0 && servers.every(({ node }) => node !== null) && widgets!.length < MOST_WIDGETS;
+  return servers.length > 0 && servers.every(({ node, group }) => node !== null || group !== null) && widgets!.length < MOST_WIDGETS;
 }
 
 /** Adds the widget of a new server, drawn like the last of the others. */

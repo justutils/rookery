@@ -6,11 +6,14 @@ import { addressNote, type Filter, filterOf, grouped, matches, type Row, sorted,
 import { ICONS } from "./icons.ts";
 import { counted, type Key, t } from "./i18n.ts";
 import { linkList } from "./links-card.ts";
+import { scopeChoice, scopeOf } from "./node-scope.ts";
 import { privilegeHint } from "./privilege.ts";
 import type { Page } from "./shell.ts";
 import { describe } from "./status.ts";
 import type { Store } from "./store.ts";
+import { confirmMany, MANY } from "./together.ts";
 import type { GuestState, GuestView, Network } from "./types.ts";
+import { viewBar } from "./views.ts";
 import { groupHead } from "./widgets/groups.ts";
 import { isOn } from "./widgets/scope.ts";
 
@@ -64,17 +67,28 @@ export function guestsPage(store: Store, query: string): Page {
     panel.hidden = !open;
     opener.setAttribute("aria-expanded", String(open));
   };
+  /** The chosen guests, with what tells each one from another that takes its ID. Null while nobody chooses. */
+  let chosen: Map<string, string> | null = null;
+  const chooser = h("button", { "aria-pressed": "false", onclick: () => choose(chosen === null) }, icon(ICONS.done), t("many.select"));
+  const chosenCount = h("p", { role: "status" });
+  const everyone = h("button", { onclick: () => void pickAll() }, t("many.all"));
+  const acts = MANY.map((action) =>
+    h("button", { "data-focus": `many-${action}`, onclick: () => confirmMany(picked(), action, store, () => choose(false)) }, t(`action.${action}`)));
+  const bar = h("section", { class: "many-bar", "aria-label": t("many.bar"), hidden: true }, chosenCount, everyone, ...acts, h("button", { onclick: () => choose(false) }, t("app.cancel")));
+  const views = viewBar("guests", store, () => textOf(filter));
   const element = h(
     "main",
     {},
     h("div", { class: "title" }, h("h1", {}, t("kind.guests")), count, h("a", { class: "button primary", href: "#/new" }, icon(ICONS.add), t("create.open"))),
     notice,
+    views.element,
     h(
       "div",
       { class: "find", role: "search", "aria-label": t("guests.filter") },
       h("label", { class: "search" }, icon(ICONS.search), search),
       h("fieldset", { class: "segments" }, h("legend", { class: "spoken" }, t("guests.state")), ...runs.map(({ element }) => element)),
       opener,
+      chooser,
       panel,
     ),
     hints,
@@ -82,6 +96,7 @@ export function guestsPage(store: Store, query: string): Page {
     making,
     list,
     none,
+    bar,
   );
 
   const change = (next: Filter) => {
@@ -99,12 +114,12 @@ export function guestsPage(store: Store, query: string): Page {
     const tags = [...new Set(rows.flatMap(({ guest }) => guest.status.tags))].sort();
     // A filter for something that is gone must still be seen, to be taken away.
     if (filter.tag !== null && !tags.includes(filter.tag)) tags.push(filter.tag);
-    const nodes = (store.nodes ?? []).map(({ node }): [string, string] => [String(node.id), node.name]);
+    const nodes = (store.nodes ?? []).map(({ node }) => [node.id, node.name, node.group]);
     const now = JSON.stringify([nodes, tags, { ...filter, text: "", on: null }]);
     if (now === drawn) return;
     drawn = now;
     const all: [string, string] = ["", t("guests.all")];
-    const select = (name: "node" | "kind" | "state" | "tag", label: string, options: [string, string][]) => {
+    const select = (name: "kind" | "state" | "tag", label: string, options: [string, string][]) => {
       const control = choice([all, ...options], String(filter[name] ?? ""));
       control.dataset.focus = `filter-${name}`;
       control.addEventListener("change", () => {
@@ -112,9 +127,12 @@ export function guestsPage(store: Store, query: string): Page {
       });
       return field(label, control);
     };
+    const scope = scopeChoice(store.nodes ?? [], filter, t("guests.all"));
+    scope.dataset.focus = "filter-node";
+    scope.addEventListener("change", () => change({ ...filter, ...scopeOf(scope.value) }));
     const focused = document.activeElement?.getAttribute("data-focus");
     panel.replaceChildren(
-      select("node", t("widget.scope"), nodes),
+      field(t("widget.scope"), scope),
       select("kind", t("guests.kind"), [["vm", t("power.vm")], ["container", t("power.container")]]),
       select("state", t("guests.state"), STATES.map((state) => [state, t(stateName(state))])),
       ...(tags.length > 0 ? [select("tag", t("guests.tag"), tags.map((tag) => [tag, tag]))] : []),
@@ -126,9 +144,56 @@ export function guestsPage(store: Store, query: string): Page {
   const parts = new Map<number, { element: HTMLElement; list: HTMLElement; head: string }>();
   let hinted = "";
   let made = "";
+  const keyOf = ({ node, guest }: Row) => `${node.node.id}/${guest.status.vmid}`;
+  const shownRows = () => sorted(rowsOf(store)).filter((row) => matches(row, filter));
+  const picked = () => shownRows().filter((row) => chosen?.has(keyOf(row)));
+  const pick = (row: Row, on: boolean) => {
+    if (on) chosen?.set(keyOf(row), row.guest.identity);
+    else chosen?.delete(keyOf(row));
+  };
+  const choose = (on: boolean) => {
+    chosen = on ? new Map() : null;
+    chooser.setAttribute("aria-pressed", String(on));
+    show();
+  };
+  const pickAll = () => {
+    const rows = shownRows();
+    const all = chosen?.size === rows.length;
+    for (const row of rows) pick(row, !all);
+    show();
+  };
+  /** Who leaves the list, or is another guest now, is no longer chosen. */
+  const drawChoice = (shown: Row[]) => {
+    bar.hidden = chosen === null;
+    if (!chosen) return;
+    const present = new Map(shown.map((row) => [keyOf(row), row.guest.identity]));
+    for (const [key, identity] of chosen) {
+      if (present.get(key) !== identity) chosen.delete(key);
+    }
+    for (const row of shown) {
+      const box = rows.get(keyOf(row))?.element.querySelector<HTMLInputElement>(".pick input");
+      if (box) box.checked = chosen.has(keyOf(row));
+    }
+    chosenCount.textContent = counted("chosen", chosen.size);
+    everyone.textContent = t(chosen.size === shown.length && shown.length > 0 ? "many.none" : "many.all");
+    for (const button of acts) button.disabled = chosen.size === 0;
+  };
   const drawRow = (row: Row): HTMLElement => {
-    const key = `${row.node.node.id}/${row.guest.status.vmid}`;
-    const fresh = listedRow(row, store, copy);
+    const key = keyOf(row);
+    const { name } = row.guest.status;
+    const box = chosen && h(
+      "label",
+      { class: "pick" },
+      h("input", {
+        type: "checkbox", "aria-label": t("many.pick", { name }), "data-focus": `${guestKey(row.node.node.id, row.guest.status.vmid)}-pick`,
+        onchange: (event) => {
+          const now = shownRows().find((one) => keyOf(one) === key);
+          if (now) pick(now, (event.target as HTMLInputElement).checked);
+          drawChoice(shownRows());
+        },
+      }),
+    );
+    const fresh = listedRow(row, store, copy, box);
     const content = fresh.outerHTML;
     const old = rows.get(key);
     if (old?.content === content) return old.element;
@@ -157,14 +222,16 @@ export function guestsPage(store: Store, query: string): Page {
     if (store.nodes === null) return;
     const all = sorted(rowsOf(store));
     drawFilters(all);
+    views.update();
     const shown = all.filter((row) => matches(row, filter));
     count.textContent =
       shown.length === all.length ? counted("guest", all.length) : t("guests.some", { some: shown.length, all: all.length });
     none.hidden = shown.length > 0 || all.length === 0;
     const focused = document.activeElement?.getAttribute("data-focus");
     put(list, grouped(shown).map(drawPart));
-    const keys = new Set(shown.map(({ node, guest }) => `${node.node.id}/${guest.status.vmid}`));
+    const keys = new Set(shown.map(keyOf));
     for (const key of rows.keys()) if (!keys.has(key)) rows.delete(key);
+    drawChoice(shown);
     if (focused) restoreFocus(focused, list);
     const unfinished = creations(store);
     const present = unfinished.map((one) => one.outerHTML).join("");
@@ -183,7 +250,7 @@ export function guestsPage(store: Store, query: string): Page {
   };
   const copy = copier(said);
   search.value = filter.text;
-  openPanel([filter.node, filter.kind, filter.state, filter.tag].some((one) => one !== null));
+  openPanel([filter.node, filter.group, filter.kind, filter.state, filter.tag].some((one) => one !== null));
   show();
   return { element, close: store.onChange(show) };
 }
@@ -200,7 +267,7 @@ function stateName(state: GuestState) {
   return state === "stopped_by_user" ? "state.stopped_by_user" : (`guests.${state}` as const);
 }
 
-function listedRow(row: Row, store: Store, copy: (text: string) => void): HTMLElement {
+function listedRow(row: Row, store: Store, copy: (text: string) => void, pick: HTMLElement | null): HTMLElement {
   const { node, guest } = row;
   const { tags } = guest.status;
   const key = guestKey(node.node.id, guest.status.vmid);
@@ -208,6 +275,7 @@ function listedRow(row: Row, store: Store, copy: (text: string) => void): HTMLEl
     network: networkList(guest, key, copy),
     tags: tags.length > 0 ? h("ul", { class: "tags", "aria-label": t("guests.tags") }, ...tags.map((tag) => h("li", {}, tag))) : null,
     below: guest.links.length > 0 ? linkList(row, key) : null,
+    pick,
   });
 }
 

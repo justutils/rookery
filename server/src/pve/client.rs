@@ -21,10 +21,11 @@ use super::types::{
 };
 use super::{
     Bridge, Endpoint, Guest, GuestConfig, GuestId, GuestKind, GuestStatus, Holds, Interface, Level,
-    LogEntry, Login, NodeStatus, Official, Package, Permissions, PveError, Range, Sample, Snapshot,
-    Storage, Task, TaskState, Token, Version, Volume,
+    LogEntry, Login, NodeNotes, NodeStatus, Official, Package, Permissions, PveError, Range,
+    Sample, Snapshot, Storage, Task, TaskState, Token, Version, Volume,
 };
 use crate::secrets::Secret;
+use crate::tasks::TaskFilter;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// A container gets its new disk before Proxmox answers.
@@ -53,6 +54,22 @@ pub enum NodeCommand {
     Reboot,
 }
 
+/// What one task can do to many guests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Many {
+    Start,
+    Shutdown,
+    Hibernate,
+}
+
+/// What nobody says is left to Proxmox.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct How {
+    pub force_stop: Option<bool>,
+    pub timeout: Option<u32>,
+    pub max_workers: Option<u32>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GuestCommand {
     Start,
@@ -61,6 +78,13 @@ pub enum GuestCommand {
     /// Turns it off at once.
     Stop,
     Reboot,
+    /// As the button of a computer. This and the next ones are only for VMs.
+    Reset,
+    /// It stays in the RAM.
+    Pause,
+    Resume,
+    /// Its RAM goes to the disk, and it turns off. A start takes it up again.
+    Hibernate,
 }
 
 /// An answer for a client that knows Proxmox.
@@ -190,7 +214,11 @@ impl PveClient {
     /// The VMs and containers, sorted by ID. The ones that the token cannot see are left out.
     pub async fn guests(&self, node: &str) -> Result<Vec<GuestStatus>, PveError> {
         let mut guests = Vec::new();
-        for (path, kind) in [("qemu", GuestKind::Vm), ("lxc", GuestKind::Container)] {
+        // Only the full list of the VMs says which ones are paused.
+        for (path, kind) in [
+            ("qemu?full=1", GuestKind::Vm),
+            ("lxc", GuestKind::Container),
+        ] {
             let entries: Vec<GuestEntry> = self.get_slow(&format!("/nodes/{node}/{path}")).await?;
             guests.extend(entries.into_iter().map(|entry| entry.into_status(kind)));
         }
@@ -332,6 +360,27 @@ impl PveClient {
         self.change_within(method, &path, &form, limit).await
     }
 
+    pub async fn notes(&self, node: &str) -> Result<NodeNotes, PveError> {
+        self.get_slow(&format!("/nodes/{node}/config")).await
+    }
+
+    /// Only root can. Without a digest the node had no configuration.
+    pub async fn save_notes(
+        &self,
+        node: &str,
+        text: &str,
+        digest: Option<&str>,
+    ) -> Result<(), PveError> {
+        let mut form = vec![match text {
+            "" => ("delete", "description"),
+            text => ("description", text),
+        }];
+        form.extend(digest.map(|digest| ("digest", digest)));
+        let path = format!("/nodes/{node}/config");
+        self.change::<Value>(Method::PUT, &path, &form).await?;
+        Ok(())
+    }
+
     pub async fn history(&self, node: &str, range: Range) -> Result<Vec<Sample>, PveError> {
         let range = range.as_str();
         self.get_slow(&format!(
@@ -345,6 +394,27 @@ impl PveClient {
         let path = format!("/nodes/{node}/tasks?source=all&limit={limit}");
         let entries: Vec<TaskEntry> = self.get(&path).await?;
         Ok(entries.into_iter().map(Task::from).collect())
+    }
+
+    /// At least the first `wanted` that the filter keeps, if there are.
+    pub async fn tasks_with(
+        &self,
+        node: &str,
+        filter: &TaskFilter,
+        wanted: usize,
+    ) -> Result<Vec<Task>, PveError> {
+        let Some(query) = filter.query(wanted) else {
+            return Ok(Vec::new());
+        };
+        // Only numbers and fixed words.
+        let query = query.iter().map(|(name, value)| format!("{name}={value}"));
+        let query = query.collect::<Vec<_>>().join("&");
+        let path = format!("/nodes/{node}/tasks?{query}");
+        let entries: Vec<TaskEntry> = self.get_slow(&path).await?;
+        let mut tasks: Vec<_> = entries.into_iter().map(Task::from).collect();
+        tasks.retain(|task| filter.keeps(task.ended.is_none(), &task.kind, &task.user));
+        tasks.truncate(wanted);
+        Ok(tasks)
     }
 
     /// A part of the whole list, from the newest.
@@ -452,9 +522,37 @@ impl PveClient {
             // Otherwise it waits for a shutdown that may never end.
             GuestCommand::Stop => ("stop", &[("overrule-shutdown", "1")]),
             GuestCommand::Reboot => ("reboot", &[]),
+            GuestCommand::Reset => ("reset", &[]),
+            GuestCommand::Pause => ("suspend", &[]),
+            GuestCommand::Resume => ("resume", &[]),
+            GuestCommand::Hibernate => ("suspend", &[("todisk", "1")]),
         };
         let path = format!("{}/status/{name}", guest_path(node, guest));
         self.change(Method::POST, &path, form).await
+    }
+
+    /// One task for all of them. With an empty list Proxmox would take every guest that it has.
+    pub async fn many(&self, what: Many, guests: &[u32], how: How) -> Result<String, PveError> {
+        assert!(!guests.is_empty(), "nobody is everybody");
+        let (name, to_disk) = match what {
+            Many::Start => ("start", None),
+            Many::Shutdown => ("shutdown", None),
+            Many::Hibernate => ("suspend", Some(1)),
+        };
+        let options = [
+            ("to-disk", to_disk),
+            ("force-stop", how.force_stop.map(u32::from)),
+            ("timeout", how.timeout),
+            ("max-workers", how.max_workers),
+        ];
+        let given = options.into_iter();
+        let given = given.filter_map(|(name, value)| Some((name, value?)));
+        let guests = guests.iter().map(|vmid| ("vms", *vmid));
+        let form = guests.chain(given);
+        let form: Vec<_> = form.map(|(name, n)| (name, n.to_string())).collect();
+        let form: Vec<_> = form.iter().map(|(name, n)| (*name, n.as_str())).collect();
+        let path = format!("/cluster/bulk-action/guest/{name}");
+        self.change(Method::POST, &path, &form).await
     }
 
     pub async fn guest_config(&self, node: &str, guest: GuestId) -> Result<GuestConfig, PveError> {

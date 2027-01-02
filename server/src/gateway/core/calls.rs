@@ -3,7 +3,7 @@
 use axum::http::Method;
 
 use super::super::Privilege;
-use crate::pve::{GuestCommand, GuestKind};
+use crate::pve::{GuestCommand, GuestKind, Many};
 use Privilege::*;
 
 pub struct Call {
@@ -48,6 +48,7 @@ pub(in crate::gateway) enum Work {
     Version,
     Nodes,
     Resources,
+    AllTasks,
     ClusterStatus,
     Permissions,
     /// The answer of the node has no name and no ID.
@@ -59,6 +60,7 @@ pub(in crate::gateway) enum Work {
     Tasks,
     Task,
     Power(GuestCommand),
+    Many(Many),
     CreateSnapshot,
     RollBack,
     DeleteSnapshot,
@@ -95,6 +97,10 @@ const fn change(
 
 const fn power(path: &'static str, params: &'static [&'static str], command: GuestCommand) -> Call {
     change(Method::POST, path, POWER, params, Work::Power(command))
+}
+
+const fn many(path: &'static str, params: &'static [&'static str], what: Many) -> Call {
+    change(Method::POST, path, Need::Nothing, params, Work::Many(what))
 }
 
 const POWER: Need = Need::Guest(&[VmPowerMgmt]);
@@ -162,6 +168,8 @@ pub const CALLS: &[Call] = &[
         Work::ClusterStatus,
     ),
     get("/nodes/{node}/status", SEE_NODE, &[], Work::Pass),
+    // With the notes. To change them takes the password of root, so their PUT is not here.
+    get("/nodes/{node}/config", SEE_NODE, &["property"], Work::Pass),
     get(
         "/nodes/{node}/rrddata",
         SEE_NODE,
@@ -415,6 +423,22 @@ pub const CALLS: &[Call] = &[
         &["timeout"],
         GuestCommand::Reboot,
     ),
+    power(
+        "/nodes/{node}/qemu/{vmid}/status/reset",
+        &[],
+        GuestCommand::Reset,
+    ),
+    // With `todisk` it is a hibernation.
+    power(
+        "/nodes/{node}/qemu/{vmid}/status/suspend",
+        &["todisk"],
+        GuestCommand::Pause,
+    ),
+    power(
+        "/nodes/{node}/qemu/{vmid}/status/resume",
+        &[],
+        GuestCommand::Resume,
+    ),
     change(
         Method::POST,
         "/nodes/{node}/qemu/{vmid}/snapshot",
@@ -453,12 +477,31 @@ pub const CALLS: &[Call] = &[
 ];
 
 /// Calls that need one node where Proxmox VE speaks of its whole cluster. Its own format cannot
-/// say which node, so it does not serve them.
+/// say which node, so it does not serve them. The list of all the tasks is here
+/// because only PDM asks for it with filters.
 pub const ONE_NODE: &[Call] = &[
+    // What can be seen depends on each node.
+    get("/cluster/tasks", Need::Nothing, &[], Work::AllTasks),
     get("/version", SEE_NODE, &[], Work::Pass),
     get("/cluster/status", SEE_NODE, &[], Work::Pass),
     // The first free ID. It says something about the guests.
     get("/cluster/nextid", Need::Node(&[VmAudit]), &[], Work::Pass),
+    // Their need is for each guest in `vms`, so it is checked there.
+    many(
+        "/cluster/bulk-action/guest/start",
+        &["max-workers", "timeout", "vms"],
+        Many::Start,
+    ),
+    many(
+        "/cluster/bulk-action/guest/shutdown",
+        &["force-stop", "max-workers", "timeout", "vms"],
+        Many::Shutdown,
+    ),
+    many(
+        "/cluster/bulk-action/guest/suspend",
+        &["max-workers", "vms"],
+        Many::Hibernate,
+    ),
 ];
 
 /// The privilege for one option of a guest. Those without one are not served.

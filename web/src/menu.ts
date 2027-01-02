@@ -5,6 +5,8 @@ export interface Item {
   label: string;
   icon: IconName;
   tone?: "danger" | "primary";
+  /** One step further than the main buttons of a page. */
+  apart?: boolean;
   /** Names its button in `data-focus`, where it is a button and not in a menu. */
   focus?: string;
   href?: string;

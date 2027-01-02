@@ -15,11 +15,13 @@ mod guests;
 mod jobs;
 mod logs;
 mod nodes;
+mod notes;
 mod power;
 mod reads;
 mod snapshots;
 mod tokens;
 mod updates;
+mod views;
 
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
@@ -46,6 +48,8 @@ pub fn router(state: AppState) -> Router {
         .route("/updates", get(updates::list))
         .route("/guest-updates", get(guest_updates::list))
         .route("/dashboard", get(dashboard::get).put(dashboard::save))
+        .route("/views", get(views::list).post(views::create))
+        .route("/views/{id}", put(views::update).delete(views::remove))
         .route("/nodes", get(nodes::list).post(nodes::create))
         .route("/nodes/probe", post(nodes::probe))
         .route("/nodes/{id}", put(nodes::update).delete(nodes::remove))
@@ -76,10 +80,15 @@ pub fn router(state: AppState) -> Router {
             "/nodes/{id}/guests/{vmid}/updates/install",
             post(guest_updates::install),
         )
+        .route("/nodes/{id}/many", post(jobs::many))
         .route("/nodes/{id}/guests/{vmid}/start", post(jobs::start))
         .route("/nodes/{id}/guests/{vmid}/shutdown", post(jobs::shutdown))
         .route("/nodes/{id}/guests/{vmid}/stop", post(jobs::stop))
         .route("/nodes/{id}/guests/{vmid}/reboot", post(jobs::reboot))
+        .route("/nodes/{id}/guests/{vmid}/reset", post(jobs::reset))
+        .route("/nodes/{id}/guests/{vmid}/pause", post(jobs::pause))
+        .route("/nodes/{id}/guests/{vmid}/resume", post(jobs::resume))
+        .route("/nodes/{id}/guests/{vmid}/hibernate", post(jobs::hibernate))
         .route(
             "/nodes/{id}/guests/{vmid}/snapshots",
             get(snapshots::list).post(snapshots::create),
@@ -121,6 +130,14 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/jobs/{id}", delete(jobs::dismiss))
         .route("/jobs/{id}/output", get(jobs::output))
+        .route("/tasks", get(logs::all_tasks))
+        .route(
+            "/nodes/{id}/notes",
+            // The longest notes, with every character written the long way.
+            get(notes::read)
+                .put(notes::save)
+                .layer(DefaultBodyLimit::max(512 * 1024)),
+        )
         .route("/nodes/{id}/task-list", get(logs::tasks))
         .route("/nodes/{id}/task-log", get(logs::task_text))
         .route("/nodes/{id}/journal", get(logs::journal))

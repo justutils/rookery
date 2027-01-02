@@ -22,12 +22,18 @@ pub(super) enum Shape {
     Remotes,
     Remote,
     RemoteNames,
+    /// The groups of the nodes.
+    Folders,
     /// The resources of every remote.
     AllResources,
     Resources,
     Nodes,
     /// What Rookery knows of the updates, of one remote or of all.
     Updates,
+    /// The busiest of every remote.
+    Top,
+    /// The tasks of every remote.
+    AllTasks,
     /// The answer of the node, with the fields and the types of the description.
     Same,
     /// The answer of the node as it is, because the description says nothing of it.
@@ -80,7 +86,8 @@ pub const ROUTES: &[Route] = &[
         &[],
         Shape::Permissions,
     ),
-    get("/remotes/remote", "/nodes", &[], Shape::Remotes),
+    get("/remotes/remote", "/nodes", &["folder"], Shape::Remotes),
+    get("/config/folders", "/nodes", &[], Shape::Folders),
     // Who may see the status of a node may see its address.
     get(
         "/remotes/remote/{id}/config",
@@ -92,8 +99,34 @@ pub const ROUTES: &[Route] = &[
     get(
         "/resources/list",
         "/cluster/resources",
-        &["max-age", "resource-type"],
+        &["folder", "max-age", "resource-type", "search"],
         Shape::AllResources,
+    ),
+    get(
+        "/resources/top-entities",
+        "/cluster/resources",
+        &["leaderboard-type", "timeframe"],
+        Shape::Top,
+    ),
+    get(
+        "/remotes/tasks/list",
+        "/cluster/tasks",
+        &[
+            "errors",
+            "folder",
+            "limit",
+            "node",
+            "remote",
+            "running",
+            "since",
+            "start",
+            "statusfilter",
+            "typefilter",
+            "until",
+            "userfilter",
+            "vmid",
+        ],
+        Shape::AllTasks,
     ),
     get("/pve/remotes", "/nodes", &[], Shape::RemoteNames),
     get(
@@ -118,6 +151,12 @@ pub const ROUTES: &[Route] = &[
     get(
         "/pve/remotes/{remote}/nodes/{node}/status",
         "/nodes/{node}/status",
+        &[],
+        Shape::Same,
+    ),
+    get(
+        "/pve/remotes/{remote}/nodes/{node}/config",
+        "/nodes/{node}/config",
         &[],
         Shape::Same,
     ),
@@ -351,6 +390,21 @@ pub const ROUTES: &[Route] = &[
         NODE,
     ),
     post(
+        "/pve/remotes/{remote}/qemu/{vmid}/reset",
+        "/nodes/{node}/qemu/{vmid}/status/reset",
+        NODE,
+    ),
+    post(
+        "/pve/remotes/{remote}/qemu/{vmid}/suspend",
+        "/nodes/{node}/qemu/{vmid}/status/suspend",
+        &["node", "todisk"],
+    ),
+    post(
+        "/pve/remotes/{remote}/qemu/{vmid}/resume",
+        "/nodes/{node}/qemu/{vmid}/status/resume",
+        NODE,
+    ),
+    post(
         "/pve/remotes/{remote}/qemu/{vmid}/snapshot",
         "/nodes/{node}/qemu/{vmid}/snapshot",
         &["description", "node", "snapname", "vmstate"],
@@ -385,5 +439,20 @@ pub const ROUTES: &[Route] = &[
             "tags",
         ],
         Shape::Done,
+    ),
+    post(
+        "/pve/remotes/{remote}/bulk-action/guest/start",
+        "/cluster/bulk-action/guest/start",
+        &["max-workers", "vms"],
+    ),
+    post(
+        "/pve/remotes/{remote}/bulk-action/guest/shutdown",
+        "/cluster/bulk-action/guest/shutdown",
+        &["force-stop", "max-workers", "timeout", "vms"],
+    ),
+    post(
+        "/pve/remotes/{remote}/bulk-action/guest/hibernate",
+        "/cluster/bulk-action/guest/suspend",
+        &["max-workers", "vms"],
     ),
 ];

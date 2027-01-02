@@ -33,7 +33,7 @@ macro_rules! privileges {
 
 privileges! {
     DatastoreAllocate, "Datastore.Allocate", closed;
-    DatastoreAllocateSpace, "Datastore.AllocateSpace", closed;
+    DatastoreAllocateSpace, "Datastore.AllocateSpace", open;
     DatastoreAllocateTemplate, "Datastore.AllocateTemplate", closed;
     DatastoreAudit, "Datastore.Audit", open;
     GroupAllocate, "Group.Allocate", closed;
@@ -63,7 +63,7 @@ privileges! {
     VmConfigCdrom, "VM.Config.CDROM", closed;
     VmConfigCpu, "VM.Config.CPU", open;
     VmConfigCloudinit, "VM.Config.Cloudinit", closed;
-    VmConfigDisk, "VM.Config.Disk", closed;
+    VmConfigDisk, "VM.Config.Disk", open;
     VmConfigHWType, "VM.Config.HWType", closed;
     VmConfigMemory, "VM.Config.Memory", open;
     VmConfigNetwork, "VM.Config.Network", open;

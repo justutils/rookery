@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::db::{Db, get_setting, set_setting};
+use crate::nodes::is_group;
 use crate::pve::{Level, Range};
 
 const SETTING: &str = "dashboard";
@@ -30,11 +31,17 @@ pub struct Widget {
     pub title: String,
     /// `None` for all of them. A removed node stays here until the user removes the widget.
     pub node: Option<i64>,
+    /// Only the nodes of this group. Never together with `node`.
+    #[serde(default)]
+    pub group: Option<String>,
     pub range: Range,
     pub level: Level,
     /// How the values of a server are drawn.
     #[serde(default)]
     pub style: Style,
+    /// What the widget of the busiest compares.
+    #[serde(default)]
+    pub metric: Metric,
     /// What the widget of a server leaves out.
     #[serde(default)]
     pub hidden: Vec<Part>,
@@ -50,6 +57,8 @@ pub enum Kind {
     /// Everything about a server: state, CPU, RAM, network, disks.
     Server,
     Guests,
+    /// The guests that use the most now.
+    Busiest,
     Links,
     Updates,
     Tasks,
@@ -78,6 +87,14 @@ pub enum Part {
     Version,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Metric {
+    #[default]
+    Cpu,
+    Memory,
+}
+
 /// Finds what is wrong in a layout.
 fn check(widgets: &[Widget]) -> Result<(), &'static str> {
     if widgets.len() > MOST_WIDGETS {
@@ -92,6 +109,11 @@ fn check(widgets: &[Widget]) -> Result<(), &'static str> {
         }
         if widget.title.chars().count() > 60 || widget.title.chars().any(char::is_control) {
             return Err("A title can have up to 60 characters");
+        }
+        if let Some(group) = &widget.group
+            && (widget.node.is_some() || !is_group(group))
+        {
+            return Err("A widget has a group it cannot have");
         }
         let mut hidden = HashSet::new();
         if !widget.hidden.iter().all(|part| hidden.insert(part)) {
@@ -352,5 +374,13 @@ mod tests {
             .unwrap();
         let read = DashboardStore::new(db).get().await.unwrap();
         assert_eq!((read.revision, read.widgets.unwrap().len()), (2, 1));
+    }
+
+    #[test]
+    fn old_dashboard_has_no_group() {
+        let saved = json!({ "id": "a", "kind": "log", "title": "", "node": null, "range": "hour",
+                            "level": "warning", "x": 0, "y": 0, "w": 4, "h": 2 });
+        let widget: Widget = serde_json::from_value(saved).unwrap();
+        assert_eq!(widget.group, None);
     }
 }

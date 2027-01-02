@@ -779,3 +779,80 @@ async fn own_task_is_known_after_many_other_actions() {
     let reply = client.get(&format!("/nodes/node-a/tasks/{own}/log")).await;
     assert_eq!(reply.data(), &json!([]));
 }
+
+#[tokio::test]
+async fn hibernation_needs_the_disk_too() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    guests(&fake, "running");
+    let admin = server.set_up().await;
+    add(&server, &admin, &fake, json!({})).await;
+    let real = format!("{REAL_VM}/status/suspend");
+    accept(&fake, "POST", &real, "qmsuspend", 101);
+    let path = format!("{VM}/status/suspend");
+    let disk = &[("todisk", "1")];
+    for (few, lacking) in [
+        (&["VM.PowerMgmt"][..], "VM.Config.Disk"),
+        (
+            &["VM.PowerMgmt", "VM.Config.Disk"],
+            "Datastore.AllocateSpace",
+        ),
+        (
+            &["VM.Config.Disk", "Datastore.AllocateSpace"],
+            "VM.PowerMgmt",
+        ),
+    ] {
+        fake.forget_requests();
+        let client = with(&server, &admin, few).await;
+        let reply = client.post(&path, disk).await;
+        assert_eq!(reply.status, 403, "{few:?}");
+        assert!(reply.error().1.contains(lacking), "{}", reply.error().1);
+        assert!(changes(&fake).is_empty());
+    }
+    let all = ["VM.PowerMgmt", "VM.Config.Disk", "Datastore.AllocateSpace"];
+    let client = with(&server, &admin, &all).await;
+    client.post(&path, disk).await.data();
+    assert_eq!(sent(&fake), [format!("POST {real} todisk=1")]);
+    let jobs = json!(server.state.jobs.snapshot());
+    assert_eq!(jobs[0]["action"], "hibernate");
+}
+
+#[tokio::test]
+async fn pause_needs_only_the_power() {
+    let (server, fake) = (TestServer::start().await, FakePve::start().await);
+    guests(&fake, "running");
+    let admin = server.set_up().await;
+    add(&server, &admin, &fake, json!({})).await;
+    let client = with(&server, &admin, &["VM.PowerMgmt"]).await;
+    for (action, form, body) in [
+        ("suspend", &[("todisk", "0")][..], "todisk=0"),
+        ("resume", &[], ""),
+        ("reset", &[], ""),
+    ] {
+        let real = format!("{REAL_VM}/status/{action}");
+        let upid = accept(&fake, "POST", &real, &format!("qm{action}"), 101);
+        task(
+            &fake,
+            &upid,
+            json!({ "status": "stopped", "exitstatus": "OK" }),
+        );
+        fake.forget_requests();
+        client
+            .post(&format!("{VM}/status/{action}"), form)
+            .await
+            .data();
+        assert_eq!(sent(&fake), [format!("POST {real} {body}")]);
+        let done = || {
+            let jobs = json!(server.state.jobs.snapshot());
+            jobs.as_array()
+                .unwrap()
+                .iter()
+                .all(|job| job["step"] == "done")
+        };
+        until(done).await;
+    }
+    // Containers have none of them.
+    for action in ["suspend", "resume", "reset"] {
+        let path = format!("{CT}/status/{action}");
+        assert_eq!(client.post(&path, &[]).await.status, 501);
+    }
+}

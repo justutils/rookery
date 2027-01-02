@@ -393,7 +393,7 @@ function grid(store: Store): Page {
       // While it is being arranged, a widget does nothing else.
       body.inert = beside.inert = draft !== null;
       element.classList.toggle("held", held?.id === widget.id);
-      const gone = widget.node !== null && nodesOf(widget, store).length === 0;
+      const gone = (widget.node !== null || widget.group !== null) && nodesOf(widget, store).length === 0;
       const { x, y, w, h: height, title, ...content } = widget;
       const made = JSON.stringify([content, gone]);
       if (made !== found.made) {
@@ -401,7 +401,7 @@ function grid(store: Store): Page {
         found.made = made;
         found.view = gone ? null : createWidget(widget, store);
         beside.replaceChildren(...(found.view?.head ? [found.view.head] : []));
-        body.replaceChildren(found.view?.element ?? goneNotice(() => void dropWidget(widget.id)));
+        body.replaceChildren(found.view?.element ?? goneNotice(t(widget.group === null ? "widget.gone" : "widget.gone_group"), () => void dropWidget(widget.id)));
       }
       found.view?.update();
     }
@@ -441,8 +441,8 @@ function grid(store: Store): Page {
   };
 }
 
-function goneNotice(drop: () => void): HTMLElement {
-  return h("div", { class: "gone" }, h("p", {}, t("widget.gone")), h("button", { onclick: drop }, t("widget.drop")));
+function goneNotice(text: string, drop: () => void): HTMLElement {
+  return h("div", { class: "gone" }, h("p", {}, text), h("button", { onclick: drop }, t("widget.drop")));
 }
 
 function confirmLeave(): Promise<boolean> {

@@ -176,13 +176,7 @@ async fn resources_are_grouped() {
         assert_eq!(resources(&reply, at).len(), 1);
         assert_eq!(resources(&reply, at)[0].0, "pve-lxc");
     }
-    for wrong in [
-        "search=x",
-        "view=x",
-        "folder=x",
-        "resource-type=x",
-        "max-age=x",
-    ] {
+    for wrong in ["view=x", "resource-type=x", "max-age=x"] {
         let reply = pdm.get(&format!("/resources/list?{wrong}")).await;
         assert_eq!(reply.status, 400, "{wrong}");
     }
@@ -192,6 +186,137 @@ async fn resources_are_grouped() {
     assert_eq!(names(&reply, "type"), ["qemu", "lxc"]);
     let reply = pdm.get("/pve/remotes/node-a/resources").await;
     assert_eq!(names(&reply, "type"), ["qemu", "lxc", "node", "storage"]);
+}
+
+#[tokio::test]
+async fn folders_are_the_groups() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let (a, b, c) = tokio::join!(
+        FakePve::start(),
+        FakePve::named("node-b"),
+        FakePve::named("node-c")
+    );
+    let mut ids = Vec::new();
+    for (fake, name, group) in [
+        (&a, "node-a", "home"),
+        (&b, "node-b", "attic"),
+        (&c, "node-c", ""),
+    ] {
+        complete(fake, name);
+        ids.push(add(&server, &admin, fake, json!({ "group": group })).await);
+    }
+    let client = Client::full(&server, &admin).await;
+    let pdm = client.pdm();
+    let reply = pdm.get("/config/folders").await;
+    check("GET /config/folders", reply.data());
+    assert_eq!(names(&reply, "folder"), ["attic", "home"]);
+    let reply = pdm.get("/remotes/remote").await;
+    check("GET /remotes/remote", reply.data());
+    assert_eq!(reply.data()[0]["folder"], "home");
+    assert_eq!(reply.data()[2].get("folder"), None);
+    for (path, field) in [("/remotes/remote", "id"), ("/resources/list", "remote")] {
+        let reply = pdm.get(&format!("{path}?folder=attic")).await;
+        assert_eq!(names(&reply, field), ["node-b"]);
+    }
+
+    let grants = json!([{ "node_id": ids[0], "vmid": 102, "privileges": ["VM.Audit"] }]);
+    let guest = Client::with(&server, &admin, "guest", grants).await.pdm();
+    assert_eq!(
+        names(&guest.get("/config/folders").await, "folder"),
+        ["home"]
+    );
+    for path in ["/remotes/remote", "/resources/list"] {
+        for folder in ["attic", "nothing"] {
+            let reply = guest.get(&format!("{path}?folder={folder}")).await;
+            let text = format!("no such folder '{folder}'");
+            assert_eq!(reply.plain(), (404, text.as_str()), "{path}");
+        }
+    }
+    for method in [Method::POST, Method::PUT, Method::DELETE] {
+        let reply = pdm
+            .json(method, "/config/folders", json!({ "folder": "new" }))
+            .await;
+        assert_eq!(reply.status, 501);
+    }
+
+    // PDM does not take every name that a group can have.
+    let mut input = support::node_input(&c);
+    input["group"] = json!("Living room");
+    let path = format!("/api/nodes/{}", ids[2]);
+    assert_eq!(admin.send(Method::PUT, &path, input).await.0, 200);
+    assert_eq!(
+        names(&pdm.get("/config/folders").await, "folder"),
+        ["attic", "home"]
+    );
+    assert_eq!(
+        pdm.get("/remotes/remote").await.data()[2].get("folder"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn search_shows_only_what_the_token_sees() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let two = two(&server, &admin).await;
+    let mut input = support::node_input(&two.b);
+    input["group"] = json!("attic");
+    let path = format!("/api/nodes/{}", two.ids[1]);
+    assert_eq!(admin.send(Method::PUT, &path, input).await.0, 200);
+    let pdm = Client::full(&server, &admin).await.pdm();
+    let grants = json!([{ "node_id": two.ids[1], "vmid": 102, "privileges": ["VM.Audit"] }]);
+    let guest = Client::with(&server, &admin, "guest", grants).await.pdm();
+    let both = ["node-a/guest/102", "node-b/guest/102"];
+    assert_eq!(found(&pdm, "type:lxc").await, both);
+    for text in [
+        "%2Btype:lxc%20%2Bremote:node-b",
+        "%2Btype:lxc%20folder:attic",
+    ] {
+        assert_eq!(found(&pdm, text).await, both[1..]);
+    }
+    assert_eq!(found(&pdm, "type:remote").await, ["node-a", "node-b"]);
+    assert_eq!(found(&guest, "type:lxc").await, both[1..]);
+    assert!(found(&guest, "type:qemu").await.is_empty());
+    for wrong in [
+        "view:x",
+        "folder:attic%20folder:b",
+        "folder:attic&folder=attic",
+    ] {
+        let reply = pdm.get(&format!("/resources/list?search={wrong}")).await;
+        assert_eq!(reply.status, 400, "{wrong}");
+        assert!(reply.text.contains("'search'"), "{}", reply.text);
+    }
+    let reply = guest.get("/resources/list?search=folder:home").await;
+    assert_eq!(reply.plain(), (404, "no such folder 'home'"));
+
+    two.a.stop();
+    assert_eq!(found(&pdm, "type:lxc").await, ["node-a off", both[1]]);
+    assert_eq!(
+        found(&pdm, "%2Btype:lxc%20%2Bremote:node-b").await,
+        both[1..]
+    );
+}
+
+/// The IDs of the resources. A remote without them has its name.
+async fn found(client: &Client<'_>, search: &str) -> Vec<String> {
+    let path = format!("/resources/list?search={search}");
+    let reply = client.get(&path).await;
+    check("GET /resources/list", reply.data());
+    let mut ids = Vec::new();
+    for remote in reply.data().as_array().unwrap() {
+        let name = remote["remote"].as_str().unwrap();
+        let Some(list) = remote["resources"].as_array() else {
+            ids.push(format!("{name} off"));
+            continue;
+        };
+        if list.is_empty() {
+            ids.push(name.to_owned());
+        }
+        let list = list.iter().map(|one| one["id"].as_str().unwrap());
+        ids.extend(list.map(|id| id.replace("remote/", "")));
+    }
+    ids
 }
 
 #[tokio::test]
@@ -411,4 +536,138 @@ async fn permissions_are_translated() {
         "Resource.PowerManagement": true,
     });
     assert_eq!(reply.data()["/resource/node-b/guest/101"], guest);
+}
+
+/// A task of a list, whose user has a token apart as Proxmox VE writes it.
+fn listed(node: &str, n: i64, status: Option<&str>) -> Value {
+    let start = 1_800_000_000 - n * 60;
+    let upid = format!("UPID:{node}:{n:08X}:00000001:{start:08X}:vzstart:102:user@pve!panel:");
+    let mut task = json!({
+        "upid": upid, "type": "vzstart", "id": "102", "user": "user@pve", "tokenid": "panel",
+        "node": node, "pid": n, "pstart": 1, "starttime": start, "status": "RUNNING",
+    });
+    if let Some(status) = status {
+        task["endtime"] = json!(start + 10);
+        task["status"] = json!(status);
+    }
+    task
+}
+
+const ALL_TASKS: &str = "/remotes/tasks/list";
+
+/// The remote and the process of each, which has the number of the task.
+fn tasks(reply: &Reply) -> Vec<(String, i64)> {
+    let list = reply.data().as_array().unwrap().iter();
+    let one = |task: &Value| {
+        let (remote, _) = task["upid"].as_str().unwrap().split_once('!').unwrap();
+        let remote = remote.strip_prefix("pve:node-").unwrap();
+        (remote.to_owned(), task["pid"].as_i64().unwrap())
+    };
+    list.map(one).collect()
+}
+
+#[tokio::test]
+async fn tasks_of_every_remote() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let two = two(&server, &admin).await;
+    let of = |node, from: i64| {
+        let ended = (from..from + 40)
+            .step_by(2)
+            .map(|n| listed(node, n, Some("OK")));
+        json!(ended.collect::<Vec<_>>())
+    };
+    let mut first = of("node-a", 1);
+    first[0] = listed("node-a", 1, None);
+    two.a.respond("GET", "/nodes/node-a/tasks", 200, first);
+    two.b
+        .respond("GET", "/nodes/node-b/tasks", 200, of("node-b", 2));
+    let pdm = Client::full(&server, &admin).await.pdm();
+    let reply = pdm.get(&format!("{ALL_TASKS}?limit=3")).await;
+    check(&format!("GET {ALL_TASKS}"), reply.data());
+    let name = |name: &str, n| (name.to_owned(), n);
+    assert_eq!(tasks(&reply), [name("a", 1), name("b", 2), name("a", 3)]);
+    assert_eq!(reply.data()[0]["user"], "user@pve!panel");
+    assert!(reply.data()[0].get("status").is_none());
+    let reply = pdm.get(&format!("{ALL_TASKS}?start=3&limit=2")).await;
+    assert_eq!(tasks(&reply), [name("b", 4), name("a", 5)]);
+
+    let count = async |query: &str| {
+        let reply = pdm.get(&format!("{ALL_TASKS}?{query}")).await;
+        assert_eq!(reply.status, 200, "{query}");
+        tasks(&reply).len()
+    };
+    assert_eq!(count("limit=0").await, 40);
+    assert_eq!(count("running=1").await, 1);
+    assert_eq!(count("remote=node-b&vmid=102").await, 20);
+    assert_eq!(count("node=node-b").await, 20);
+    assert_eq!(count("remote=node-b&node=node-a").await, 0);
+    assert_eq!(count("userfilter=other").await, 0);
+    assert_eq!(count("typefilter=start&userfilter=!panel").await, 40);
+    count("statusfilter=error&statusfilter=warning&remote=node-b").await;
+    let asked = two.b.requests().into_iter().rev();
+    let mut asked = asked.filter(|one| one.query.contains("statusfilter"));
+    let query = asked.next().unwrap().query;
+    assert!(query.contains("warning") && query.contains("error") && !query.contains("ok"));
+
+    for (query, status) in [
+        ("vmid=102", 400),
+        ("start=999&limit=2", 400),
+        ("start=-1", 400),
+        ("statusfilter=bad", 400),
+        ("remote=other", 404),
+        ("folder=other", 404),
+    ] {
+        let reply = pdm.get(&format!("{ALL_TASKS}?{query}")).await;
+        assert_eq!(reply.status, status, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn own_tasks_only() {
+    let server = TestServer::start().await;
+    let admin = server.set_up().await;
+    let two = two(&server, &admin).await;
+    let grants = json!([
+        { "node_id": two.ids[0], "privileges": ["VM.Audit", "VM.PowerMgmt"] },
+        { "node_id": two.ids[1], "privileges": ["Sys.Audit"] },
+    ]);
+    let client = Client::with(&server, &admin, "some", grants).await.pdm();
+    let own: Vec<_> = (0..3)
+        .map(|n| listed("node-a", 100 + n * 10, Some("OK")))
+        .collect();
+    for task in &own {
+        let start = "/nodes/node-a/lxc/102/status/start";
+        two.a.respond("POST", start, 200, task["upid"].clone());
+        let path = format!(
+            "/nodes/node-a/tasks/{}/status",
+            task["upid"].as_str().unwrap()
+        );
+        let ended = json!({ "status": "stopped", "exitstatus": "OK" });
+        two.a.respond("GET", &path, 200, ended);
+        let start = "/pve/remotes/node-a/lxc/102/start";
+        let reply = client.post(start, &[("node", "node-a")]).await;
+        assert_eq!(reply.status, 200, "{}", reply.text);
+        let busy = || json!(server.state.jobs.snapshot()).to_string();
+        support::client::until(|| !busy().contains("\"step\":\"running\"")).await;
+    }
+    let mut all: Vec<_> = (1..100).map(|n| listed("node-a", n, Some("OK"))).collect();
+    all.extend(own);
+    two.a.respond("GET", "/nodes/node-a/tasks", 200, json!(all));
+    let of_b: Vec<_> = (105..108)
+        .map(|n| listed("node-b", n, Some("OK")))
+        .collect();
+    two.b
+        .respond("GET", "/nodes/node-b/tasks", 200, json!(of_b));
+    let name = |name: &str, n| (name.to_owned(), n);
+    let reply = client.get(&format!("{ALL_TASKS}?limit=4")).await;
+    let first = [
+        name("a", 100),
+        name("b", 105),
+        name("b", 106),
+        name("b", 107),
+    ];
+    assert_eq!(tasks(&reply), first);
+    let reply = client.get(&format!("{ALL_TASKS}?start=4&limit=4")).await;
+    assert_eq!(tasks(&reply), [name("a", 110), name("a", 120)]);
 }

@@ -112,6 +112,8 @@ pub fn complete(fake: &FakePve, node: &str) {
                             "version": "redacted" },
     });
     fake.respond("GET", &format!("/nodes/{node}/status"), 200, status);
+    let config = json!({ "description": "notes\n", "digest": "a".repeat(40) });
+    fake.respond("GET", &format!("/nodes/{node}/config"), 200, config);
     let updates = json!([{
         "Arch": "amd64", "Description": "redacted", "OldVersion": "5.2.37-2", "Origin": "Debian",
         "Package": "bash", "Priority": "required", "Section": "shells", "Title": "redacted",

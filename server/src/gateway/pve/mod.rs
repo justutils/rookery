@@ -380,7 +380,6 @@ pub fn internal(error: &anyhow::Error) -> Answer {
     Answer::error(500, "internal error\n")
 }
 
-/// The answer of Proxmox while another action holds the guest.
 /// What Proxmox says while another action holds a guest.
 pub fn locked(guest: GuestId, running: Action, id: &str) -> String {
     let lock = match running {
@@ -390,7 +389,10 @@ pub fn locked(guest: GuestId, running: Action, id: &str) -> String {
         Action::Create => Some("create"),
         Action::Clone => Some("clone"),
         Action::Delete => Some("destroyed"),
+        // The word of Proxmox while it saves the RAM.
+        Action::Hibernate => Some("suspending"),
         Action::DiskAdd | Action::DiskGrow | Action::Update => None,
+        Action::Reset | Action::Pause | Action::Resume => None,
         Action::Start | Action::Shutdown | Action::Stop | Action::Reboot => None,
     };
     let (kind, file) = match guest.kind {
